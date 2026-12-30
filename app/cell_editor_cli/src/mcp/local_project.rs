@@ -573,7 +573,7 @@ impl McpBackend for LocalProjectMcpBackend {
             {
                 let mut diff_tool = tool_spec(
                     "document.diff",
-                    "Read incremental document changes since a saved `since_revision` watermark with optional task `intent` and `fields` filtering (Projection x Diff). Tracks an in-memory rolling window (256 revisions / 32 MiB) within the active MCP session; cold reopen resets the window floor to the current revision and returns `revision_too_old` for earlier watermarks.",
+                    "Read incremental document changes since a saved `since_revision` watermark with optional task `intent` and `fields` filtering (Projection x Diff). Tracks a rolling window (256 revisions / 32 MiB) persisted across native MCP reconnects for the same project/asset; if a watermark is older than the retained window (or future), returns `revision_too_old` with the available `[earliest..=current]` range and recovery instructions (`document.tree_summary` / `agent.query`).",
                     json!({}),
                     &[],
                     true,

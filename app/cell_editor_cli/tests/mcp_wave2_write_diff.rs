@@ -417,6 +417,27 @@ fn wave2_a3_a4_a5_a6_a7_a8_a9_apply_tree_ignored_idempotency_and_diff() {
     );
     assert_eq!(too_old, "revision_too_old");
 
+    // Cross-session reconnect: drop `rw`, open a brand-new `LocalProjectMcpBackend`,
+    // and verify `document.diff(since_revision)` still serves the retained incremental window!
+    let doc_rev_before = diff_res["base_revision"].as_u64().unwrap();
+    drop(rw);
+    let mut reconnected =
+        LocalProjectMcpBackend::new(project_path.clone(), ProjectSource::Author, false);
+    let cross_diff = call_ok(
+        &mut reconnected,
+        "document.diff",
+        json!({
+            "asset": ui_asset,
+            "since_revision": doc_rev_before
+        }),
+    );
+    assert_eq!(cross_diff["base_revision"].as_u64(), Some(doc_rev_before));
+    assert!(
+        cross_diff["total_changes"].as_u64().unwrap_or(0) > 0,
+        "expected cross-session document.diff to retain incremental changes after reconnect: {cross_diff}"
+    );
+    drop(reconnected);
+
     let _ = std::fs::remove_dir_all(&project_path);
 }
 

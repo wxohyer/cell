@@ -505,6 +505,7 @@ impl<S: AsyncStorage> Session<S> {
                                 *after_rev,
                                 diff,
                             );
+                            doc.diff_journal.persist(self.manifest().project_id, baseline.asset);
                         }
                     }
                     doc.opened = opened;

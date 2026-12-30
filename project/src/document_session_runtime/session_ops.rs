@@ -114,15 +114,17 @@ impl<S: AsyncStorage> Session<S> {
         additional: bool,
     ) -> PortResult<ProjectDocumentSnapshot> {
         let initial_revision = opened.source.author_revision;
+        let asset_id = opened.asset.id;
+        let project_id = self.manifest().project_id;
         let views = state
             .opened
-            .entry(opened.asset.id)
+            .entry(asset_id)
             .or_insert_with(|| DocumentViews {
                 opened,
                 views: BTreeSet::new(),
                 default_view: None,
                 history: DocumentHistory::default(),
-                diff_journal: DocumentDiffJournal::new(initial_revision),
+                diff_journal: DocumentDiffJournal::load_or_new(project_id, asset_id, initial_revision),
             });
         let view = if let Some(view) = views.default_view.filter(|_| !additional) {
             view

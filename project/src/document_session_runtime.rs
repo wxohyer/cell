@@ -183,6 +183,32 @@ struct DocumentDiffJournal {
     entries: VecDeque<DocumentDiffJournalEntry>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Serialize, Deserialize)]
+struct PersistedDocumentDiffEntry {
+    project_revision_before: u64,
+    project_revision_after: u64,
+    document_revision_before: u64,
+    document_revision_after: u64,
+    diff_json: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Serialize, Deserialize)]
+struct PersistedDocumentDiffJournal {
+    earliest_revision: u64,
+    current_revision: u64,
+    entries: Vec<PersistedDocumentDiffEntry>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn diff_journal_path(project_id: ProjectId, asset: AssetId) -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("CELL_DIFF_JOURNAL_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("cell_diff_journal"));
+    Some(base.join(format!("{}-{}.json", project_id.into_raw(), asset.into_raw())))
+}
+
 impl DocumentDiffJournal {
     fn new(initial_revision: u64) -> Self {
         Self {
@@ -192,6 +218,95 @@ impl DocumentDiffJournal {
             entries: VecDeque::new(),
         }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn load_or_new(project_id: ProjectId, asset: AssetId, initial_revision: u64) -> Self {
+        let Some(path) = diff_journal_path(project_id, asset) else {
+            return Self::new(initial_revision);
+        };
+        let Ok(raw) = std::fs::read(&path) else {
+            return Self::new(initial_revision);
+        };
+        let Ok(persisted) = serde_json::from_slice::<PersistedDocumentDiffJournal>(&raw) else {
+            return Self::new(initial_revision);
+        };
+        if persisted.current_revision != initial_revision
+            || persisted.earliest_revision > initial_revision
+            || persisted.entries.len() > DOCUMENT_DIFF_JOURNAL_MAX_REVISIONS
+        {
+            return Self::new(initial_revision);
+        }
+        let mut entries = VecDeque::with_capacity(persisted.entries.len());
+        let mut retained_bytes = 0usize;
+        for item in persisted.entries {
+            let bytes = item.diff_json.into_bytes().into_boxed_slice();
+            retained_bytes = retained_bytes.saturating_add(bytes.len());
+            if retained_bytes > DOCUMENT_DIFF_JOURNAL_MAX_BYTES {
+                return Self::new(initial_revision);
+            }
+            entries.push_back(DocumentDiffJournalEntry {
+                project_revision_before: ProjectRevision::new(item.project_revision_before),
+                project_revision_after: ProjectRevision::new(item.project_revision_after),
+                document_revision_before: item.document_revision_before,
+                document_revision_after: item.document_revision_after,
+                diff_bytes: bytes,
+            });
+        }
+        Self {
+            earliest_revision: persisted.earliest_revision,
+            current_revision: persisted.current_revision,
+            retained_bytes,
+            entries,
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn load_or_new(_project_id: ProjectId, _asset: AssetId, initial_revision: u64) -> Self {
+        Self::new(initial_revision)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn persist(&self, project_id: ProjectId, asset: AssetId) {
+        let Some(path) = diff_journal_path(project_id, asset) else {
+            return;
+        };
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        if std::fs::create_dir_all(parent).is_err() {
+            return;
+        }
+        let mut entries = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            let Ok(diff_json) = std::str::from_utf8(&entry.diff_bytes) else {
+                return;
+            };
+            entries.push(PersistedDocumentDiffEntry {
+                project_revision_before: entry.project_revision_before.value(),
+                project_revision_after: entry.project_revision_after.value(),
+                document_revision_before: entry.document_revision_before,
+                document_revision_after: entry.document_revision_after,
+                diff_json: diff_json.to_owned(),
+            });
+        }
+        let persisted = PersistedDocumentDiffJournal {
+            earliest_revision: self.earliest_revision,
+            current_revision: self.current_revision,
+            entries,
+        };
+        let Ok(bytes) = serde_json::to_vec(&persisted) else {
+            return;
+        };
+        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn persist(&self, _project_id: ProjectId, _asset: AssetId) {}
 
     fn record(
         &mut self,

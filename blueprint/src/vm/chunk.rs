@@ -379,8 +379,6 @@ pub(crate) struct DebugPoint {
     pub pc: u32,
     pub node_id: String,
     pub phase: crate::DebugPhase,
-    /// 关联 Effect 槽位（仅对 Effect 节点有效，纯节点为 `u16::MAX`）。
-    pub effect_slot: u16,
 }
 
 /// 节点引脚到寄存器槽位的冷映射（供 `debug_watch`、`debug_snapshot` 与 `debug_failure_snapshot` 直读）。
@@ -512,7 +510,6 @@ pub(crate) struct CompiledChunk {
     /// 本帧 Effect 槽位总数（用于运行期位图校验未执行 Effect 输出禁读）。
     pub effect_slot_count: u16,
     /// 本帧有状态流控 / Timeline 节点私有状态槽位数。
-    pub flow_state_count: u16,
     /// 本入口是否默认处于纯函数上下文。
     pub pure_context: bool,
     /// 本入口是否为 Function（与 `EntryKey::Function(_)` 对应，用于禁止函数内挂起）。

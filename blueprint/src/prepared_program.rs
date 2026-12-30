@@ -139,7 +139,7 @@ pub struct PreparedProgram {
     bytecode_bytes: usize,
     source_backing_bytes: usize,
     scratch_bytes: usize,
-    /// M1 寄存器字节码模块；若程序含尚未覆写的高级节点则为 `None`，自动回退旧图求值器。
+    /// 寄存器字节码模块；若程序命中回退条件则为 `None`，自动回退旧图求值器（详见 `bytecode_fallback`）。
     bytecode: Option<Arc<crate::vm::BytecodeModule>>,
     bytecode_fallback: Option<crate::vm::BytecodeFallbackReason>,
 }

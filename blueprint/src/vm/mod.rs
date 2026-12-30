@@ -4,8 +4,6 @@
 //! - 完全内聚于 `blueprint` crate 内部，不破坏 `blueprint_definition` 持久化格式与公开 VM Trait。
 //! - 同时兼容 Desktop 与 `wasm32-unknown-unknown`。
 
-#![allow(dead_code, unused_imports)]
-
 pub(crate) mod chunk;
 pub(crate) mod compiler;
 mod compiler_m2;
@@ -20,8 +18,8 @@ pub(crate) use chunk::{BytecodeModule, estimate_bytecode_preflight_bytes};
 pub(crate) use compiler::{CompileOutcome, compile_program};
 pub use compiler::BytecodeFallbackReason;
 pub(crate) use exec_fast::FastVm;
-pub(crate) use opcode::{Instr, Opcode};
-pub(crate) use value::{VmHeapVal, VmVal};
+pub(crate) use opcode::Instr;
+pub(crate) use value::VmVal;
 
 #[cfg(test)]
 mod diff_tests;
@@ -31,6 +29,7 @@ mod full_diff_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::opcode::Opcode;
     use crate::run_support::RunBudget;
     use crate::{ExecutionLimits, Value, ValueType};
 

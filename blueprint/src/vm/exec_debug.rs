@@ -13,8 +13,6 @@ use crate::{
     NodeKind, Value, ValueType,
 };
 use blueprint_definition::GraphId;
-use cell_id::IdGeneratorExt;
-use std::sync::Arc;
 
 /// 供 `ProgramInvocation::snapshot_frames` 直接读取的单个 `FastVm` 帧调试视图。
 pub(crate) struct FastDebugFrameData {
@@ -51,7 +49,6 @@ pub(crate) struct FastDebugStepOutcome {
     pub depth_after: usize,
     pub top_frame_after: Option<(FrameId, GraphId, u32, u64)>,
     pub effect_call: Option<EffectCallId>,
-    pub fault: Option<String>,
 }
 
 impl FastVm {
@@ -157,7 +154,6 @@ impl FastVm {
                 depth_after: depth_before,
                 top_frame_after: self.top_frame_meta(),
                 effect_call: None,
-                fault: None,
             };
         }
 
@@ -175,7 +171,6 @@ impl FastVm {
                     depth_after: self.frames.len(),
                     top_frame_after: self.top_frame_meta(),
                     effect_call: None,
-                    fault: Some(err),
                 };
             }
         };
@@ -192,22 +187,19 @@ impl FastVm {
             if self.step_debt > 0 {
                 let consumed = leased.saturating_sub(remaining);
                 self.budget.refund_steps(remaining);
-                let fault = if self.budget.remaining_steps() == 0 {
+                if self.budget.remaining_steps() == 0 {
                     self.populate_fault_source();
-                    let msg = "execution step budget exhausted".to_owned();
-                    self.state = InvocationState::Faulted(msg.clone());
-                    Some(msg)
+                    self.state =
+                        InvocationState::Faulted("execution step budget exhausted".to_owned());
                 } else {
                     self.state = InvocationState::Yielded;
-                    None
-                };
+                }
                 return FastDebugStepOutcome {
                     steps_consumed: consumed,
                     depth_before,
                     depth_after: self.frames.len(),
                     top_frame_after: self.top_frame_meta(),
                     effect_call: None,
-                    fault,
                 };
             }
         }
@@ -226,18 +218,14 @@ impl FastVm {
             }
         }
 
-        let fault = match result {
-            Ok(()) => None,
-            Err(err) => {
-                self.populate_fault_source();
-                self.state = if err.contains("cancelled") {
-                    InvocationState::Cancelled
-                } else {
-                    InvocationState::Faulted(err.clone())
-                };
-                Some(err)
-            }
-        };
+        if let Err(err) = result {
+            self.populate_fault_source();
+            self.state = if err.contains("cancelled") {
+                InvocationState::Cancelled
+            } else {
+                InvocationState::Faulted(err)
+            };
+        }
 
         FastDebugStepOutcome {
             steps_consumed: consumed,
@@ -245,7 +233,6 @@ impl FastVm {
             depth_after: self.frames.len(),
             top_frame_after: self.top_frame_meta(),
             effect_call: self.last_effect_call.take(),
-            fault,
         }
     }
 
@@ -408,11 +395,14 @@ impl FastVm {
         // 入口 `Input` 节点直接从帧参数槽位读取。
         if !input
             && let NodeKind::Input { name, .. } = &node.kind
-            && let Some(slot) = chunk
-                .debug
-                .input_ports
-                .iter()
-                .position(|p| p.id.to_string() == *name || p.name == *name)
+            && let Some(slot) = {
+                let parsed_id = name.parse::<blueprint_definition::PortId>().ok();
+                chunk
+                    .debug
+                    .input_ports
+                    .iter()
+                    .position(|p| parsed_id == Some(p.id) || p.name == *name)
+            }
             && let Some(v) = self.value_stack.get(frame.base + slot)
         {
             return Ok((Some(v.to_value_cloned()), DebugPinState::Cached));

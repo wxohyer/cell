@@ -1,7 +1,7 @@
-//! 蓝图图到静态类型寄存器字节码的编译器（M1 核心实现）。
+//! 蓝图图到静态类型寄存器字节码的编译器（覆盖 M1/M2 节点、受控集合、事件/时间轴与外部库调用）。
 //!
 //! 编译阶段完全在 `PreparedProgram::prepare()` 中执行一次：
-//! - 静态资格判定（不支持 M1 的节点自动回退旧图求值器，零回归风险）
+//! - 静态资格判定与结构化回退原因记录（`BytecodeFallbackReason`，不支持或越界时自动回退旧图求值器）
 //! - 前向类型推导与算子特化（`AddI64`/`AddF64`/`CmpI64`/`CmpF64` 等）
 //! - Pure 节点 DAG 线性化 + 短路求值（`And`/`Or`/`Select`/`SelectInt`/`Conditional`）
 //! - `MathExpression` AST 直接展平为定长寄存器指令
@@ -498,7 +498,7 @@ impl<'a> ChunkCompiler<'a> {
         &mut self,
         node_id: &str,
         phase: crate::DebugPhase,
-        effect_slot: u16,
+        _effect_slot: u16,
     ) -> Result<(), Bail> {
         let pc = self.cur_pc()?;
         let duplicate = self
@@ -510,7 +510,6 @@ impl<'a> ChunkCompiler<'a> {
                 pc,
                 node_id: node_id.to_owned(),
                 phase,
-                effect_slot,
             });
         }
         Ok(())
@@ -729,7 +728,6 @@ impl<'a> ChunkCompiler<'a> {
             local_defaults: std::mem::take(&mut self.local_defaults).into_boxed_slice(),
             reg_count: self.max_regs,
             effect_slot_count: self.effect_slots.len() as u16,
-            flow_state_count: self.flow_state_slots.len() as u16,
             pure_context: self.pure_context,
             is_function: matches!(self.entry_key, EntryKey::Function(_)),
             frame_retained_bytes,

@@ -1711,7 +1711,7 @@ impl NumericKernel {
                     let ret_base = base + instr.a as usize;
                     let ret_count = instr.b as usize;
                     if frame_idx > 0 {
-                        let popped = self.frames.pop().unwrap();
+                        let popped = self.frames.pop().ok_or("missing numeric call frame on return")?;
                         let caller = &self.frames[frame_idx - 1];
                         if let Some(desc_idx) = popped.caller_call_desc {
                             let caller_chunk = self.module.chunk(caller.chunk_idx);

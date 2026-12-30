@@ -23,12 +23,10 @@ use crate::{
     TypedArrayValue, TypedEnumValue, TypedStructValue, Value, ValueType,
 };
 use blueprint_definition::{
-    LibraryErrorMode, PortId, TimelineDefinition, TimelineTrackKind, sample_float_keys,
+    LibraryErrorMode, PortId, TimelineTrackKind, sample_float_keys,
 };
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
 use std::time::Duration;
 
 /// 60 Hz 精确三拍步长（3 拍合计严格 50 ms），与旧执行器完全一致。
@@ -213,9 +211,8 @@ impl FastVm {
             if frame.flow_states[slot].is_none() {
                 self.budget
                     .retain(std::mem::size_of::<FlowNodeState>() + 64)?;
-                frame.flow_states[slot] = Some(FlowNodeState::default());
             }
-            frame.flow_states[slot].as_mut().unwrap()
+            frame.flow_states[slot].get_or_insert_with(FlowNodeState::default)
         };
 
         let mut target_pc = desc.fallthrough_pc;
@@ -445,9 +442,8 @@ impl FastVm {
             if frame.flow_states[slot].is_none() {
                 self.budget
                     .retain(std::mem::size_of::<FlowNodeState>() + 64)?;
-                frame.flow_states[slot] = Some(FlowNodeState::default());
             }
-            frame.flow_states[slot].as_mut().unwrap()
+            frame.flow_states[slot].get_or_insert_with(FlowNodeState::default)
         };
 
         let (sample_t, forward, next_pc, push_wait, crossed_pins) = match entry_kind {
@@ -1573,7 +1569,7 @@ impl FastVm {
         let value = if matches!(value, Value::Array(_) | Value::Struct(_) | Value::Enum(_)) {
             self.canonical_owned_values(std::slice::from_ref(&desc.ty), vec![value])?
                 .pop()
-                .unwrap()
+                .ok_or("canonicalized public property value missing")?
         } else {
             value
         };

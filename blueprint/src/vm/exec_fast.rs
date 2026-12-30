@@ -399,37 +399,6 @@ impl FastVm {
         Some((fid, graph_id, node_id, ordinal))
     }
 
-    /// 供挂起态调试快照构建栈帧摘要。
-    pub(crate) fn debug_frame_summaries(
-        &self,
-    ) -> Vec<(
-        Option<FrameId>,
-        blueprint_definition::GraphId,
-        EntryKey,
-        String,
-        u64,
-    )> {
-        let pending_node = self.pending_suspend.as_ref().map(|p| p.node_id());
-        self.frames
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let chunk = self.module.chunk(f.chunk_idx);
-                let node_id = if i + 1 == self.frames.len()
-                    && let Some(n) = pending_node
-                {
-                    n.to_owned()
-                } else {
-                    chunk
-                        .node_at_pc(f.pc.saturating_sub(1))
-                        .unwrap_or("")
-                        .to_owned()
-                };
-                (f.id.get().copied(), chunk.graph_id, chunk.entry_key, node_id, f.ordinal)
-            })
-            .collect()
-    }
-
     pub(crate) fn has_stepped(&self) -> bool {
         self.stepped
     }
@@ -1409,7 +1378,7 @@ impl FastVm {
                 Opcode::Return => {
                     let ret_base = base + instr.a as usize;
                     let ret_count = instr.b as usize;
-                    let popped = self.frames.pop().unwrap();
+                    let popped = self.frames.pop().ok_or("missing active frame on return")?;
                     self.cont_stack.truncate(popped.cont_base);
 
                     if let Some(caller) = self.frames.last() {
@@ -1472,7 +1441,7 @@ impl FastVm {
                     {
                         self.canonical_owned_values(std::slice::from_ref(&desc.ty), vec![raw])?
                             .pop()
-                            .unwrap()
+                            .ok_or("canonicalized variable value missing")?
                     } else {
                         raw
                     };
@@ -1772,7 +1741,10 @@ impl FastVm {
         loop {
             let cont_base = self.frames[frame_idx].cont_base;
             while self.cont_stack.len() > cont_base {
-                match self.cont_stack.pop().unwrap() {
+                let Some(cont) = self.cont_stack.pop() else {
+                    break;
+                };
+                match cont {
                     VmCont::Jump(next_pc) => {
                         *pc = next_pc as usize;
                         return Ok(false);
@@ -1928,7 +1900,7 @@ impl FastVm {
                             self.push_foreach_body_frame(
                                 frame_idx, body_entry, body_chunk, item, next_index,
                             )?;
-                            let top = self.frames.last().unwrap();
+                            let top = self.frames.last().ok_or("missing foreach body frame")?;
                             *chunk_idx = top.chunk_idx;
                             *base = top.base;
                             *pc = top.pc as usize;
@@ -1966,7 +1938,7 @@ impl FastVm {
         }
 
         // 无输出帧隐式正常完成（ForEach 迭代体退出计费 1 步以保持严格帧退出预算对齐）。
-        let popped = self.frames.pop().unwrap();
+        let popped = self.frames.pop().ok_or("missing active frame on return")?;
         self.cont_stack.truncate(popped.cont_base);
         if let Some(caller) = self.frames.last() {
             if popped.is_foreach_body {

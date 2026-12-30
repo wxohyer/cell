@@ -89,6 +89,572 @@ impl NumericFrame {
     }
 }
 
+/// 直线型无装箱 `f64` 指令操作码（全值 `Copy`，零 `VmVal` 判别、零 `Arc` Drop 检查）。
+#[derive(Clone, Copy, Debug)]
+enum F64OpKind {
+    Move,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Pow,
+    Neg,
+    Square,
+    Unary(MathUnaryOp),
+    Binary(MathBinaryOp),
+    Clamp,
+    Lerp,
+    NearlyEq,
+    Cmp(CompareMode),
+    NotBool,
+    XorBool,
+    CastToBool,
+}
+
+/// 直线型无装箱 `f64` 指令条目（16 字节紧凑只读结构）。
+#[derive(Clone, Copy, Debug)]
+struct F64Op {
+    kind: F64OpKind,
+    dst: u16,
+    a: u16,
+    b: u16,
+    c: u16,
+    /// 原始字节码 PC（仅在故障时用于反查冷表 `SourceLocation`）。
+    src_pc: u32,
+}
+
+/// 单块无分支纯 `f64`/布尔函数的真无装箱执行计划。
+///
+/// - 寄存器区为紧凑连续的 `Vec<f64>`（每槽 8 字节，无 Drop 粘滞代码）；
+/// - 固定参数与常量在构造期预载并做副本/冗余有限校验折叠；
+/// - 每次采样仅写 `regs[x_slot] = x` 后直跑紧凑 `f64` 指令流。
+struct UnboxedF64Plan {
+    ops: Box<[F64Op]>,
+    regs: Vec<f64>,
+    x_slot: usize,
+    y_reg: usize,
+    valid_reg: Option<usize>,
+    /// 单样本固定逻辑步数（与 `CompiledChunk` 全路径 `ChargeBlock` 之和完全一致）。
+    fixed_steps: u32,
+    /// 有局部变量时的默认值重置表（纯数学公式通常为空，零开销）。
+    local_resets: Box<[(usize, f64)]>,
+}
+
+impl UnboxedF64Plan {
+    fn try_build(
+        chunk: &CompiledChunk,
+        init_stack: &[VmVal],
+        x_slot: u16,
+        y_out_idx: usize,
+        valid_out_idx: Option<usize>,
+    ) -> Option<Self> {
+        let reg_count = chunk.reg_count as usize;
+        // 1. 预扫线性路径（跟随无条件 Jump，拦截环或任意分支/调用）并统计寄存器写入次数。
+        let mut linear_pcs = Vec::with_capacity(chunk.code.len());
+        let mut visited = vec![false; chunk.code.len()];
+        let mut write_counts = vec![0u32; reg_count];
+        let mut pc = 0usize;
+        let mut fixed_steps = 0u32;
+        let mut ret_instr: Option<(u16, u16)> = None;
+
+        while pc < chunk.code.len() {
+            if visited[pc] {
+                return None;
+            }
+            visited[pc] = true;
+            let instr = chunk.code[pc];
+            match instr.op {
+                Opcode::Jump => {
+                    pc = instr.jump_target() as usize;
+                    continue;
+                }
+                Opcode::ChargeBlock => {
+                    fixed_steps = fixed_steps.checked_add(u32::from(instr.a))?;
+                    pc += 1;
+                    continue;
+                }
+                Opcode::Return => {
+                    ret_instr = Some((instr.a, instr.b));
+                    break;
+                }
+                Opcode::MarkEffectReady | Opcode::CheckEffectReady => {
+                    // 直线无分支路径若遇到 CheckEffectReady 直接交通用内核校验以保证语义严密。
+                    if instr.op == Opcode::CheckEffectReady {
+                        return None;
+                    }
+                    pc += 1;
+                    continue;
+                }
+                Opcode::LoadConst
+                | Opcode::LoadBool
+                | Opcode::Move
+                | Opcode::SetLocal
+                | Opcode::AddF64
+                | Opcode::SubF64
+                | Opcode::MulF64
+                | Opcode::DivF64
+                | Opcode::RemF64
+                | Opcode::PowF64
+                | Opcode::NegF64
+                | Opcode::CmpF64
+                | Opcode::MathUnaryF64
+                | Opcode::MathBinaryF64
+                | Opcode::ClampF64
+                | Opcode::LerpF64
+                | Opcode::NearlyEqF64
+                | Opcode::EnsureFiniteF64
+                | Opcode::NotBool
+                | Opcode::XorBool
+                | Opcode::CastToBool => {
+                    let dst = instr.a as usize;
+                    if dst >= reg_count {
+                        return None;
+                    }
+                    write_counts[dst] = write_counts[dst].saturating_add(1);
+                    linear_pcs.push(pc);
+                    pc += 1;
+                }
+                _ => return None,
+            }
+        }
+        let (ret_base, ret_count) = ret_instr?;
+        if y_out_idx >= ret_count as usize
+            || valid_out_idx.is_some_and(|idx| idx >= ret_count as usize)
+        {
+            return None;
+        }
+        if fixed_steps == 0 {
+            return None;
+        }
+
+        // 2. 初始化扁平 `Vec<f64>` 寄存器与常量/别名表。
+        let mut regs = vec![0.0f64; reg_count];
+        let mut is_const = vec![false; reg_count];
+        let mut alias: Vec<u16> = (0..reg_count as u16).collect();
+        for (slot, val) in init_stack.iter().enumerate().take(chunk.inputs.len()) {
+            if slot == x_slot as usize {
+                continue;
+            }
+            match val {
+                VmVal::Float(v) if v.is_finite() => {
+                    regs[slot] = *v;
+                    is_const[slot] = true;
+                }
+                _ => return None,
+            }
+        }
+        let mut local_resets = Vec::with_capacity(chunk.local_defaults.len());
+        let local_base = chunk.local_base as usize;
+        for (i, default_val) in chunk.local_defaults.iter().enumerate() {
+            let v = match default_val {
+                VmVal::Float(f) if f.is_finite() => *f,
+                VmVal::Bool(b) => {
+                    if *b {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                VmVal::None => 0.0,
+                _ => return None,
+            };
+            regs[local_base + i] = v;
+            local_resets.push((local_base + i, v));
+        }
+
+        // 3. 降级为无装箱 `F64Op` 序列，同时折叠静态常量、固定参数 `EnsureFiniteF64` 与一次性 `Move`。
+        let mut ops = Vec::with_capacity(linear_pcs.len());
+        for src_pc in linear_pcs {
+            let instr = chunk.code[src_pc];
+            let dst = instr.a;
+            let single_write = write_counts[dst as usize] == 1
+                && !(dst as usize >= local_base
+                    && (dst as usize) < local_base + chunk.local_defaults.len());
+            match instr.op {
+                Opcode::LoadConst => {
+                    let v = match &chunk.consts[instr.b as usize] {
+                        VmVal::Float(f) if f.is_finite() => *f,
+                        VmVal::Bool(b) => {
+                            if *b {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        }
+                        _ => return None,
+                    };
+                    if single_write {
+                        regs[dst as usize] = v;
+                        is_const[dst as usize] = true;
+                    } else {
+                        return None;
+                    }
+                }
+                Opcode::LoadBool => {
+                    let v = if instr.flags != 0 { 1.0 } else { 0.0 };
+                    if single_write {
+                        regs[dst as usize] = v;
+                        is_const[dst as usize] = true;
+                    } else {
+                        return None;
+                    }
+                }
+                Opcode::EnsureFiniteF64 => {
+                    let src = alias[instr.b as usize];
+                    // 固定参数与每次样本入口已校验有限的 x 直接别名消除；其余结果亦已由算子保证有限。
+                    if single_write && (is_const[src as usize] || src == x_slot) {
+                        alias[dst as usize] = src;
+                        is_const[dst as usize] = is_const[src as usize];
+                    } else if single_write {
+                        alias[dst as usize] = src;
+                    } else {
+                        ops.push(F64Op {
+                            kind: F64OpKind::Move,
+                            dst,
+                            a: src,
+                            b: 0,
+                            c: 0,
+                            src_pc: src_pc as u32,
+                        });
+                    }
+                }
+                Opcode::Move => {
+                    let src = alias[instr.b as usize];
+                    if single_write {
+                        alias[dst as usize] = src;
+                        is_const[dst as usize] = is_const[src as usize];
+                    } else {
+                        ops.push(F64Op {
+                            kind: F64OpKind::Move,
+                            dst,
+                            a: src,
+                            b: 0,
+                            c: 0,
+                            src_pc: src_pc as u32,
+                        });
+                    }
+                }
+                Opcode::SetLocal => {
+                    let src = alias[instr.b as usize];
+                    ops.push(F64Op {
+                        kind: F64OpKind::Move,
+                        dst,
+                        a: src,
+                        b: 0,
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::AddF64
+                | Opcode::SubF64
+                | Opcode::MulF64
+                | Opcode::DivF64
+                | Opcode::RemF64
+                | Opcode::PowF64 => {
+                    let a = alias[instr.b as usize];
+                    let b = alias[instr.c as usize];
+                    let kind = match instr.op {
+                        Opcode::AddF64 => F64OpKind::Add,
+                        Opcode::SubF64 => F64OpKind::Sub,
+                        Opcode::MulF64 => F64OpKind::Mul,
+                        Opcode::DivF64 => F64OpKind::Div,
+                        Opcode::RemF64 => F64OpKind::Rem,
+                        _ => F64OpKind::Pow,
+                    };
+                    ops.push(F64Op {
+                        kind,
+                        dst,
+                        a,
+                        b,
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::NegF64 => {
+                    let a = alias[instr.b as usize];
+                    ops.push(F64Op {
+                        kind: F64OpKind::Neg,
+                        dst,
+                        a,
+                        b: 0,
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::MathUnaryF64 => {
+                    let a = alias[instr.b as usize];
+                    let op = MathUnaryOp::from_u8(instr.flags)?;
+                    let kind = if op == MathUnaryOp::Square {
+                        F64OpKind::Square
+                    } else {
+                        F64OpKind::Unary(op)
+                    };
+                    ops.push(F64Op {
+                        kind,
+                        dst,
+                        a,
+                        b: 0,
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::MathBinaryF64 => {
+                    let a = alias[instr.b as usize];
+                    let b = alias[instr.c as usize];
+                    let op = MathBinaryOp::from_u8(instr.flags)?;
+                    ops.push(F64Op {
+                        kind: F64OpKind::Binary(op),
+                        dst,
+                        a,
+                        b,
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::ClampF64 | Opcode::LerpF64 | Opcode::NearlyEqF64 => {
+                    let [r0, r1, r2] = chunk.ternary_descs[instr.b as usize];
+                    let kind = match instr.op {
+                        Opcode::ClampF64 => F64OpKind::Clamp,
+                        Opcode::LerpF64 => F64OpKind::Lerp,
+                        _ => F64OpKind::NearlyEq,
+                    };
+                    ops.push(F64Op {
+                        kind,
+                        dst,
+                        a: alias[r0 as usize],
+                        b: alias[r1 as usize],
+                        c: alias[r2 as usize],
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::CmpF64 => {
+                    let a = alias[instr.b as usize];
+                    let b = alias[instr.c as usize];
+                    ops.push(F64Op {
+                        kind: F64OpKind::Cmp(decode_compare_mode(instr.flags)),
+                        dst,
+                        a,
+                        b,
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::NotBool => {
+                    ops.push(F64Op {
+                        kind: F64OpKind::NotBool,
+                        dst,
+                        a: alias[instr.b as usize],
+                        b: 0,
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::XorBool => {
+                    ops.push(F64Op {
+                        kind: F64OpKind::XorBool,
+                        dst,
+                        a: alias[instr.b as usize],
+                        b: alias[instr.c as usize],
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                Opcode::CastToBool => {
+                    ops.push(F64Op {
+                        kind: F64OpKind::CastToBool,
+                        dst,
+                        a: alias[instr.b as usize],
+                        b: 0,
+                        c: 0,
+                        src_pc: src_pc as u32,
+                    });
+                }
+                _ => return None,
+            }
+        }
+
+        let y_reg = alias[ret_base as usize + y_out_idx] as usize;
+        let valid_reg = valid_out_idx.map(|i| alias[ret_base as usize + i] as usize);
+        Some(Self {
+            ops: ops.into_boxed_slice(),
+            regs,
+            x_slot: x_slot as usize,
+            y_reg,
+            valid_reg,
+            fixed_steps,
+            local_resets: local_resets.into_boxed_slice(),
+        })
+    }
+
+    /// 极速直线批量循环：直接操作 `&mut [f64]`，返回 `(next_index, completed_all)` 或 `(fault_pc, err)`。
+    #[inline]
+    fn eval_batch<F: FnMut(NumericScalarSample)>(
+        &mut self,
+        xs: &[f64],
+        mut cur_index: usize,
+        remaining: &mut u32,
+        consumed: &mut u32,
+        total_steps: &mut u64,
+        on_sample: &mut F,
+    ) -> Result<(usize, bool), (u32, String)> {
+        let fixed_steps = self.fixed_steps;
+        let x_slot = self.x_slot;
+        let y_reg = self.y_reg;
+        let valid_reg = self.valid_reg;
+        let ops = &self.ops;
+        let local_resets = &self.local_resets;
+        let regs = &mut self.regs;
+
+        while cur_index < xs.len() && *remaining >= fixed_steps {
+            *remaining -= fixed_steps;
+            *consumed = consumed.saturating_add(fixed_steps);
+            *total_steps = total_steps.saturating_add(u64::from(fixed_steps));
+
+            let x = xs[cur_index];
+            if !x.is_finite() {
+                return Err((0, "数学表达式输入包含非有限数值（NaN 或无穷大）".into()));
+            }
+            if !local_resets.is_empty() {
+                for &(slot, val) in local_resets.iter() {
+                    regs[slot] = val;
+                }
+            }
+            regs[x_slot] = x;
+
+            for op in ops.iter() {
+                let val = match op.kind {
+                    F64OpKind::Move => regs[op.a as usize],
+                    F64OpKind::Add => {
+                        let v = regs[op.a as usize] + regs[op.b as usize];
+                        if !v.is_finite() {
+                            return Err((op.src_pc, "runtime number is not finite".into()));
+                        }
+                        v
+                    }
+                    F64OpKind::Sub => {
+                        let v = regs[op.a as usize] - regs[op.b as usize];
+                        if !v.is_finite() {
+                            return Err((op.src_pc, "runtime number is not finite".into()));
+                        }
+                        v
+                    }
+                    F64OpKind::Mul => {
+                        let v = regs[op.a as usize] * regs[op.b as usize];
+                        if !v.is_finite() {
+                            return Err((op.src_pc, "runtime number is not finite".into()));
+                        }
+                        v
+                    }
+                    F64OpKind::Div => {
+                        let r = regs[op.b as usize];
+                        if r == 0.0 {
+                            return Err((op.src_pc, "division by zero".into()));
+                        }
+                        let v = regs[op.a as usize] / r;
+                        if !v.is_finite() {
+                            return Err((op.src_pc, "runtime number is not finite".into()));
+                        }
+                        v
+                    }
+                    F64OpKind::Rem => {
+                        let r = regs[op.b as usize];
+                        if r == 0.0 {
+                            return Err((op.src_pc, "数学表达式取模除数不能为 0".into()));
+                        }
+                        checked_f64(regs[op.a as usize] % r).map_err(|e| (op.src_pc, e))?
+                    }
+                    F64OpKind::Pow => checked_f64(regs[op.a as usize].powf(regs[op.b as usize]))
+                        .map_err(|e| (op.src_pc, e))?,
+                    F64OpKind::Neg => {
+                        checked_f64(-regs[op.a as usize]).map_err(|e| (op.src_pc, e))?
+                    }
+                    F64OpKind::Square => {
+                        let x0 = regs[op.a as usize];
+                        let v = x0 * x0;
+                        if !v.is_finite() {
+                            return Err((
+                                op.src_pc,
+                                "数学表达式产生非有限数值（NaN 或无穷大）".into(),
+                            ));
+                        }
+                        v
+                    }
+                    F64OpKind::Unary(uop) => {
+                        eval_math_unary(uop, regs[op.a as usize]).map_err(|e| (op.src_pc, e))?
+                    }
+                    F64OpKind::Binary(bop) => {
+                        eval_math_binary(bop, regs[op.a as usize], regs[op.b as usize])
+                            .map_err(|e| (op.src_pc, e))?
+                    }
+                    F64OpKind::Clamp => {
+                        let lo = regs[op.b as usize];
+                        let hi = regs[op.c as usize];
+                        let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+                        regs[op.a as usize].clamp(a, b)
+                    }
+                    F64OpKind::Lerp => {
+                        let x0 = regs[op.a as usize];
+                        let y0 = regs[op.b as usize];
+                        let alpha = regs[op.c as usize];
+                        checked_f64(x0 + (y0 - x0) * alpha).map_err(|e| (op.src_pc, e))?
+                    }
+                    F64OpKind::NearlyEq => {
+                        let diff = (regs[op.a as usize] - regs[op.b as usize]).abs();
+                        if diff <= regs[op.c as usize].abs() {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    F64OpKind::Cmp(mode) => {
+                        let l = regs[op.a as usize];
+                        let r = regs[op.b as usize];
+                        let ok = match mode {
+                            CompareMode::Equal => l == r,
+                            CompareMode::NotEqual => l != r,
+                            CompareMode::Less => l < r,
+                            CompareMode::LessEqual => l <= r,
+                            CompareMode::Greater => l > r,
+                            CompareMode::GreaterEqual => l >= r,
+                        };
+                        if ok { 1.0 } else { 0.0 }
+                    }
+                    F64OpKind::NotBool => {
+                        if regs[op.a as usize] == 0.0 {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    F64OpKind::XorBool => {
+                        let l = regs[op.a as usize] != 0.0;
+                        let r = regs[op.b as usize] != 0.0;
+                        if l ^ r { 1.0 } else { 0.0 }
+                    }
+                    F64OpKind::CastToBool => {
+                        if regs[op.a as usize] != 0.0 {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                };
+                regs[op.dst as usize] = val;
+            }
+
+            let y = regs[y_reg];
+            if !y.is_finite() {
+                return Err((0, "numeric result y must be finite Number".into()));
+            }
+            let valid = valid_reg.is_none_or(|r| regs[r] != 0.0);
+            on_sample(NumericScalarSample { x, y, valid });
+            cur_index += 1;
+        }
+        Ok((cur_index, cur_index >= xs.len()))
+    }
+}
+
 /// 可跨样本零分配复用的无装箱标量字节码求值器内核。
 pub(crate) struct NumericKernel {
     prepared: Arc<PreparedProgram>,
@@ -98,6 +664,8 @@ pub(crate) struct NumericKernel {
     y_out_idx: usize,
     valid_out_idx: Option<usize>,
     limits: ExecutionLimits,
+    /// 单块纯 `f64` 直线无装箱高速路径（命中时绕过 16 字节 `VmVal` 枚举判别与 Drop 检查）。
+    unboxed_plan: Option<UnboxedF64Plan>,
     /// 跨样本共享的扁平寄存器栈（永不释放容量）。
     value_stack: Vec<VmVal>,
     /// 跨样本复用的调用栈。
@@ -196,6 +764,14 @@ impl NumericKernel {
             value_stack[slot] = VmVal::Float(*v);
         }
 
+        let unboxed_plan = UnboxedF64Plan::try_build(
+            root_chunk,
+            &value_stack,
+            x_slot_usize as u16,
+            y_out_idx,
+            valid_out_idx,
+        );
+
         let mut frames = Vec::with_capacity(4);
         frames.push(NumericFrame::new(
             root_chunk_idx,
@@ -212,6 +788,7 @@ impl NumericKernel {
             y_out_idx,
             valid_out_idx,
             limits,
+            unboxed_plan,
             value_stack,
             frames,
             sample_active: false,
@@ -284,6 +861,51 @@ impl NumericKernel {
             }
         }
 
+        // 极速无装箱 `Vec<f64>` 直算快路径：当不在样本内部、无欠账且切片剩余步数足够至少 1 个完整样本时直接批量跑完。
+        let mut effective_start = start_index;
+        if !self.sample_active
+            && self.step_debt == 0
+            && let Some(plan) = self.unboxed_plan.as_mut()
+            && remaining >= plan.fixed_steps
+        {
+            match plan.eval_batch(
+                xs,
+                effective_start,
+                &mut remaining,
+                &mut consumed,
+                &mut self.total_steps,
+                &mut on_sample,
+            ) {
+                Ok((_, true)) => {
+                    return NumericEvalSliceOutcome::Completed {
+                        steps_consumed: consumed,
+                    };
+                }
+                Ok((next_idx, false)) => {
+                    effective_start = next_idx;
+                    if remaining == 0 {
+                        return NumericEvalSliceOutcome::Yielded {
+                            steps_consumed: consumed,
+                        };
+                    }
+                    // 若剩余步数不足 1 个样本，落回下方通用字节码循环按单条 ChargeBlock 精确抢占/扣至耗尽。
+                }
+                Err((fault_pc, message)) => {
+                    let chunk = self.module.chunk(self.root_chunk_idx);
+                    let source = chunk
+                        .node_at_pc(fault_pc)
+                        .and_then(|nid| self.prepared.source_location(chunk.graph_id, nid))
+                        .cloned();
+                    return NumericEvalSliceOutcome::Faulted {
+                        message,
+                        source,
+                        library_error: None,
+                        steps_consumed: consumed,
+                    };
+                }
+            }
+        }
+
         // 若尚未启动当前样本，原位初始化根帧。
         if !self.sample_active {
             if remaining == 0 {
@@ -291,12 +913,12 @@ impl NumericKernel {
                     steps_consumed: consumed,
                 };
             }
-            self.init_root_sample(xs[start_index]);
+            self.init_root_sample(xs[effective_start]);
         }
 
         match self.run_loop(
             xs,
-            start_index,
+            effective_start,
             host,
             scope,
             &mut remaining,

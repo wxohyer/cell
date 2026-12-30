@@ -2239,3 +2239,250 @@ fn m3_fast_vm_mid_run_fault_capture_produces_real_stack_and_pins() {
     assert!(fault.source.is_some());
     assert!(!fault.pins.is_empty());
 }
+
+#[test]
+fn diff_unboxed_f64_numeric_plan_matches_invocation_and_fault_source() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let x_port: PortId = ids.generate();
+    let a_port: PortId = ids.generate();
+    let b_port: PortId = ids.generate();
+    let c_port: PortId = ids.generate();
+    let y_port: PortId = ids.generate();
+
+    let expr = MathExpression::parse("sin(x) * a + x**2 * b - cos(x * c) + clamp(x, -1, 1) + x**1")
+        .unwrap();
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    for (nid, pid) in [("x", x_port), ("a", a_port), ("b", b_port), ("c", c_port)] {
+        g.add_node(Node::new(
+            nid,
+            NodeKind::Input {
+                name: pid.to_string(),
+                ty: ValueType::Float,
+            },
+        ));
+    }
+    g.add_node(Node::new("math", NodeKind::MathExpression(Arc::new(expr))));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+        },
+    ));
+    for name in ["x", "a", "b", "c"] {
+        g.connect(name, "out", "math", name).unwrap();
+    }
+    g.connect("math", "result", "ret", &y_port.to_string())
+        .unwrap();
+    g.connect_execution("begin", "then", "ret").unwrap();
+
+    let entry = EntryKey::Function(export);
+    program.graphs.insert(gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![
+                EntryPort {
+                    id: x_port,
+                    name: "x".into(),
+                    ty: ValueType::Float,
+                },
+                EntryPort {
+                    id: a_port,
+                    name: "a".into(),
+                    ty: ValueType::Float,
+                },
+                EntryPort {
+                    id: b_port,
+                    name: "b".into(),
+                    ty: ValueType::Float,
+                },
+                EntryPort {
+                    id: c_port,
+                    name: "c".into(),
+                    ty: ValueType::Float,
+                },
+            ],
+            outputs: vec![EntryPort {
+                id: y_port,
+                name: "y".into(),
+                ty: ValueType::Float,
+            }],
+        },
+    );
+    program
+        .function_purities
+        .insert(export, FunctionPurity::Pure);
+
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let selector = NumericFunctionSelector {
+        function: export,
+        x: x_port,
+        y: y_port,
+        valid: None,
+    };
+    checked_numeric_function(prepared.clone(), selector.clone()).unwrap();
+    let params = BTreeMap::from([
+        (a_port, Value::Float(1.5)),
+        (b_port, Value::Float(0.25)),
+        (c_port, Value::Float(2.0)),
+    ]);
+    let xs = vec![-3.5, -1.0, -0.0, 0.0, 0.75, 2.5];
+
+    let mut expected = Vec::new();
+    for &x in &xs {
+        let mut args = params.clone();
+        args.insert(x_port, Value::Float(x));
+        let (st, _) = assert_differential(
+            &prepared,
+            entry,
+            args,
+            ExecutionLimits::default(),
+            &DiffHost::default(),
+        );
+        let InvocationState::Completed(out) = st else {
+            panic!("expected completion");
+        };
+        let Value::Float(y) = out[&y_port] else {
+            panic!("y must be float");
+        };
+        expected.push(NumericScalarSample { x, y, valid: true });
+    }
+
+    for slice in [1u32, 3, 28, 1000] {
+        let mut eval = NumericBatchEvaluator::try_new(
+            prepared.clone(),
+            selector.clone(),
+            &params,
+            ExecutionLimits::default(),
+        )
+        .unwrap()
+        .unwrap();
+        let mut host = DiffHost::default();
+        let scope = diff_scope();
+        let mut actual = Vec::new();
+        loop {
+            match eval.eval_slice(&xs, actual.len(), &mut host, &scope, slice, |s| {
+                actual.push(s);
+            }) {
+                NumericEvalSliceOutcome::Yielded { steps_consumed } => {
+                    assert!(steps_consumed <= slice);
+                }
+                NumericEvalSliceOutcome::Completed { steps_consumed } => {
+                    assert!(steps_consumed <= slice);
+                    break;
+                }
+                NumericEvalSliceOutcome::Faulted { message, .. } => {
+                    panic!("unexpected fault at slice={slice}: {message}");
+                }
+            }
+        }
+        assert_eq!(
+            actual, expected,
+            "拆箱 f64 批处理在 slice={slice} 结果不一致"
+        );
+    }
+
+    // 校验除零故障在拆箱 f64 快路径下同样精确回溯源码位置。
+    let mut err_prog = CompiledProgram::new(owner);
+    let egid: GraphId = ids.generate();
+    let eexport = ids.generate();
+    let ex_port: PortId = ids.generate();
+    let ey_port: PortId = ids.generate();
+    let mut eg = Graph::new();
+    eg.add_node(Node::new("begin", NodeKind::BeginPlay));
+    eg.add_node(Node::new(
+        "x",
+        NodeKind::Input {
+            name: ex_port.to_string(),
+            ty: ValueType::Float,
+        },
+    ));
+    eg.add_node(Node::new(
+        "one",
+        NodeKind::Const {
+            value: Value::Float(1.0),
+        },
+    ));
+    eg.add_node(Node::new("div", NodeKind::Divide));
+    eg.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(ey_port.to_string(), ValueType::Float)]),
+        },
+    ));
+    eg.connect("one", "out", "div", "lhs").unwrap();
+    eg.connect("x", "out", "div", "rhs").unwrap();
+    eg.connect("div", "out", "ret", &ey_port.to_string())
+        .unwrap();
+    eg.connect_execution("begin", "then", "ret").unwrap();
+    let div_loc = SourceLocation {
+        owner,
+        graph: egid,
+        node: Some(ids.generate()),
+        pin: None,
+        port: None,
+    };
+    err_prog
+        .sources
+        .nodes
+        .insert((egid, "div".into()), div_loc.clone());
+    err_prog.graphs.insert(egid, Arc::new(eg));
+    err_prog.entries.insert(
+        EntryKey::Function(eexport),
+        CompiledEntry {
+            graph: egid,
+            node: "begin".into(),
+            inputs: vec![EntryPort {
+                id: ex_port,
+                name: "x".into(),
+                ty: ValueType::Float,
+            }],
+            outputs: vec![EntryPort {
+                id: ey_port,
+                name: "y".into(),
+                ty: ValueType::Float,
+            }],
+        },
+    );
+    err_prog
+        .function_purities
+        .insert(eexport, FunctionPurity::Pure);
+    let err_prep = PreparedProgram::prepare(Arc::new(err_prog)).unwrap();
+    let err_sel = NumericFunctionSelector {
+        function: eexport,
+        x: ex_port,
+        y: ey_port,
+        valid: None,
+    };
+    let mut eval = NumericBatchEvaluator::try_new(
+        err_prep,
+        err_sel,
+        &BTreeMap::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap()
+    .unwrap();
+    let mut host = DiffHost::default();
+    let mut got = Vec::new();
+    let outcome = eval.eval_slice(&[2.0, 0.0, 4.0], 0, &mut host, &diff_scope(), 1000, |s| {
+        got.push(s);
+    });
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].y, 0.5);
+    match outcome {
+        NumericEvalSliceOutcome::Faulted {
+            message, source, ..
+        } => {
+            assert!(message.contains("division by zero"));
+            assert_eq!(source, Some(div_loc));
+        }
+        other => panic!("expected division by zero fault, got {other:?}"),
+    }
+}

@@ -1741,6 +1741,8 @@ impl<'a> ChunkCompiler<'a> {
             let (reg, ty) = self.emit_pure_node(src_id, src_pin, cache, active, state_dep)?;
             let slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
             self.record_debug_pin(&node.id, pin, true, reg, slot);
+            // 上游纯节点可能推进了 pc_to_node，此处立刻把当前 PC 归属恢复给父节点，确保父节点自身指令精确溯源。
+            self.record_pc_node(&node.id)?;
             return Ok((reg, ty));
         }
 
@@ -2564,6 +2566,26 @@ impl<'a> ChunkCompiler<'a> {
                     Ok(dst)
                 }
                 _ => {
+                    // 常量幂次强度削弱：x**1 -> x，x**2 -> Square(x)（避免高频 powf 40ns 调用开销，有限浮点位级等价）。
+                    if matches!(op, MathIrBinaryOp::Pow)
+                        && let Some(MathIrNode::Number(exp)) = expr.ir_node(rhs)
+                    {
+                        if exp == 1.0 {
+                            return self.emit_math_ir_node(expr, lhs, input_regs);
+                        }
+                        if exp == 2.0 {
+                            let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
+                            let dst = self.alloc_temp()?;
+                            self.emit(Instr::new(
+                                Opcode::MathUnaryF64,
+                                MathUnaryOp::Square as u8,
+                                dst,
+                                lr,
+                                0,
+                            ));
+                            return Ok(dst);
+                        }
+                    }
                     let lr = self.emit_math_ir_node(expr, lhs, input_regs)?;
                     let rr = self.emit_math_ir_node(expr, rhs, input_regs)?;
                     let dst = self.alloc_temp()?;

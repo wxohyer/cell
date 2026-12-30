@@ -2838,8 +2838,11 @@ version = "0.1.0"
 dependencies = [
  "cell_graphics",
  "eui",
+ "eui_components",
  "math",
+ "render",
  "serde",
+ "web-time",
 ]
 
 [[package]]
@@ -2847,11 +2850,14 @@ name = "graph_studio"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cell_graphics",
  "eui",
  "eui_winit",
  "graph_canvas",
  "math",
  "mimalloc",
+ "render",
+ "web-time",
 ]
 
 [[package]]

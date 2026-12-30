@@ -1,0 +1,540 @@
+//! Composite offscreen `ExternalImageId` GPU renderer for `graph_canvas`.
+//!
+//! Combines `GraphGridPipeline`, `GraphWirePipeline`, and existing `SurfacePipeline`
+//! inside a single `EARLY_Z_DEPTH_FORMAT` (`Depth24Plus`) render pass, plus an opaque
+//! node interior Early-Z depth prepass so hardware Early-Z skips grid/wire shading
+//! under opaque node cards without modifying any existing UI pipeline.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable, cast_slice};
+use cell_graphics::{
+    GraphCameraUniform, GridUniform, SurfaceInstance, WireSegInstance, WireThemeUniform,
+    paint_image::ExternalImageId,
+};
+use math::Rect;
+
+use super::grid_pipeline::GraphGridPipeline;
+use super::wire_pipeline::{GraphWirePipeline, WireUploadStats};
+use crate::core::context::RenderContext;
+use crate::ui::external_image::{ExternalImageEncoding, ExternalImageRegistry};
+use crate::ui::surface::{EARLY_Z_DEPTH_FORMAT, SurfacePipeline};
+
+const NODE_DEPTH_PREPASS_WGSL: &str = r#"
+struct NodeDepthRect {
+    // (center_x, center_y, half_w, half_h) in screen px
+    rect: vec4<f32>,
+    // (corner_radius_px, depth_z, viewport_w, viewport_h)
+    params: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<storage, read> rects: array<NodeDepthRect>;
+
+struct VsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) local_px: vec2<f32>,
+    @location(1) @interpolate(flat) half_size_radius: vec3<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> VsOut {
+    var quad = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>( 1.0, -1.0), vec2<f32>( 1.0,  1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>( 1.0,  1.0), vec2<f32>(-1.0,  1.0),
+    );
+    let corner = quad[vid];
+    let item = rects[iid];
+    // Shrink slightly inward by 1.25px so node border AA pixels are never prematurely rejected.
+    let inner_half = max(item.rect.zw - vec2<f32>(1.25, 1.25), vec2<f32>(0.0, 0.0));
+    let local_px = corner * inner_half;
+    let screen_px = item.rect.xy + local_px;
+    let dims = max(item.params.zw, vec2<f32>(1.0, 1.0));
+    let ndc = vec2<f32>(
+        (screen_px.x / dims.x) * 2.0 - 1.0,
+        1.0 - (screen_px.y / dims.y) * 2.0,
+    );
+    var out: VsOut;
+    out.clip_pos = vec4<f32>(ndc, clamp(item.params.y, 0.001, 0.999), 1.0);
+    out.local_px = local_px;
+    out.half_size_radius = vec3<f32>(inner_half.x, inner_half.y, max(item.params.x - 1.0, 0.0));
+    return out;
+}
+
+@fragment
+fn fs_main(inp: VsOut) {
+    let half_s = inp.half_size_radius.xy;
+    let r = min(inp.half_size_radius.z, min(half_s.x, half_s.y));
+    let q = abs(inp.local_px) - half_s + vec2<f32>(r, r);
+    let dist = length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+    if (dist > 0.0) {
+        discard;
+    }
+}
+"#;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
+struct NodeDepthRect {
+    rect: [f32; 4],
+    params: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<NodeDepthRect>() == 32);
+
+struct NodeDepthPrepass {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    buffer: wgpu::Buffer,
+    capacity: usize,
+    count: u32,
+    bind_group: wgpu::BindGroup,
+    scratch: Vec<NodeDepthRect>,
+}
+
+impl NodeDepthPrepass {
+    fn create_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.graph.node_depth_prepass.rects"),
+            size: (capacity.max(1) * std::mem::size_of::<NodeDepthRect>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn create_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        buffer: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.graph.node_depth_prepass.bind_group"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buffer.as_entire_binding(),
+            }],
+        })
+    }
+
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("render.ui.graph.node_depth_prepass.shader"),
+            source: wgpu::ShaderSource::Wgsl(NODE_DEPTH_PREPASS_WGSL.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.ui.graph.node_depth_prepass.layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(
+                        std::mem::size_of::<NodeDepthRect>() as u64,
+                    ),
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("render.ui.graph.node_depth_prepass.pipeline_layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("render.ui.graph.node_depth_prepass.pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::empty(),
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: EARLY_Z_DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let capacity = 64;
+        let buffer = Self::create_buffer(device, capacity);
+        let bind_group = Self::create_bind_group(device, &layout, &buffer);
+        Self {
+            pipeline,
+            layout,
+            buffer,
+            capacity,
+            count: 0,
+            bind_group,
+            scratch: Vec::new(),
+        }
+    }
+
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        nodes: &[SurfaceInstance],
+        node_depths: &[f32],
+        viewport_size: [f32; 2],
+    ) -> u64 {
+        self.scratch.clear();
+        for (idx, inst) in nodes.iter().enumerate() {
+            // Only write Early-Z depth for opaque node bodies (`alpha >= 0.96`).
+            if inst.fill_color[3] < 0.96 || inst.rect[2] <= 2.0 || inst.rect[3] <= 2.0 {
+                continue;
+            }
+            let max_r = inst
+                .corner_radii
+                .iter()
+                .copied()
+                .fold(0.0_f32, f32::max);
+            self.scratch.push(NodeDepthRect {
+                rect: inst.rect,
+                params: [
+                    max_r,
+                    node_depths.get(idx).copied().unwrap_or(0.35),
+                    viewport_size[0],
+                    viewport_size[1],
+                ],
+            });
+        }
+        self.count = self.scratch.len() as u32;
+        if self.scratch.is_empty() {
+            return 0;
+        }
+        if self.scratch.len() > self.capacity {
+            self.capacity = self.scratch.len().next_power_of_two().max(64);
+            self.buffer = Self::create_buffer(device, self.capacity);
+            self.bind_group = Self::create_bind_group(device, &self.layout, &self.buffer);
+        }
+        let bytes = cast_slice(&self.scratch);
+        queue.write_buffer(&self.buffer, 0, bytes);
+        bytes.len() as u64
+    }
+
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
+        if self.count == 0 {
+            return 0;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.draw(0..6, 0..self.count);
+        1
+    }
+}
+
+/// Telemetry returned per GPU frame by [`GraphCanvasGpuTarget`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GraphGpuFrameStats {
+    pub draw_calls: u32,
+    pub wire_upload: WireUploadStats,
+    pub surface_upload_bytes: u64,
+    pub node_depth_prepass_count: u32,
+    pub comment_surface_count: u32,
+    pub node_surface_count: u32,
+    pub pin_count: u32,
+}
+
+/// Input frame payload submitted to [`GraphCanvasGpuTarget::encode`].
+pub struct GraphCanvasDrawData<'a> {
+    pub bounds: Rect,
+    pub scale_factor: f32,
+    pub time_sec: f32,
+    pub camera: GraphCameraUniform,
+    pub grid: GridUniform,
+    pub wire_theme: WireThemeUniform,
+    pub core_wire_segments: &'a [WireSegInstance],
+    pub dirty_wire_ranges: Option<&'a [Range<usize>]>,
+    pub orb_wire_segments: &'a [WireSegInstance],
+    pub comment_surfaces: &'a [SurfaceInstance],
+    pub node_surfaces: &'a [SurfaceInstance],
+    pub node_depths: &'a [f32],
+}
+
+/// Self-contained offscreen GPU target for rendering a `graph_canvas` viewport to an [`ExternalImageId`].
+#[derive(Default)]
+pub struct GraphCanvasGpuTarget {
+    device: Option<Arc<wgpu::Device>>,
+    format: Option<wgpu::TextureFormat>,
+    depth_size: (u32, u32),
+    depth_texture: Option<wgpu::Texture>,
+    depth_view: Option<wgpu::TextureView>,
+    grid: Option<GraphGridPipeline>,
+    wires: Option<GraphWirePipeline>,
+    surfaces: Option<SurfacePipeline>,
+    node_depth_prepass: Option<NodeDepthPrepass>,
+    surface_scratch: Vec<SurfaceInstance>,
+    surface_depths_scratch: Vec<f32>,
+    surface_clips_scratch: Vec<Option<[f32; 4]>>,
+}
+
+impl GraphCanvasGpuTarget {
+    fn ensure_pipelines(&mut self, device: &Arc<wgpu::Device>, format: wgpu::TextureFormat) {
+        let needs_init = self
+            .device
+            .as_ref()
+            .is_none_or(|old| !Arc::ptr_eq(old, device))
+            || self.format != Some(format);
+        if !needs_init {
+            return;
+        }
+        self.grid = Some(GraphGridPipeline::new(device, format));
+        self.wires = Some(GraphWirePipeline::new(device, format));
+        self.surfaces = Some(SurfacePipeline::new(device, format));
+        self.node_depth_prepass = Some(NodeDepthPrepass::new(device, format));
+        self.depth_texture = None;
+        self.depth_view = None;
+        self.depth_size = (0, 0);
+        self.device = Some(device.clone());
+        self.format = Some(format);
+    }
+
+    fn ensure_depth_view(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        if self.depth_size == (width, height) && self.depth_view.is_some() {
+            return;
+        }
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render.ui.graph.depth24plus"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: EARLY_Z_DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.depth_texture = Some(tex);
+        self.depth_view = Some(view);
+        self.depth_size = (width, height);
+    }
+
+    /// Encodes the full Early-Z graph canvas frame into `image_id`.
+    pub fn encode(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        images: &mut ExternalImageRegistry,
+        image_id: ExternalImageId,
+        data: &GraphCanvasDrawData<'_>,
+    ) -> Result<GraphGpuFrameStats, String> {
+        let size = data.bounds.size();
+        if size.x <= 0.0 || size.y <= 0.0 {
+            return Ok(GraphGpuFrameStats::default());
+        }
+        let format = ctx
+            .surface_config()
+            .ok_or("GraphCanvasGpuTarget requires a configured surface")?
+            .format;
+        let device = ctx.shared_device();
+        let queue = ctx.queue();
+        self.ensure_pipelines(&device, format);
+
+        let scale = data.scale_factor.max(1.0);
+        let width = (size.x * scale).ceil().max(1.0) as u32;
+        let height = (size.y * scale).ceil().max(1.0) as u32;
+        let encoding = if format.is_srgb() {
+            ExternalImageEncoding::LinearPremultiplied
+        } else {
+            ExternalImageEncoding::SrgbEncodedPremultiplied
+        };
+        let srgb_flag = if encoding == ExternalImageEncoding::LinearPremultiplied {
+            0.0
+        } else {
+            1.0
+        };
+
+        let target = match images.get(image_id) {
+            Some(existing)
+                if existing.size() == (width, height)
+                    && existing.format() == format
+                    && existing.encoding() == encoding =>
+            {
+                existing.clone()
+            }
+            _ => images
+                .create_target_with_encoding(image_id, width, height, format, encoding)
+                .map_err(|e| e.to_string())?,
+        };
+        self.ensure_depth_view(&device, width, height);
+
+        let mut camera = data.camera;
+        camera.viewport[0] = size.x;
+        camera.viewport[1] = size.y;
+        camera.viewport[2] = scale;
+        camera.stretch_flags[2] = srgb_flag;
+
+        let mut grid_uniform = data.grid;
+        grid_uniform.viewport_min_size = [0.0, 0.0, width as f32, height as f32];
+        grid_uniform.camera[2] = (data.grid.camera[2] * scale).max(1.0e-4);
+        grid_uniform.camera[3] = scale;
+        grid_uniform.line_params[3] = srgb_flag;
+
+        let grid = self.grid.as_mut().unwrap();
+        grid.write_uniform(queue, &grid_uniform);
+
+        let wires = self.wires.as_mut().unwrap();
+        wires.write_camera(queue, &camera);
+        wires.write_theme(queue, &data.wire_theme);
+        let wire_upload = wires.upload_segments(
+            &device,
+            queue,
+            data.core_wire_segments,
+            data.dirty_wire_ranges,
+            data.orb_wire_segments,
+        );
+
+        let prepass = self.node_depth_prepass.as_mut().unwrap();
+        let prepass_bytes = prepass.upload(
+            &device,
+            queue,
+            data.node_surfaces,
+            data.node_depths,
+            [size.x, size.y],
+        );
+
+        // Combine comment frames + node shells into a single 96B SurfaceInstanceCompact upload.
+        self.surface_scratch.clear();
+        self.surface_depths_scratch.clear();
+        self.surface_clips_scratch.clear();
+        let comment_count = data.comment_surfaces.len();
+        let node_count = data.node_surfaces.len();
+        self.surface_scratch
+            .extend_from_slice(data.comment_surfaces);
+        for i in 0..comment_count {
+            let z = (0.88 - i as f32 * 0.0002).clamp(0.80, 0.92);
+            self.surface_depths_scratch.push(z);
+            self.surface_clips_scratch.push(None);
+        }
+        self.surface_scratch.extend_from_slice(data.node_surfaces);
+        for i in 0..node_count {
+            let z = data
+                .node_depths
+                .get(i)
+                .copied()
+                .unwrap_or_else(|| (0.45 - i as f32 * 0.0001).clamp(0.25, 0.48));
+            self.surface_depths_scratch.push(z);
+            self.surface_clips_scratch.push(None);
+        }
+
+        let surfaces = self.surfaces.as_mut().unwrap();
+        surfaces.write_globals(queue, [size.x, size.y], scale, data.time_sec, [0.0, 0.0], false);
+        let surface_upload_bytes = surfaces.upload_instances(
+            &device,
+            queue,
+            &self.surface_scratch,
+            &self.surface_clips_scratch,
+            &self.surface_depths_scratch,
+        ) + prepass_bytes;
+
+        let depth_view = self.depth_view.as_ref().unwrap();
+        let mut draw_calls = 0u32;
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render.ui.graph.canvas_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target.view(),
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            // 1. Opaque node Early-Z depth prepass (color write disabled, depth write enabled).
+            draw_calls += prepass.draw(&mut pass);
+
+            // 2. Infinite fwidth grid (3-vertex fullscreen triangle, Early-Z tested against opaque nodes).
+            draw_calls += grid.draw_depth(&mut pass);
+
+            // 3. Comment / group frames (behind wires and nodes).
+            if comment_count > 0 {
+                surfaces.draw_range_with_depth(&mut pass, 0..comment_count as u32);
+                draw_calls += 1;
+            }
+
+            // 4. Wires: Sub-pass A core (depthWrite: true) + Sub-pass B feather & orb wide-quads.
+            draw_calls += wires.draw_depth(&mut pass);
+
+            // 5. Node shells & erf() shadows via 96B SurfaceInstanceCompact.
+            if node_count > 0 {
+                let start = comment_count as u32;
+                surfaces.draw_range_with_depth(&mut pass, start..(start + node_count as u32));
+                draw_calls += 1;
+            }
+        }
+
+        Ok(GraphGpuFrameStats {
+            draw_calls,
+            wire_upload,
+            surface_upload_bytes,
+            node_depth_prepass_count: prepass.count,
+            comment_surface_count: comment_count as u32,
+            node_surface_count: node_count as u32,
+            pin_count: 0,
+        })
+    }
+}
+
+/// Validates all graph WGSL modules using Naga at test time (no GPU required).
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::graph::grid_pipeline::GRAPH_GRID_WGSL_SOURCE;
+    use crate::ui::graph::wire_pipeline::GRAPH_WIRE_WGSL_SOURCE;
+
+    fn validate_wgsl(name: &str, src: &str) {
+        let module = wgpu::naga::front::wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("{name} failed WGSL parse: {e}"));
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        );
+        validator
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{name} failed Naga validation: {e}"));
+    }
+
+    #[test]
+    fn graph_wgsl_shaders_pass_naga_validation() {
+        validate_wgsl("wire.wgsl", GRAPH_WIRE_WGSL_SOURCE);
+        validate_wgsl("grid.wgsl", GRAPH_GRID_WGSL_SOURCE);
+        validate_wgsl("node_depth_prepass.wgsl", NODE_DEPTH_PREPASS_WGSL);
+    }
+}

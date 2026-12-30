@@ -29,6 +29,10 @@ pub use input::{
     ActionId, ActionKind, ActionValue, BindingConfig, InputActionSnapshot, InputConfig,
     InputConfigError, InputContext, InputFrame, InputManager, UiInputFrame,
 };
+pub use ui::graph::{
+    GRAPH_GRID_WGSL_SOURCE, GRAPH_WIRE_WGSL_SOURCE, GraphCanvasDrawData, GraphCanvasGpuTarget,
+    GraphGpuFrameStats, GraphGridPipeline, GraphWirePipeline, WireUploadStats,
+};
 pub use ui::grid::{UiGridPattern, UiGridRenderer, UiGridState, UiGridStyle, UiGridTarget};
 pub use ui::mesh_renderer::{EarlyZStats, UiDebugMode, UiMeshRenderer, UiRenderStats};
 pub use ui::post_process::{

@@ -6,10 +6,13 @@ description = "Standalone domain-agnostic debug, comparison, and stress-test stu
 
 [dependencies]
 anyhow = { workspace = true }
+cell_graphics = { workspace = true }
 eui = { path = "../../eui", default-features = false, features = ["all-widgets"] }
 eui_winit = { workspace = true }
 graph_canvas = { workspace = true }
 math = { path = "../../math" }
+render = { path = "../../render" }
+web-time = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = { workspace = true }

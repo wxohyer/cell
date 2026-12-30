@@ -10,7 +10,9 @@
 use super::chunk::*;
 use super::opcode::*;
 use super::value::VmVal;
-use crate::{CompiledEntry, CompiledProgram, EntryKey, FlowControl, Graph, Node, NodeKind, Value, ValueType};
+use crate::{
+    CompiledEntry, CompiledProgram, EntryKey, FlowControl, Graph, Node, NodeKind, Value, ValueType,
+};
 use blueprint_definition::{
     FunctionPurity, GraphId, LocalVariableId, MathExprType, MathExpression, MathIrBinaryOp,
     MathIrBuiltin, MathIrNode, MathIrUnaryOp, PortId,
@@ -18,26 +20,73 @@ use blueprint_definition::{
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-/// 编译期可归属到单次字节码块的执行入口类型（M1 子集）。
+/// 编译期可归属到单次字节码块的执行入口类型（覆盖全部多入口控制引脚与 Timeline 控制口）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ExecEntryKind {
-    Main,
-    Break,
+pub(super) enum ExecEntryKind {
+    Main = 0,
+    Reset = 1,
+    Open = 2,
+    Close = 3,
+    Toggle = 4,
+    Break = 5,
+    Play = 6,
+    PlayFromStart = 7,
+    Stop = 8,
+    Reverse = 9,
+    ReverseFromEnd = 10,
+    SetNewTime = 11,
 }
 
 impl ExecEntryKind {
-    fn from_pin(pin: Option<&String>) -> Self {
+    pub(super) fn from_pin(pin: Option<&String>) -> Self {
         match pin.map(String::as_str) {
+            Some("reset") => Self::Reset,
+            Some("open") => Self::Open,
+            Some("close") => Self::Close,
+            Some("toggle") => Self::Toggle,
             Some("break") => Self::Break,
+            Some("play") => Self::Play,
+            Some("play_from_start") => Self::PlayFromStart,
+            Some("stop") => Self::Stop,
+            Some("reverse") => Self::Reverse,
+            Some("reverse_from_end") => Self::ReverseFromEnd,
+            Some("set_new_time") => Self::SetNewTime,
             _ => Self::Main,
         }
+    }
+
+    pub(super) const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub(super) fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Reset,
+            2 => Self::Open,
+            3 => Self::Close,
+            4 => Self::Toggle,
+            5 => Self::Break,
+            6 => Self::Play,
+            7 => Self::PlayFromStart,
+            8 => Self::Stop,
+            9 => Self::Reverse,
+            10 => Self::ReverseFromEnd,
+            11 => Self::SetNewTime,
+            _ => Self::Main,
+        }
+    }
+
+    pub(super) const fn needs_data(self) -> bool {
+        matches!(self, Self::Main | Self::Toggle | Self::SetNewTime)
     }
 }
 
 /// 尝试将整个冻结 `CompiledProgram` 编译为不可变 `BytecodeModule`。
 ///
 /// 返回 `Ok(None)` 表示程序包含当前里程碑（M1）尚未覆盖的节点或超限，调用方透明回退旧解释器。
-pub(crate) fn compile_program(program: &CompiledProgram) -> Result<Option<Arc<BytecodeModule>>, String> {
+pub(crate) fn compile_program(
+    program: &CompiledProgram,
+) -> Result<Option<Arc<BytecodeModule>>, String> {
     if program.entries.is_empty() || program.entries.len() > u16::MAX as usize {
         return Ok(None);
     }
@@ -67,7 +116,7 @@ pub(crate) fn compile_program(program: &CompiledProgram) -> Result<Option<Arc<By
     })))
 }
 
-/// 判断程序是否完全落在 M1 字节码 VM 支持的节点子集内。
+/// 判断程序是否完全落在 M2 字节码 VM 支持的节点范围内（覆盖全部现代蓝图节点，仅保留旧式纯数据入口与 SubGraph/Loop/Event/AsyncWait 回退）。
 fn is_program_m1_eligible(program: &CompiledProgram) -> bool {
     for (_key, entry) in &program.entries {
         let Some(graph) = program.graphs.get(&entry.graph) else {
@@ -76,17 +125,8 @@ fn is_program_m1_eligible(program: &CompiledProgram) -> bool {
         let Some(entry_node) = graph.nodes.get(&entry.node) else {
             return false;
         };
-        // M1 专注执行流入口图（真实蓝图函数/事件/任务均从 BeginPlay 或执行节点进入）；
         // 旧式纯数据入口图在 M3 统一调试与退役旧帧前保留走旧求值器。
         if !entry_node.kind.has_execution_input() && !matches!(entry_node.kind, NodeKind::BeginPlay)
-        {
-            return false;
-        }
-        if entry
-            .inputs
-            .iter()
-            .chain(&entry.outputs)
-            .any(|p| matches!(p.ty, ValueType::Typed(_)))
         {
             return false;
         }
@@ -99,62 +139,15 @@ fn is_program_m1_eligible(program: &CompiledProgram) -> bool {
 
 fn is_graph_m1_eligible(graph: &Graph) -> bool {
     for node in graph.nodes.values() {
-        // 受控集合（Array/Struct/Enum，带 TypeTable 规范化要求）留待 M2 接入。
-        if node
-            .input_types
-            .values()
-            .chain(node.output_types.values())
-            .any(|ty| matches!(ty, ValueType::Typed(_)))
-        {
-            return false;
-        }
-        let ok = match &node.kind {
-            NodeKind::Const { value } => !matches!(
-                value,
-                Value::Array(_) | Value::Struct(_) | Value::Enum(_)
-            ),
-            NodeKind::BeginPlay
-            | NodeKind::Branch
-            | NodeKind::Yield
-            | NodeKind::Input { .. }
-            | NodeKind::GetLocal { .. }
-            | NodeKind::SetLocal { .. }
-            | NodeKind::GetVariable { .. }
-            | NodeKind::SetVariable { .. }
-            | NodeKind::Add
-            | NodeKind::Subtract
-            | NodeKind::Mul
-            | NodeKind::Divide
-            | NodeKind::Equal
-            | NodeKind::Less
-            | NodeKind::Compare { .. }
-            | NodeKind::Not
-            | NodeKind::And
-            | NodeKind::Or
-            | NodeKind::NearlyEqual
-            | NodeKind::Clamp
-            | NodeKind::Select
-            | NodeKind::SelectInt
-            | NodeKind::Conditional
-            | NodeKind::Cast { .. }
-            | NodeKind::Append
-            | NodeKind::FormatText { .. }
-            | NodeKind::MathExpression(_)
-            | NodeKind::CallFunction { .. }
-            | NodeKind::Return { .. }
-            | NodeKind::Output { .. } => true,
-            NodeKind::FlowControl(flow) => matches!(
-                flow,
-                FlowControl::SwitchOnInt { .. }
-                    | FlowControl::SwitchOnString { .. }
-                    | FlowControl::Sequence { .. }
-                    | FlowControl::ForLoop
-                    | FlowControl::ForLoopWithBreak
-                    | FlowControl::WhileLoop
-            ),
-            _ => false,
-        };
-        if !ok {
+        // 仅旧适配器遗留节点（SubGraph / Loop / Event / AsyncWait）留待旧引擎处理，其余全部纳入字节码 VM。
+        let legacy_only = matches!(
+            node.kind,
+            NodeKind::SubGraph { .. }
+                | NodeKind::Loop
+                | NodeKind::Event { .. }
+                | NodeKind::AsyncWait { .. }
+        );
+        if legacy_only {
             return false;
         }
     }
@@ -162,66 +155,110 @@ fn is_graph_m1_eligible(graph: &Graph) -> bool {
 }
 
 /// 单个入口编译上下文。
-struct ChunkCompiler<'a> {
-    program: &'a CompiledProgram,
-    entry_index: &'a BTreeMap<EntryKey, u16>,
-    graph: &'a Graph,
-    graph_id: GraphId,
-    entry_key: EntryKey,
-    entry: &'a CompiledEntry,
-    pure_context: bool,
+pub(super) struct ChunkCompiler<'a> {
+    pub(super) program: &'a CompiledProgram,
+    pub(super) entry_index: &'a BTreeMap<EntryKey, u16>,
+    pub(super) graph: &'a Graph,
+    pub(super) graph_id: GraphId,
+    pub(super) entry_key: EntryKey,
+    pub(super) entry: &'a CompiledEntry,
+    pub(super) pure_context: bool,
 
     // 寄存器分配状态
-    input_regs_by_port: HashMap<String, (u16, ValueType)>,
-    input_regs_by_name: HashMap<String, (u16, ValueType)>,
-    local_regs: HashMap<LocalVariableId, (u16, ValueType)>,
-    local_base: u16,
-    local_defaults: Vec<VmVal>,
+    pub(super) input_regs_by_port: HashMap<String, (u16, ValueType)>,
+    pub(super) input_regs_by_name: HashMap<String, (u16, ValueType)>,
+    pub(super) local_regs: HashMap<LocalVariableId, (u16, ValueType)>,
+    pub(super) local_base: u16,
+    pub(super) local_defaults: Vec<VmVal>,
     /// Effect 节点输出引脚 -> 持久化寄存器与静态类型。
-    effect_out_regs: HashMap<(String, String), (u16, ValueType)>,
+    pub(super) effect_out_regs: HashMap<(String, String), (u16, ValueType)>,
     /// Effect 节点 ID -> 槽位号（用于运行期执行就绪位图）。
-    effect_slots: HashMap<String, u16>,
+    pub(super) effect_slots: HashMap<String, u16>,
+    /// 有状态流控 / Timeline 节点 ID -> 帧内状态槽位号。
+    pub(super) flow_state_slots: HashMap<String, u16>,
     /// `ForLoop` / `ForLoopWithBreak` 节点 ID -> `(loop_id, index_reg, last_reg)`。
-    for_loop_regs: HashMap<String, (u16, u16, u16)>,
+    pub(super) for_loop_regs: HashMap<String, (u16, u16, u16)>,
     /// 可走平坦循环快路径的 `ForLoop` 节点集合及其专属循环体节点归属表。
-    flat_for_owner: HashMap<String, String>,
-    flat_for_loops: HashSet<String>,
+    pub(super) flat_for_owner: HashMap<String, String>,
+    pub(super) flat_for_loops: HashSet<String>,
     /// 持久寄存器上界（每条执行节点重置临时寄存器从此位置起分配）。
-    temp_base: u16,
-    next_temp: u16,
-    max_regs: u16,
+    pub(super) temp_base: u16,
+    pub(super) next_temp: u16,
+    pub(super) max_regs: u16,
 
     // 字节码与侧表缓冲
-    code: Vec<Instr>,
-    consts: Vec<VmVal>,
-    types: Vec<ValueType>,
-    ternary_descs: Vec<[u16; 3]>,
-    switch_ints: Vec<SwitchIntDesc>,
-    switch_strs: Vec<SwitchStrDesc>,
-    seq_conts: Vec<SeqContDesc>,
-    for_conts: Vec<ForContDesc>,
-    fn_calls: Vec<FnCallDesc>,
-    vars: Vec<VarDesc>,
-    format_texts: Vec<FormatTextDesc>,
-    math_exprs: Vec<MathExprDesc>,
-    traps: Vec<String>,
-    demand_regions: Vec<DemandRegion>,
-    pc_to_node: Vec<(u32, String)>,
+    pub(super) code: Vec<Instr>,
+    pub(super) consts: Vec<VmVal>,
+    pub(super) types: Vec<ValueType>,
+    pub(super) ternary_descs: Vec<[u16; 3]>,
+    pub(super) switch_ints: Vec<SwitchIntDesc>,
+    pub(super) switch_strs: Vec<SwitchStrDesc>,
+    pub(super) seq_conts: Vec<SeqContDesc>,
+    pub(super) for_conts: Vec<ForContDesc>,
+    pub(super) fn_calls: Vec<FnCallDesc>,
+    pub(super) vars: Vec<VarDesc>,
+    pub(super) format_texts: Vec<FormatTextDesc>,
+    pub(super) math_exprs: Vec<MathExprDesc>,
+    pub(super) stateful_flows: Vec<StatefulFlowDesc>,
+    pub(super) delays: Vec<DelayDesc>,
+    pub(super) timelines: Vec<TimelineDesc>,
+    pub(super) bindings: Vec<BindingDesc>,
+    pub(super) host_ops: Vec<HostOpDesc>,
+    pub(super) events: Vec<EventDesc>,
+    pub(super) messages: Vec<MessageDesc>,
+    pub(super) collections: Vec<CollectionDesc>,
+    pub(super) for_eaches: Vec<ForEachDesc>,
+    pub(super) public_props: Vec<PublicPropDesc>,
+    pub(super) public_subs: Vec<PublicSubDesc>,
+    pub(super) public_calls: Vec<PublicCallDesc>,
+    pub(super) lib_calls: Vec<LibraryCallDesc>,
+    pub(super) traps: Vec<String>,
+    pub(super) demand_regions: Vec<DemandRegion>,
+    pub(super) pc_to_node: Vec<(u32, String)>,
 
     // 跳转回填表
-    labels: HashMap<(String, ExecEntryKind), u32>,
-    pending_jumps: Vec<(usize, (String, ExecEntryKind))>,
-    pending_for_patches: Vec<(usize, Option<(String, ExecEntryKind)>, Option<(String, ExecEntryKind)>)>,
-    pending_seq_patches: Vec<(usize, Vec<Option<(String, ExecEntryKind)>>)>,
-    pending_switch_int_patches: Vec<(usize, Vec<Option<(String, ExecEntryKind)>>, Option<(String, ExecEntryKind)>)>,
-    pending_switch_str_patches: Vec<(usize, Vec<Option<(String, ExecEntryKind)>>, Option<(String, ExecEntryKind)>)>,
+    pub(super) labels: HashMap<(String, ExecEntryKind), u32>,
+    pub(super) pending_jumps: Vec<(usize, (String, ExecEntryKind))>,
+    pub(super) pending_for_patches: Vec<(
+        usize,
+        Option<(String, ExecEntryKind)>,
+        Option<(String, ExecEntryKind)>,
+    )>,
+    pub(super) pending_seq_patches: Vec<(usize, Vec<Option<(String, ExecEntryKind)>>)>,
+    pub(super) pending_switch_int_patches: Vec<(
+        usize,
+        Vec<Option<(String, ExecEntryKind)>>,
+        Option<(String, ExecEntryKind)>,
+    )>,
+    pub(super) pending_switch_str_patches: Vec<(
+        usize,
+        Vec<Option<(String, ExecEntryKind)>>,
+        Option<(String, ExecEntryKind)>,
+    )>,
+    pub(super) pending_stateful_patches: Vec<(usize, Vec<Option<(String, ExecEntryKind)>>)>,
+    pub(super) pending_delay_patches: Vec<(usize, Option<(String, ExecEntryKind)>)>,
+    pub(super) pending_timeline_patches: Vec<(
+        usize,
+        Option<(String, ExecEntryKind)>,
+        Option<(String, ExecEntryKind)>,
+        Vec<Option<(String, ExecEntryKind)>>,
+    )>,
+    pub(super) pending_host_op_patches: Vec<(usize, Option<(String, ExecEntryKind)>)>,
+    pub(super) pending_event_patches: Vec<(usize, Option<(String, ExecEntryKind)>)>,
+    pub(super) pending_foreach_patches: Vec<(usize, Option<(String, ExecEntryKind)>)>,
+    pub(super) pending_public_call_patches: Vec<(usize, Option<(String, ExecEntryKind)>)>,
+    pub(super) pending_lib_call_patches: Vec<(
+        usize,
+        Option<(String, ExecEntryKind)>,
+        Option<(String, ExecEntryKind)>,
+    )>,
     /// 平坦循环体结束后跳回步进块的待回填跳转列表。
-    flat_loop_step_labels: HashMap<String, u32>,
-    pending_flat_step_jumps: Vec<(usize, String)>,
+    pub(super) flat_loop_step_labels: HashMap<String, u32>,
+    pub(super) pending_flat_step_jumps: Vec<(usize, String)>,
 }
 
 /// 标记当前编译因寄存器超 65535 等限制需要优雅回退旧解释器。
-enum Bail {
+pub(super) enum Bail {
     Fallback,
 }
 
@@ -260,6 +297,7 @@ fn compile_entry(
         local_defaults: Vec::new(),
         effect_out_regs: HashMap::new(),
         effect_slots: HashMap::new(),
+        flow_state_slots: HashMap::new(),
         for_loop_regs: HashMap::new(),
         flat_for_owner: HashMap::new(),
         flat_for_loops: HashSet::new(),
@@ -278,6 +316,19 @@ fn compile_entry(
         vars: Vec::new(),
         format_texts: Vec::new(),
         math_exprs: Vec::new(),
+        stateful_flows: Vec::new(),
+        delays: Vec::new(),
+        timelines: Vec::new(),
+        bindings: Vec::new(),
+        host_ops: Vec::new(),
+        events: Vec::new(),
+        messages: Vec::new(),
+        collections: Vec::new(),
+        for_eaches: Vec::new(),
+        public_props: Vec::new(),
+        public_subs: Vec::new(),
+        public_calls: Vec::new(),
+        lib_calls: Vec::new(),
         traps: Vec::new(),
         demand_regions: Vec::new(),
         pc_to_node: Vec::new(),
@@ -287,6 +338,14 @@ fn compile_entry(
         pending_seq_patches: Vec::new(),
         pending_switch_int_patches: Vec::new(),
         pending_switch_str_patches: Vec::new(),
+        pending_stateful_patches: Vec::new(),
+        pending_delay_patches: Vec::new(),
+        pending_timeline_patches: Vec::new(),
+        pending_host_op_patches: Vec::new(),
+        pending_event_patches: Vec::new(),
+        pending_foreach_patches: Vec::new(),
+        pending_public_call_patches: Vec::new(),
+        pending_lib_call_patches: Vec::new(),
         flat_loop_step_labels: HashMap::new(),
         pending_flat_step_jumps: Vec::new(),
     };
@@ -306,14 +365,14 @@ impl<'a> ChunkCompiler<'a> {
         Ok(reg)
     }
 
-    fn alloc_temp(&mut self) -> Result<u16, Bail> {
+    pub(super) fn alloc_temp(&mut self) -> Result<u16, Bail> {
         let reg = self.next_temp;
         self.next_temp = self.next_temp.checked_add(1).ok_or(Bail::Fallback)?;
         self.max_regs = self.max_regs.max(self.next_temp);
         Ok(reg)
     }
 
-    fn alloc_temp_block(&mut self, count: u16) -> Result<u16, Bail> {
+    pub(super) fn alloc_temp_block(&mut self, count: u16) -> Result<u16, Bail> {
         let base = self.next_temp;
         self.next_temp = self.next_temp.checked_add(count).ok_or(Bail::Fallback)?;
         self.max_regs = self.max_regs.max(self.next_temp);
@@ -342,7 +401,7 @@ impl<'a> ChunkCompiler<'a> {
         Ok(idx)
     }
 
-    fn intern_trap(&mut self, msg: String) -> Result<u16, Bail> {
+    pub(super) fn intern_trap(&mut self, msg: String) -> Result<u16, Bail> {
         let idx = u16::try_from(self.traps.len()).map_err(|_| Bail::Fallback)?;
         self.traps.push(msg);
         Ok(idx)
@@ -354,17 +413,17 @@ impl<'a> ChunkCompiler<'a> {
         Ok(idx)
     }
 
-    fn cur_pc(&self) -> Result<u32, Bail> {
+    pub(super) fn cur_pc(&self) -> Result<u32, Bail> {
         u32::try_from(self.code.len()).map_err(|_| Bail::Fallback)
     }
 
-    fn emit(&mut self, instr: Instr) -> usize {
+    pub(super) fn emit(&mut self, instr: Instr) -> usize {
         let idx = self.code.len();
         self.code.push(instr);
         idx
     }
 
-    fn record_pc_node(&mut self, node_id: &str) -> Result<(), Bail> {
+    pub(super) fn record_pc_node(&mut self, node_id: &str) -> Result<(), Bail> {
         let pc = self.cur_pc()?;
         if self
             .pc_to_node
@@ -409,7 +468,10 @@ impl<'a> ChunkCompiler<'a> {
         let mut next_for_id = 0u16;
         for id in &sorted_node_ids {
             let node = &self.graph.nodes[*id];
-            if node.kind.is_effect() || node.kind.has_execution_input() || matches!(node.kind, NodeKind::BeginPlay) {
+            if node.kind.is_effect()
+                || node.kind.has_execution_input()
+                || matches!(node.kind, NodeKind::BeginPlay)
+            {
                 let slot = u16::try_from(self.effect_slots.len()).map_err(|_| Bail::Fallback)?;
                 self.effect_slots.insert((*id).clone(), slot);
 
@@ -432,12 +494,20 @@ impl<'a> ChunkCompiler<'a> {
                         .insert((*id).clone(), (next_for_id, idx_reg, last_reg));
                     next_for_id = next_for_id.checked_add(1).ok_or(Bail::Fallback)?;
                 }
+
+                let needs_flow_state = matches!(node.kind, NodeKind::Timeline(_))
+                    || matches!(&node.kind, NodeKind::FlowControl(flow) if flow.stateful());
+                if needs_flow_state {
+                    let fslot =
+                        u16::try_from(self.flow_state_slots.len()).map_err(|_| Bail::Fallback)?;
+                    self.flow_state_slots.insert((*id).clone(), fslot);
+                }
             }
         }
 
         // 4. 判断数据入口图还是执行流入口图。
-        let data_entry =
-            !entry_node.kind.has_execution_input() && !matches!(entry_node.kind, NodeKind::BeginPlay);
+        let data_entry = !entry_node.kind.has_execution_input()
+            && !matches!(entry_node.kind, NodeKind::BeginPlay);
 
         if data_entry {
             self.compile_data_entry(entry_node)?;
@@ -485,6 +555,19 @@ impl<'a> ChunkCompiler<'a> {
             vars: std::mem::take(&mut self.vars).into_boxed_slice(),
             format_texts: std::mem::take(&mut self.format_texts).into_boxed_slice(),
             math_exprs: std::mem::take(&mut self.math_exprs).into_boxed_slice(),
+            stateful_flows: std::mem::take(&mut self.stateful_flows).into_boxed_slice(),
+            delays: std::mem::take(&mut self.delays).into_boxed_slice(),
+            timelines: std::mem::take(&mut self.timelines).into_boxed_slice(),
+            bindings: std::mem::take(&mut self.bindings).into_boxed_slice(),
+            host_ops: std::mem::take(&mut self.host_ops).into_boxed_slice(),
+            events: std::mem::take(&mut self.events).into_boxed_slice(),
+            messages: std::mem::take(&mut self.messages).into_boxed_slice(),
+            collections: std::mem::take(&mut self.collections).into_boxed_slice(),
+            for_eaches: std::mem::take(&mut self.for_eaches).into_boxed_slice(),
+            public_props: std::mem::take(&mut self.public_props).into_boxed_slice(),
+            public_subs: std::mem::take(&mut self.public_subs).into_boxed_slice(),
+            public_calls: std::mem::take(&mut self.public_calls).into_boxed_slice(),
+            lib_calls: std::mem::take(&mut self.lib_calls).into_boxed_slice(),
             traps: std::mem::take(&mut self.traps).into_boxed_slice(),
             inputs: inputs.into_boxed_slice(),
             outputs: outputs.into_boxed_slice(),
@@ -492,7 +575,9 @@ impl<'a> ChunkCompiler<'a> {
             local_defaults: std::mem::take(&mut self.local_defaults).into_boxed_slice(),
             reg_count: self.max_regs,
             effect_slot_count: self.effect_slots.len() as u16,
+            flow_state_count: self.flow_state_slots.len() as u16,
             pure_context: self.pure_context,
+            is_function: matches!(self.entry_key, EntryKey::Function(_)),
             frame_retained_bytes,
             demand_regions: std::mem::take(&mut self.demand_regions).into_boxed_slice(),
             pc_to_node: std::mem::take(&mut self.pc_to_node).into_boxed_slice(),
@@ -544,15 +629,27 @@ impl<'a> ChunkCompiler<'a> {
                     eligible = false;
                     break;
                 };
-                // 若循环体内含子循环或 Sequence，则走通用续体栈（同样零堆分配且支持任意嵌套）。
+                // 若循环体内含子循环、Sequence、Delay、Timeline、ForEach 或带控制分支的状态流控，则走通用续体栈。
                 if matches!(
                     n.kind,
-                    NodeKind::FlowControl(
-                        FlowControl::ForLoop
-                            | FlowControl::ForLoopWithBreak
-                            | FlowControl::WhileLoop
-                            | FlowControl::Sequence { .. }
-                    )
+                    NodeKind::Delay
+                        | NodeKind::Timeline(_)
+                        | NodeKind::ForEach { .. }
+                        | NodeKind::WaitEvent { .. }
+                        | NodeKind::HostTask { .. }
+                        | NodeKind::LibraryTask { .. }
+                        | NodeKind::PublicCall { .. }
+                        | NodeKind::FlowControl(
+                            FlowControl::ForLoop
+                                | FlowControl::ForLoopWithBreak
+                                | FlowControl::WhileLoop
+                                | FlowControl::Sequence { .. }
+                                | FlowControl::DoN
+                                | FlowControl::DoOnce
+                                | FlowControl::FlipFlop
+                                | FlowControl::Gate
+                                | FlowControl::MultiGate { .. }
+                        )
                 ) {
                     eligible = false;
                     break;
@@ -637,8 +734,8 @@ impl<'a> ChunkCompiler<'a> {
             };
 
             let enqueue_edge = |pin: &str,
-                                    wl: &mut VecDeque<(String, ExecEntryKind)>,
-                                    q: &mut HashSet<(String, ExecEntryKind)>|
+                                wl: &mut VecDeque<(String, ExecEntryKind)>,
+                                q: &mut HashSet<(String, ExecEntryKind)>|
              -> Option<(String, ExecEntryKind)> {
                 let target_node = node.execution_outputs.get(pin)?;
                 let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get(pin));
@@ -650,17 +747,7 @@ impl<'a> ChunkCompiler<'a> {
             };
 
             // 静态纯上下文校验：在纯函数内遇到有外部副作用或挂起节点时发射 Trap（仅实际执行到才报错）。
-            if self.pure_context
-                && (node.kind.has_external_effect()
-                    || node.kind.can_suspend()
-                    || matches!(
-                        node.kind,
-                        NodeKind::CallFunction {
-                            purity: FunctionPurity::Impure,
-                            ..
-                        }
-                    ))
-            {
+            if self.pure_context && self.node_forbidden_in_pure(node) {
                 self.emit(Instr::charge_block(1));
                 let err = self.intern_trap(
                     "pure function cannot produce external effects, suspend or call impure code"
@@ -680,6 +767,7 @@ impl<'a> ChunkCompiler<'a> {
                     self.emit_branch_or_end(next, flat_owner.as_deref())?;
                 }
                 NodeKind::Yield => {
+                    self.emit(Instr::new(Opcode::CheckSyncAsync, 0, 0, 0, 0));
                     self.emit(Instr::charge_block(1));
                     self.emit(Instr::ab(Opcode::Yield, 0, 0));
                     let next = enqueue_edge("then", &mut worklist, &mut queued);
@@ -701,15 +789,27 @@ impl<'a> ChunkCompiler<'a> {
                             casted,
                             ty_idx,
                         ));
-                        if let Some(&(eff_reg, _)) =
-                            self.effect_out_regs.get(&(node_id.clone(), "out".into()))
-                        {
-                            self.emit(Instr::ab(Opcode::Move, eff_reg, local_reg));
+                        let eff_reg = self
+                            .effect_out_regs
+                            .get(&(node_id.clone(), "out".into()))
+                            .map(|(r, _)| *r);
+                        if let Some(eff_r) = eff_reg {
+                            self.emit(Instr::ab(Opcode::Move, eff_r, local_reg));
                         }
                         if let Some(&slot) = self.effect_slots.get(&node_id) {
                             self.emit(Instr::ab(Opcode::MarkEffectReady, slot, 0));
                         }
                         let next = enqueue_edge("then", &mut worklist, &mut queued);
+                        if next.is_none()
+                            && flat_owner.is_none()
+                            && self.try_emit_implicit_return(&[(
+                                "out".into(),
+                                local_reg,
+                                local_ty,
+                            )])?
+                        {
+                            continue;
+                        }
                         self.emit_branch_or_end(next, flat_owner.as_deref())?;
                     } else {
                         let err =
@@ -732,14 +832,22 @@ impl<'a> ChunkCompiler<'a> {
                         eff_reg,
                         effect_slot,
                     });
+                    self.record_pc_node(&node_id)?;
                     self.emit(Instr::ab(Opcode::SetVar, casted, desc_idx));
                     let next = enqueue_edge("then", &mut worklist, &mut queued);
+                    if next.is_none()
+                        && flat_owner.is_none()
+                        && self.try_emit_implicit_return(&[("out".into(), casted, ty.clone())])?
+                    {
+                        continue;
+                    }
                     self.emit_branch_or_end(next, flat_owner.as_deref())?;
                 }
                 NodeKind::Branch => {
                     let (cond_reg, cond_ty) =
                         self.emit_effect_input(node, "condition", &ValueType::Bool, 1)?;
-                    let bool_reg = self.emit_cast_if_needed(cond_reg, &cond_ty, &ValueType::Bool)?;
+                    let bool_reg =
+                        self.emit_cast_if_needed(cond_reg, &cond_ty, &ValueType::Bool)?;
                     let true_target = enqueue_edge("true", &mut worklist, &mut queued);
                     let false_target = enqueue_edge("false", &mut worklist, &mut queued);
                     let jif_idx = self.emit(Instr::jump_if_false(bool_reg, 0));
@@ -773,11 +881,12 @@ impl<'a> ChunkCompiler<'a> {
                     }
                     let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
                     self.code[charge_idx].a = weight;
+                    self.emit(Instr::ab(Opcode::Return, ret_base, ret_count));
+                    // Return 无外部副作用，demand_region 覆盖至 Return 指令之后，确保中途 epoch 变更可回退重算纯调用。
                     let end_pc = self.cur_pc()?;
                     if state_dep && end_pc > start_pc {
                         self.demand_regions.push(DemandRegion { start_pc, end_pc });
                     }
-                    self.emit(Instr::ab(Opcode::Return, ret_base, ret_count));
                 }
                 NodeKind::CallFunction { export, purity, .. } => {
                     let start_pc = self.cur_pc()?;
@@ -823,8 +932,8 @@ impl<'a> ChunkCompiler<'a> {
                             }
                         }
                         if matched_all {
-                            let ret_count = u16::try_from(implicit_regs.len())
-                                .map_err(|_| Bail::Fallback)?;
+                            let ret_count =
+                                u16::try_from(implicit_regs.len()).map_err(|_| Bail::Fallback)?;
                             let ret_base = self.alloc_temp_block(ret_count)?;
                             for (i, reg) in implicit_regs.into_iter().enumerate() {
                                 self.emit(Instr::ab(Opcode::Move, ret_base + i as u16, reg));
@@ -845,6 +954,181 @@ impl<'a> ChunkCompiler<'a> {
                         &mut queued,
                     )?;
                 }
+                NodeKind::Delay => {
+                    self.compile_delay_node(node, &mut worklist, &mut queued)?;
+                }
+                NodeKind::Timeline(def) => {
+                    self.compile_timeline_node(node, def, kind, &mut worklist, &mut queued)?;
+                }
+                NodeKind::HostQuery {
+                    operation,
+                    inputs,
+                    outputs,
+                }
+                | NodeKind::HostCommand {
+                    operation,
+                    inputs,
+                    outputs,
+                }
+                | NodeKind::HostTask {
+                    operation,
+                    inputs,
+                    outputs,
+                } => {
+                    let op_kind = match node.kind {
+                        NodeKind::HostQuery { .. } => crate::HostOperationKind::Query,
+                        NodeKind::HostTask { .. } => crate::HostOperationKind::Task,
+                        _ => crate::HostOperationKind::Command,
+                    };
+                    if op_kind == crate::HostOperationKind::Task {
+                        self.emit(Instr::new(Opcode::CheckSyncAsync, 0, 0, 0, 0));
+                    }
+                    let start_pc = self.cur_pc()?;
+                    let charge_idx = self.emit(Instr::charge_block(1));
+                    let mut cache = HashMap::new();
+                    let mut active = HashSet::new();
+                    let mut state_dep = false;
+                    let next_pin = if op_kind == crate::HostOperationKind::Task {
+                        "completed"
+                    } else {
+                        "then"
+                    };
+                    let next = enqueue_edge(next_pin, &mut worklist, &mut queued);
+                    let host_outputs = self.compile_host_op(
+                        node,
+                        *operation,
+                        op_kind,
+                        inputs,
+                        outputs,
+                        &mut cache,
+                        &mut active,
+                        &mut state_dep,
+                        next.clone(),
+                        true,
+                    )?;
+                    let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
+                    self.code[charge_idx].a = weight;
+                    // demand_region 严格截止在 HostOp 提交指令之前（不含 HostOp 本身），避免挂起恢复后误回滚。
+                    let end_pc = self.cur_pc()?.saturating_sub(1);
+                    if state_dep && end_pc > start_pc {
+                        self.demand_regions.push(DemandRegion { start_pc, end_pc });
+                    }
+                    // 无论同步 HostCommand/HostQuery 还是挂起恢复后的 HostTask，末端无显式 Return 且匹配声明输出时均可隐式返回。
+                    if next.is_none() && flat_owner.is_none() && !self.entry.outputs.is_empty() {
+                        let ret_pc = self.cur_pc()?;
+                        if self.try_emit_implicit_return(&host_outputs)? {
+                            let desc_idx = self.host_ops.len() - 1;
+                            self.host_ops[desc_idx].next_pc = ret_pc;
+                            self.pending_host_op_patches.pop();
+                        }
+                    } else if op_kind != crate::HostOperationKind::Task
+                        && next.is_none()
+                        && let Some(owner_loop) = flat_owner.as_deref()
+                    {
+                        let jmp_pc = self.cur_pc()?;
+                        self.emit_end_branch(Some(owner_loop))?;
+                        let desc_idx = self.host_ops.len() - 1;
+                        self.host_ops[desc_idx].next_pc = jmp_pc;
+                        self.pending_host_op_patches.pop();
+                    }
+                }
+                NodeKind::EmitEvent { .. } | NodeKind::WaitEvent { .. } => {
+                    self.compile_event_node(
+                        node,
+                        &mut worklist,
+                        &mut queued,
+                        flat_owner.as_deref(),
+                    )?;
+                }
+                NodeKind::CallTask { export, .. } => {
+                    self.compile_call_task_node(
+                        node,
+                        *export,
+                        &mut worklist,
+                        &mut queued,
+                        flat_owner.as_deref(),
+                    )?;
+                }
+                NodeKind::ConsoleLog { .. } | NodeKind::PrintString => {
+                    self.compile_message_node(
+                        node,
+                        &mut worklist,
+                        &mut queued,
+                        flat_owner.as_deref(),
+                    )?;
+                }
+                NodeKind::ForEach { ty, body } => {
+                    self.compile_foreach_node(node, ty, *body, &mut worklist, &mut queued)?;
+                }
+                NodeKind::SubscribePublicSignal { .. } | NodeKind::PublicCall { .. } => {
+                    self.compile_public_exec_node(
+                        node,
+                        &mut worklist,
+                        &mut queued,
+                        flat_owner.as_deref(),
+                    )?;
+                }
+                NodeKind::LibraryFunction { call } | NodeKind::LibraryTask { call } => {
+                    if call.is_task() {
+                        self.emit(Instr::new(Opcode::CheckSyncAsync, 0, 0, 0, 0));
+                    }
+                    let start_pc = self.cur_pc()?;
+                    let charge_idx = self.emit(Instr::charge_block(1));
+                    let mut cache = HashMap::new();
+                    let mut active = HashSet::new();
+                    let mut state_dep = false;
+                    let then_pin = if call.is_task() { "completed" } else { "then" };
+                    let then_target = enqueue_edge(then_pin, &mut worklist, &mut queued);
+                    let failed_target = enqueue_edge("failed", &mut worklist, &mut queued);
+                    let lib_outputs = self.compile_library_call(
+                        node,
+                        call,
+                        &mut cache,
+                        &mut active,
+                        &mut state_dep,
+                        then_target.clone(),
+                        failed_target,
+                        true,
+                    )?;
+                    let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
+                    self.code[charge_idx].a = weight;
+                    // demand_region 严格截止在 LibraryCall 提交指令之前，避免挂起恢复后误回滚。
+                    let end_pc = self.cur_pc()?.saturating_sub(1);
+                    if state_dep && end_pc > start_pc {
+                        self.demand_regions.push(DemandRegion { start_pc, end_pc });
+                    }
+                    if then_target.is_none()
+                        && flat_owner.is_none()
+                        && !self.entry.outputs.is_empty()
+                    {
+                        let ret_pc = self.cur_pc()?;
+                        if self.try_emit_implicit_return(&lib_outputs)? {
+                            let desc_idx = self.lib_calls.len() - 1;
+                            self.lib_calls[desc_idx].then_pc = ret_pc;
+                            if let Some((d, _, f)) = self.pending_lib_call_patches.pop() {
+                                self.pending_lib_call_patches.push((
+                                    d,
+                                    Some(("__RESOLVED__".into(), ExecEntryKind::Main)),
+                                    f,
+                                ));
+                            }
+                        }
+                    } else if then_target.is_none()
+                        && let Some(owner_loop) = flat_owner.as_deref()
+                    {
+                        let jmp_pc = self.cur_pc()?;
+                        self.emit_end_branch(Some(owner_loop))?;
+                        let desc_idx = self.lib_calls.len() - 1;
+                        self.lib_calls[desc_idx].then_pc = jmp_pc;
+                        if let Some((d, _, f)) = self.pending_lib_call_patches.pop() {
+                            self.pending_lib_call_patches.push((
+                                d,
+                                Some(("__RESOLVED__".into(), ExecEntryKind::Main)),
+                                f,
+                            ));
+                        }
+                    }
+                }
                 _ => return Err(Bail::Fallback),
             }
         }
@@ -864,8 +1148,8 @@ impl<'a> ChunkCompiler<'a> {
         queued: &mut HashSet<(String, ExecEntryKind)>,
     ) -> Result<(), Bail> {
         let enqueue = |pin: &str,
-                           wl: &mut VecDeque<(String, ExecEntryKind)>,
-                           q: &mut HashSet<(String, ExecEntryKind)>|
+                       wl: &mut VecDeque<(String, ExecEntryKind)>,
+                       q: &mut HashSet<(String, ExecEntryKind)>|
          -> Option<(String, ExecEntryKind)> {
             let target_node = node.execution_outputs.get(pin)?;
             let target_kind = ExecEntryKind::from_pin(node.execution_input_pins.get(pin));
@@ -888,8 +1172,7 @@ impl<'a> ChunkCompiler<'a> {
                     .map(|role| enqueue(role, worklist, queued))
                     .collect();
                 let default_target = enqueue("default", worklist, queued);
-                let desc_idx =
-                    u16::try_from(self.switch_ints.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.switch_ints.len()).map_err(|_| Bail::Fallback)?;
                 self.switch_ints.push(SwitchIntDesc {
                     start_index: *start_index,
                     case_pcs: vec![0; case_targets.len()].into_boxed_slice(),
@@ -923,18 +1206,14 @@ impl<'a> ChunkCompiler<'a> {
                     targets.push(enqueue(role, worklist, queued));
                 }
                 let default_target = enqueue("default", worklist, queued);
-                let desc_idx =
-                    u16::try_from(self.switch_strs.len()).map_err(|_| Bail::Fallback)?;
+                let desc_idx = u16::try_from(self.switch_strs.len()).map_err(|_| Bail::Fallback)?;
                 self.switch_strs.push(SwitchStrDesc {
                     case_sensitive: *case_sensitive,
                     cases: entries.into_boxed_slice(),
                     default_pc: 0,
                 });
-                self.pending_switch_str_patches.push((
-                    desc_idx as usize,
-                    targets,
-                    default_target,
-                ));
+                self.pending_switch_str_patches
+                    .push((desc_idx as usize, targets, default_target));
                 self.emit(Instr::ab(Opcode::SwitchStr, str_reg, desc_idx));
             }
             FlowControl::Sequence { outputs } => {
@@ -958,10 +1237,8 @@ impl<'a> ChunkCompiler<'a> {
                 self.emit_branch_or_end(first, flat_owner)?;
             }
             FlowControl::ForLoop | FlowControl::ForLoopWithBreak => {
-                let &(loop_id, idx_reg, last_reg) = self
-                    .for_loop_regs
-                    .get(&node.id)
-                    .ok_or(Bail::Fallback)?;
+                let &(loop_id, idx_reg, last_reg) =
+                    self.for_loop_regs.get(&node.id).ok_or(Bail::Fallback)?;
                 if kind == ExecEntryKind::Break {
                     self.emit(Instr::charge_block(1));
                     self.emit(Instr::ab(Opcode::BreakFor, loop_id, 0));
@@ -1094,12 +1371,18 @@ impl<'a> ChunkCompiler<'a> {
                 self.code[jif_idx].patch_jump(done_pc);
                 self.emit_branch_or_end(completed_target, flat_owner)?;
             }
-            _ => return Err(Bail::Fallback),
+            FlowControl::DoN
+            | FlowControl::DoOnce
+            | FlowControl::FlipFlop
+            | FlowControl::Gate
+            | FlowControl::MultiGate { .. } => {
+                self.compile_stateful_flow_node(node, flow, kind, worklist, queued)?;
+            }
         }
         Ok(())
     }
 
-    fn emit_branch_or_end(
+    pub(super) fn emit_branch_or_end(
         &mut self,
         target: Option<(String, ExecEntryKind)>,
         flat_owner: Option<&str>,
@@ -1113,11 +1396,10 @@ impl<'a> ChunkCompiler<'a> {
         Ok(())
     }
 
-    fn emit_end_branch(&mut self, flat_owner: Option<&str>) -> Result<(), Bail> {
+    pub(super) fn emit_end_branch(&mut self, flat_owner: Option<&str>) -> Result<(), Bail> {
         if let Some(loop_id) = flat_owner {
             let idx = self.emit(Instr::jump(0));
-            self.pending_flat_step_jumps
-                .push((idx, loop_id.to_owned()));
+            self.pending_flat_step_jumps.push((idx, loop_id.to_owned()));
         } else {
             let allow_implicit_void = u8::from(self.entry.outputs.is_empty());
             self.emit(Instr::new(Opcode::EndBranch, allow_implicit_void, 0, 0, 0));
@@ -1179,11 +1461,56 @@ impl<'a> ChunkCompiler<'a> {
             self.switch_strs[desc_idx].default_pc = resolve(&default_t, &self.labels)?;
         }
 
+        for (desc_idx, outputs) in std::mem::take(&mut self.pending_stateful_patches) {
+            for (slot, target) in outputs.iter().enumerate() {
+                self.stateful_flows[desc_idx].output_pcs[slot] = resolve(target, &self.labels)?;
+            }
+            self.stateful_flows[desc_idx].fallthrough_pc = common_end_pc;
+        }
+
+        for (desc_idx, completed) in std::mem::take(&mut self.pending_delay_patches) {
+            self.delays[desc_idx].completed_pc = resolve(&completed, &self.labels)?;
+        }
+
+        for (desc_idx, update, finished, events) in
+            std::mem::take(&mut self.pending_timeline_patches)
+        {
+            self.timelines[desc_idx].update_pc = resolve(&update, &self.labels)?;
+            self.timelines[desc_idx].finished_pc = resolve(&finished, &self.labels)?;
+            self.timelines[desc_idx].fallthrough_pc = common_end_pc;
+            for (slot, target) in events.iter().enumerate() {
+                self.timelines[desc_idx].event_pcs[slot].1 = resolve(target, &self.labels)?;
+            }
+        }
+
+        for (desc_idx, next) in std::mem::take(&mut self.pending_host_op_patches) {
+            self.host_ops[desc_idx].next_pc = resolve(&next, &self.labels)?;
+        }
+
+        for (desc_idx, next) in std::mem::take(&mut self.pending_event_patches) {
+            self.events[desc_idx].next_pc = resolve(&next, &self.labels)?;
+        }
+
+        for (desc_idx, completed) in std::mem::take(&mut self.pending_foreach_patches) {
+            self.for_eaches[desc_idx].completed_pc = resolve(&completed, &self.labels)?;
+        }
+
+        for (desc_idx, completed) in std::mem::take(&mut self.pending_public_call_patches) {
+            self.public_calls[desc_idx].completed_pc = resolve(&completed, &self.labels)?;
+        }
+
+        for (desc_idx, then_t, failed_t) in std::mem::take(&mut self.pending_lib_call_patches) {
+            if !matches!(&then_t, Some((name, _)) if name == "__RESOLVED__") {
+                self.lib_calls[desc_idx].then_pc = resolve(&then_t, &self.labels)?;
+            }
+            self.lib_calls[desc_idx].failed_pc = resolve(&failed_t, &self.labels)?;
+        }
+
         Ok(())
     }
 
     /// 求值单个执行节点的单个数据输入引脚，并按实际参与的纯节点数回填基本块步数权重。
-    fn emit_effect_input(
+    pub(super) fn emit_effect_input(
         &mut self,
         node: &Node,
         pin: &str,
@@ -1195,7 +1522,8 @@ impl<'a> ChunkCompiler<'a> {
         let mut cache = HashMap::new();
         let mut active = HashSet::new();
         let mut state_dep = false;
-        let result = self.emit_pin_input(node, pin, expected, &mut cache, &mut active, &mut state_dep)?;
+        let result =
+            self.emit_pin_input(node, pin, expected, &mut cache, &mut active, &mut state_dep)?;
         let weight = base_steps.saturating_add(cache.len().min(u16::MAX as usize) as u16);
         self.code[charge_idx].a = weight;
         let end_pc = self.cur_pc()?;
@@ -1232,8 +1560,7 @@ impl<'a> ChunkCompiler<'a> {
             } else {
                 port.name.as_str()
             };
-            let (r, ty) =
-                self.emit_pin_input(node, pin, &port.ty, cache, active, state_dep)?;
+            let (r, ty) = self.emit_pin_input(node, pin, &port.ty, cache, active, state_dep)?;
             let casted = self.emit_cast_if_needed(r, &ty, &port.ty)?;
             arg_regs.push(casted);
             arg_types.push(port.ty.clone());
@@ -1243,8 +1570,9 @@ impl<'a> ChunkCompiler<'a> {
         let mut out_pairs = Vec::with_capacity(callee_entry.outputs.len());
         for port in &callee_entry.outputs {
             let port_key = port.id.to_string();
-            let dst = if let Some(&(eff_reg, _)) =
-                self.effect_out_regs.get(&(node.id.clone(), port_key.clone()))
+            let dst = if let Some(&(eff_reg, _)) = self
+                .effect_out_regs
+                .get(&(node.id.clone(), port_key.clone()))
             {
                 eff_reg
             } else {
@@ -1272,7 +1600,7 @@ impl<'a> ChunkCompiler<'a> {
     }
 
     /// 读取当前节点的指定输入引脚：若已连接则求值上游节点，否则应用节点默认回退值或发射 Trap。
-    fn emit_pin_input(
+    pub(super) fn emit_pin_input(
         &mut self,
         node: &Node,
         pin: &str,
@@ -1290,6 +1618,9 @@ impl<'a> ChunkCompiler<'a> {
             && let Some(default_val) = flow.default_input(pin)
         {
             return self.emit_const_value(&default_val);
+        }
+        if matches!(node.kind, NodeKind::Timeline(_)) && pin == "new_time" {
+            return self.emit_const_value(&Value::Float(0.0));
         }
         if matches!(node.kind, NodeKind::NearlyEqual) && pin == "tolerance" {
             return self.emit_const_value(&Value::Float(1e-4));
@@ -1319,6 +1650,11 @@ impl<'a> ChunkCompiler<'a> {
             }
             Value::Bool(b) => {
                 self.emit(Instr::new(Opcode::LoadBool, u8::from(*b), dst, 0, 0));
+            }
+            Value::Array(_) | Value::Struct(_) | Value::Enum(_) => {
+                let k = self.intern_const(VmVal::from_value(value.clone()))?;
+                let ty_idx = self.intern_type(ty.clone())?;
+                self.emit(Instr::abc(Opcode::LoadTypedConst, dst, k, ty_idx));
             }
             _ => {
                 let k = self.intern_const(VmVal::from_value(value.clone()))?;
@@ -1389,7 +1725,22 @@ impl<'a> ChunkCompiler<'a> {
         state_dep: &mut bool,
     ) -> Result<(u16, ValueType), Bail> {
         match &node.kind {
-            NodeKind::Const { value } => self.emit_const_value(value),
+            NodeKind::Const { value } => {
+                if matches!(value, Value::Array(_) | Value::Struct(_) | Value::Enum(_)) {
+                    let dst = self.alloc_temp()?;
+                    let expected_ty = node
+                        .output_types
+                        .get("out")
+                        .cloned()
+                        .unwrap_or_else(|| value.value_type());
+                    let k = self.intern_const(VmVal::from_value(value.clone()))?;
+                    let ty_idx = self.intern_type(expected_ty.clone())?;
+                    self.emit(Instr::abc(Opcode::LoadTypedConst, dst, k, ty_idx));
+                    Ok((dst, expected_ty))
+                } else {
+                    self.emit_const_value(value)
+                }
+            }
             NodeKind::Input { name, ty } => {
                 if let Some((reg, src_ty)) = self
                     .input_regs_by_port
@@ -1792,8 +2143,8 @@ impl<'a> ChunkCompiler<'a> {
                     let dummy = self.alloc_temp()?;
                     return Ok((dummy, ValueType::Any));
                 }
-                let outputs =
-                    self.emit_call_function_effect(node, *export, *purity, cache, active, state_dep)?;
+                let outputs = self
+                    .emit_call_function_effect(node, *export, *purity, cache, active, state_dep)?;
                 for (pin_name, reg, ty) in &outputs {
                     cache.insert((node.id.clone(), pin_name.clone()), (*reg, ty.clone()));
                 }
@@ -1812,6 +2163,118 @@ impl<'a> ChunkCompiler<'a> {
                     self.emit_pin_input(node, "in", expected, cache, active, state_dep)?;
                 let casted = self.emit_cast_if_needed(r, &ty, expected)?;
                 Ok((casted, expected.clone()))
+            }
+            NodeKind::SelfValue => {
+                *state_dep = true;
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::ab(Opcode::SelfVal, dst, 0));
+                Ok((dst, ValueType::Handle))
+            }
+            NodeKind::OwnerValue => {
+                *state_dep = true;
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::ab(Opcode::OwnerVal, dst, 0));
+                Ok((dst, ValueType::Handle))
+            }
+            NodeKind::GetBinding { binding, ty } => {
+                *state_dep = true;
+                let desc_idx = u16::try_from(self.bindings.len()).map_err(|_| Bail::Fallback)?;
+                self.bindings.push(BindingDesc {
+                    binding: *binding,
+                    ty: ty.clone(),
+                });
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::ab(Opcode::GetBinding, dst, desc_idx));
+                Ok((dst, ty.clone()))
+            }
+            NodeKind::GetPublicProperty { import, ty, .. } => {
+                *state_dep = true;
+                let (target_reg, _) = self.emit_pin_input(
+                    node,
+                    "target",
+                    &ValueType::Handle,
+                    cache,
+                    active,
+                    state_dep,
+                )?;
+                let desc_idx =
+                    u16::try_from(self.public_props.len()).map_err(|_| Bail::Fallback)?;
+                self.public_props.push(PublicPropDesc {
+                    node_id: node.id.clone(),
+                    import: *import,
+                    ty: ty.clone(),
+                    target_reg,
+                });
+                let dst = self.alloc_temp()?;
+                self.emit(Instr::ab(Opcode::PublicGetProp, dst, desc_idx));
+                Ok((dst, ty.clone()))
+            }
+            NodeKind::HostQuery {
+                operation,
+                inputs,
+                outputs,
+            } => {
+                // HostQuery 为只读查询，纯函数上下文完全允许调用。
+                let out_pairs = self.compile_host_op(
+                    node,
+                    *operation,
+                    crate::HostOperationKind::Query,
+                    inputs,
+                    outputs,
+                    cache,
+                    active,
+                    state_dep,
+                    None,
+                    false,
+                )?;
+                for (pin_name, reg, ty) in &out_pairs {
+                    cache.insert((node.id.clone(), pin_name.clone()), (*reg, ty.clone()));
+                }
+                if let Some((_, reg, ty)) = out_pairs.iter().find(|(p, _, _)| p == out_pin) {
+                    Ok((*reg, ty.clone()))
+                } else if let Some((_, reg, ty)) = out_pairs.first() {
+                    Ok((*reg, ty.clone()))
+                } else {
+                    let r = self.alloc_temp()?;
+                    self.emit(Instr::ab(Opcode::LoadNone, r, 0));
+                    Ok((r, ValueType::None))
+                }
+            }
+            NodeKind::LibraryFunction { call } => {
+                if self.pure_context && self.node_forbidden_in_pure(node) {
+                    let err = self.intern_trap(
+                        "pure function cannot produce external effects, suspend or call impure code"
+                            .into(),
+                    )?;
+                    self.emit(Instr::ab(Opcode::Trap, err, 0));
+                    let dummy = self.alloc_temp()?;
+                    return Ok((dummy, ValueType::Any));
+                }
+                let out_pairs = self.compile_library_call(
+                    node, call, cache, active, state_dep, None, None, false,
+                )?;
+                for (pin_name, reg, ty) in &out_pairs {
+                    cache.insert((node.id.clone(), pin_name.clone()), (*reg, ty.clone()));
+                }
+                if let Some((_, reg, ty)) = out_pairs.iter().find(|(p, _, _)| p == out_pin) {
+                    Ok((*reg, ty.clone()))
+                } else if let Some((_, reg, ty)) = out_pairs.first() {
+                    Ok((*reg, ty.clone()))
+                } else {
+                    let r = self.alloc_temp()?;
+                    self.emit(Instr::ab(Opcode::LoadNone, r, 0));
+                    Ok((r, ValueType::None))
+                }
+            }
+            NodeKind::ArrayMake { .. }
+            | NodeKind::ArrayGet { .. }
+            | NodeKind::ArraySet { .. }
+            | NodeKind::StructMake { .. }
+            | NodeKind::StructGet { .. }
+            | NodeKind::StructSet { .. }
+            | NodeKind::EnumConst { .. }
+            | NodeKind::EnumIs { .. } => {
+                self.compile_collection_pure_node(node, cache, active, state_dep)
             }
             _ => Err(Bail::Fallback),
         }
@@ -1845,7 +2308,9 @@ impl<'a> ChunkCompiler<'a> {
                     self.emit(Instr::ab(Opcode::EnsureFiniteF64, dst, raw_r));
                     dst
                 }
-                MathExprType::Boolean => self.emit_cast_if_needed(raw_r, &raw_ty, &ValueType::Bool)?,
+                MathExprType::Boolean => {
+                    self.emit_cast_if_needed(raw_r, &raw_ty, &ValueType::Bool)?
+                }
                 MathExprType::Vector => raw_r,
             };
             input_regs.push(checked_r);
@@ -2118,7 +2583,7 @@ impl<'a> ChunkCompiler<'a> {
     }
 
     /// 静态类型一致时零指令跳过转换；否则发射最窄的特化转换指令。
-    fn emit_cast_if_needed(
+    pub(super) fn emit_cast_if_needed(
         &mut self,
         src: u16,
         from: &ValueType,

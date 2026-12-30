@@ -144,6 +144,46 @@ pub(crate) enum Opcode {
     CheckEffectReady = 68,
     /// 无参数/固定返回错误（编译期识别出的运行期必错点，如未连接必填输入引脚）：`a = err_idx`。
     Trap = 69,
+
+    // ---- M2 扩展：有状态流控、延迟/时间轴、集合、宿主、公开接口与外部函数库 ----
+    /// 有状态流控节点（`DoN`/`DoOnce`/`FlipFlop`/`Gate`/`MultiGate`）：`a = stateful_flow_desc_idx`, `flags = entry_kind`。
+    StatefulFlow = 70,
+    /// `Delay` 节点：`a = duration_reg`, `b = delay_desc_idx`。
+    Delay = 71,
+    /// `Timeline` 节点控制入口：`a = timeline_desc_idx`, `flags = entry_kind`, `b = new_time_reg`。
+    TimelineOp = 72,
+    /// 读取 `SelfValue`：`a = dst_reg`。
+    SelfVal = 73,
+    /// 读取 `OwnerValue`：`a = dst_reg`。
+    OwnerVal = 74,
+    /// 读取 `GetBinding`：`a = dst_reg`, `b = binding_desc_idx`。
+    GetBinding = 75,
+    /// 宿主操作（`HostQuery`/`HostCommand`/`HostTask`）：`a = host_op_desc_idx`。
+    HostOp = 76,
+    /// 发射事件（`EmitEvent`）：`a = event_desc_idx`。
+    EmitEvent = 77,
+    /// 等待事件挂起（`WaitEvent`）：`a = event_desc_idx`。
+    WaitEvent = 78,
+    /// 调用可挂起任务子图（`CallTask`）：`a = fn_call_desc_idx`。
+    CallTask = 79,
+    /// 输出控制台/屏幕消息（`ConsoleLog`/`PrintString`）：`a = message_desc_idx`。
+    EmitMessage = 80,
+    /// 受控集合纯算子（`ArrayMake`/`ArrayGet`/`ArraySet`/`StructMake`/`StructGet`/`StructSet`/`EnumConst`/`EnumIs`）：`a = dst_reg`, `b = collection_desc_idx`。
+    CollectionOp = 81,
+    /// `ForEach` 集合遍历入口：`a = foreach_desc_idx`。
+    ForEachEnter = 82,
+    /// 读取跨对象公开属性（`GetPublicProperty`）：`a = dst_reg`, `b = public_prop_desc_idx`。
+    PublicGetProp = 83,
+    /// 订阅跨对象公开信号（`SubscribePublicSignal`）：`a = public_sub_desc_idx`。
+    PublicSubscribe = 84,
+    /// 调用跨对象公开接口（`PublicCall`）：`a = public_call_desc_idx`。
+    PublicCall = 85,
+    /// 调用外部函数库（`LibraryFunction`/`LibraryTask`）：`a = lib_call_desc_idx`。
+    LibraryCall = 86,
+    /// 加载复合受控常量（`Array`/`Struct`/`Enum`）并确保按当前 `TypeTable` 规范化：`a = dst_reg`, `b = const_idx`, `c = type_idx`。
+    LoadTypedConst = 87,
+    /// 在任何异步节点求值其上游纯输入前先行校验同步/公开同步模式限制：`flags = 1` 表示 `PublicCall`，`0` 表示其余异步节点。
+    CheckSyncAsync = 88,
 }
 
 /// 数学表达式与蓝图共享的单参内建算子编号（存入 `Instr.flags`）。

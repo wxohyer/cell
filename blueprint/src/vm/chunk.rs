@@ -4,8 +4,14 @@
 //! 运行期 `exec_fast` 仅通过整数索引直访，零哈希、零字符串查找。
 
 use super::{Instr, VmVal};
-use crate::{EntryKey, ValueType};
-use blueprint_definition::{GraphId, MathExpression, PortId, VariableId};
+use crate::{
+    CompiledLibraryCall, EntryKey, FlowControl, HostOperation, HostOperationKind, TypeKey,
+    ValueType,
+};
+use blueprint_definition::{
+    BindingId, EventId, FieldId, GraphId, ImportId, MathExpression, PortId, TimelineDefinition,
+    VariableId, VariantId,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -79,6 +85,220 @@ pub(crate) struct MathExprDesc {
     pub arg_regs: Box<[u16]>,
 }
 
+/// 有状态流控节点描述符（`DoN`/`DoOnce`/`FlipFlop`/`Gate`/`MultiGate`）。
+#[derive(Debug)]
+pub(crate) struct StatefulFlowDesc {
+    pub node_id: String,
+    pub flow: FlowControl,
+    pub flow_state_slot: u16,
+    pub effect_slot: u16,
+    /// 输出数据寄存器（`DoN.counter` / `FlipFlop.is_a`）。
+    pub out_reg: Option<u16>,
+    /// 输入参数寄存器：`DoN=[n]`、`DoOnce/Gate=[start_closed]`、`MultiGate=[is_random, loop, start_index]`。
+    pub arg_regs: Box<[u16]>,
+    /// 按角色顺序排列的输出分支 PC（`DoN=[exit]`、`DoOnce=[completed]`、`FlipFlop=[a, b]`、`Gate=[exit]`、`MultiGate=[out_0..]`）。
+    pub output_pcs: Box<[u32]>,
+    /// 无触发分支时的落脚 PC（通常为 `common_end_pc`）。
+    pub fallthrough_pc: u32,
+}
+
+/// `Delay` 节点描述符。
+#[derive(Debug)]
+pub(crate) struct DelayDesc {
+    pub node_id: String,
+    pub effect_slot: u16,
+    pub completed_pc: u32,
+}
+
+/// `Timeline` 节点描述符。
+#[derive(Debug)]
+pub(crate) struct TimelineDesc {
+    pub node_id: String,
+    pub def: Arc<TimelineDefinition>,
+    pub flow_state_slot: u16,
+    pub effect_slot: u16,
+    /// `direction` 输出寄存器。
+    pub direction_reg: Option<u16>,
+    /// 非事件轨道输出寄存器（与 `def.tracks` 中对应轨道的 `(track_id, reg)` 映射）。
+    pub track_regs: Box<[(String, u16)]>,
+    /// 事件轨道引脚名 -> 目标 PC 映射。
+    pub event_pcs: Box<[(String, u32)]>,
+    pub update_pc: u32,
+    pub finished_pc: u32,
+    pub fallthrough_pc: u32,
+}
+
+/// `GetBinding` 描述符。
+#[derive(Debug)]
+pub(crate) struct BindingDesc {
+    pub binding: BindingId,
+    pub ty: ValueType,
+}
+
+/// `HostQuery` / `HostCommand` / `HostTask` 描述符。
+#[derive(Debug)]
+pub(crate) struct HostOpDesc {
+    pub node_id: String,
+    pub operation: HostOperation,
+    pub kind: HostOperationKind,
+    pub inputs: Box<[(String, u16, ValueType)]>,
+    pub outputs: Box<[(String, u16, ValueType)]>,
+    pub effect_slot: u16,
+    pub next_pc: u32,
+}
+
+/// `EmitEvent` / `WaitEvent` 描述符。
+#[derive(Debug)]
+pub(crate) struct EventDesc {
+    pub node_id: String,
+    pub event: EventId,
+    pub target_reg: Option<u16>,
+    /// `EmitEvent` 使用的实参 `(pin_name, reg, ty)`。
+    pub inputs: Box<[(String, u16, ValueType)]>,
+    /// `WaitEvent` 恢复后写入的输出 `(pin_name, reg, ty)`。
+    pub outputs: Box<[(String, u16, ValueType)]>,
+    pub effect_slot: u16,
+    pub next_pc: u32,
+}
+
+/// `ConsoleLog` / `PrintString` 描述符。
+#[derive(Debug)]
+pub(crate) enum MessageKindDesc {
+    ConsoleLog {
+        prefix: Option<String>,
+        in_reg: u16,
+    },
+    PrintString {
+        in_reg: u16,
+        print_to_screen_reg: u16,
+        print_to_log_reg: u16,
+        text_color_reg: u16,
+        duration_reg: u16,
+        key_reg: u16,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) struct MessageDesc {
+    pub node_id: String,
+    pub kind: MessageKindDesc,
+    pub eff_reg: Option<u16>,
+    pub effect_slot: u16,
+}
+
+/// 受控集合纯算子描述符。
+#[derive(Debug)]
+pub(crate) enum CollectionOpKind {
+    ArrayMake {
+        ty: TypeKey,
+        item_regs: Box<[u16]>,
+    },
+    ArrayGet {
+        ty: TypeKey,
+        array_reg: u16,
+        index_reg: u16,
+    },
+    ArraySet {
+        ty: TypeKey,
+        array_reg: u16,
+        index_reg: u16,
+        value_reg: u16,
+    },
+    StructMake {
+        ty: TypeKey,
+        field_regs: Box<[(FieldId, u16)]>,
+    },
+    StructGet {
+        ty: TypeKey,
+        struct_reg: u16,
+        field: FieldId,
+    },
+    StructSet {
+        ty: TypeKey,
+        struct_reg: u16,
+        field: FieldId,
+        value_reg: u16,
+    },
+    EnumConst {
+        ty: TypeKey,
+        variant: VariantId,
+    },
+    EnumIs {
+        ty: TypeKey,
+        variant: VariantId,
+        in_reg: u16,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) struct CollectionDesc {
+    pub node_id: String,
+    pub kind: CollectionOpKind,
+}
+
+/// `ForEach` 集合遍历描述符。
+#[derive(Debug)]
+pub(crate) struct ForEachDesc {
+    pub node_id: String,
+    pub ty: TypeKey,
+    pub body_entry: EntryKey,
+    pub body_chunk: u16,
+    pub body_is_task: bool,
+    pub array_reg: u16,
+    pub count_reg: Option<u16>,
+    pub effect_slot: u16,
+    pub completed_pc: u32,
+}
+
+/// `GetPublicProperty` 描述符。
+#[derive(Debug)]
+pub(crate) struct PublicPropDesc {
+    pub node_id: String,
+    pub import: ImportId,
+    pub ty: ValueType,
+    pub target_reg: u16,
+}
+
+/// `SubscribePublicSignal` 描述符。
+#[derive(Debug)]
+pub(crate) struct PublicSubDesc {
+    pub node_id: String,
+    pub import: ImportId,
+    pub event: EventId,
+    pub target_reg: u16,
+    pub effect_slot: u16,
+}
+
+/// `PublicCall` 描述符。
+#[derive(Debug)]
+pub(crate) struct PublicCallDesc {
+    pub node_id: String,
+    pub import: ImportId,
+    pub target_reg: u16,
+    /// `(pin_name, Option<PortId>, reg, ty)`（编译期预解析 PortId，零运行期字符串解析）。
+    pub args: Box<[(String, Option<PortId>, u16, ValueType)]>,
+    pub outputs: Box<[(String, u16, ValueType)]>,
+    pub effect_slot: u16,
+    pub completed_pc: u32,
+}
+
+/// `LibraryFunction` / `LibraryTask` 描述符。
+#[derive(Debug)]
+pub(crate) struct LibraryCallDesc {
+    pub node_id: String,
+    pub call: Arc<CompiledLibraryCall>,
+    pub public_target_reg: Option<u16>,
+    /// 业务输入引脚（已按 pin 名排序）：`(pin_name, Option<PortId>, reg, ty)`。
+    pub args: Box<[(String, Option<PortId>, u16, ValueType)]>,
+    /// 正常输出寄存器：`(pin_name, reg, ty)`。
+    pub outputs: Box<[(String, u16, ValueType)]>,
+    /// 捕获业务错误时的错误输出寄存器（`code`/`message`/`field` 的 PortId 字符串 -> reg）。
+    pub error_outputs: Box<[(String, u16)]>,
+    pub effect_slot: u16,
+    pub then_pc: u32,
+    pub failed_pc: u32,
+}
+
 /// 纯数据序言区间，用于在 `host.state_epoch` 变更时将未提交的纯求值回退到序言起点重算。
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DemandRegion {
@@ -103,6 +323,19 @@ pub(crate) struct CompiledChunk {
     pub vars: Box<[VarDesc]>,
     pub format_texts: Box<[FormatTextDesc]>,
     pub math_exprs: Box<[MathExprDesc]>,
+    pub stateful_flows: Box<[StatefulFlowDesc]>,
+    pub delays: Box<[DelayDesc]>,
+    pub timelines: Box<[TimelineDesc]>,
+    pub bindings: Box<[BindingDesc]>,
+    pub host_ops: Box<[HostOpDesc]>,
+    pub events: Box<[EventDesc]>,
+    pub messages: Box<[MessageDesc]>,
+    pub collections: Box<[CollectionDesc]>,
+    pub for_eaches: Box<[ForEachDesc]>,
+    pub public_props: Box<[PublicPropDesc]>,
+    pub public_subs: Box<[PublicSubDesc]>,
+    pub public_calls: Box<[PublicCallDesc]>,
+    pub lib_calls: Box<[LibraryCallDesc]>,
     pub traps: Box<[String]>,
     /// 入口输入端口信息（按编译期固定寄存器 `0..inputs.len()` 排列）。
     pub inputs: Box<[(PortId, ValueType)]>,
@@ -115,8 +348,12 @@ pub(crate) struct CompiledChunk {
     pub reg_count: u16,
     /// 本帧 Effect 槽位总数（用于运行期位图校验未执行 Effect 输出禁读）。
     pub effect_slot_count: u16,
+    /// 本帧有状态流控 / Timeline 节点私有状态槽位数。
+    pub flow_state_count: u16,
     /// 本入口是否默认处于纯函数上下文。
     pub pure_context: bool,
+    /// 本入口是否为 Function（与 `EntryKey::Function(_)` 对应，用于禁止函数内挂起）。
+    pub is_function: bool,
     /// 帧进入时一次性计费的保留字节数估算。
     pub frame_retained_bytes: usize,
     /// 含状态依赖纯节点的序言 PC 区间（按 `start_pc` 升序）。

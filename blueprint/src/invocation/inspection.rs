@@ -475,6 +475,32 @@ impl ProgramInvocation {
         })
     }
     fn snapshot_frames(&self, budget: &mut SnapshotBudget) -> Vec<DebugFrameSnapshot> {
+        if let Some(fast) = &self.fast_vm {
+            let summaries = fast.debug_frame_summaries();
+            let header = std::mem::size_of::<DebugFrameSnapshot>();
+            let count = summaries
+                .len()
+                .min(budget.limits.frames)
+                .min(budget.limits.bytes.saturating_sub(budget.bytes) / header);
+            budget.take(count * header);
+            let mut frames = Vec::with_capacity(count);
+            for (fid, graph, entry, node_id, _) in summaries.into_iter().rev().take(count) {
+                let source = self.prepared.source_location(graph, &node_id).cloned();
+                frames.push(DebugFrameSnapshot {
+                    frame: fid.unwrap_or_else(|| cell_id::SystemIdGenerator.generate()),
+                    graph,
+                    entry: Some(entry),
+                    source,
+                    arguments: Vec::new(),
+                    locals: Vec::new(),
+                    local_epoch: 0,
+                    outputs: Vec::new(),
+                    temporaries: Vec::new(),
+                    truncated: false,
+                });
+            }
+            return frames;
+        }
         let mut frames = Vec::new();
         // Reserve the stack first. A large local in the innermost frame
         // must not crowd its callers out of a bounded snapshot.

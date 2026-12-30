@@ -7,19 +7,56 @@
 //! - 紧凑无堆分配续体栈 `cont_stack: Vec<VmCont>`
 
 use super::chunk::{BytecodeModule, CompiledChunk};
+use super::exec_m2::M2Flow;
 use super::opcode::{MathBinaryOp, MathUnaryOp, Opcode, decode_compare_mode};
 use super::value::VmVal;
-use crate::program::{EntryKey, ExecutionLimits, Host, InvocationScope, InvocationState, NamedValues, StepResult};
+use crate::program::{
+    EntryKey, ExecutionLimits, FrameId, Host, HostParameter, HostTaskHandle, InstanceHandle,
+    InvocationScope, InvocationState, NamedValues, StepResult,
+};
 use crate::run_support::{MAX_VALUE_BYTES, RunBudget, check_value_size};
-use crate::{PreparedProgram, SourceLocation, Value, ValueType};
-use blueprint_definition::CompareMode;
-use std::collections::BTreeMap;
+use crate::{
+    CompiledLibraryCall, FlowNodeState, LibraryCallError, PreparedProgram, SourceLocation,
+    TypedArrayValue, Value, ValueType,
+};
+use blueprint_definition::{CompareMode, EventId};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::Arc;
+use std::time::Duration;
 
-/// 紧凑帧续体条目（纯 `Copy`，存放在可复用 `Vec` 中，无堆分配）。
-#[derive(Clone, Copy, Debug)]
-enum VmCont {
-    /// `Sequence` 后续分支 PC。
+/// Timeline 60Hz 定时步长状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct VmTimelineStep {
+    pub duration: Duration,
+    pub next_phase: usize,
+}
+
+/// 延迟路径唤醒路由。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum VmDelayRoute {
+    Completed(u32),
+    Timeline {
+        desc_idx: u16,
+        generation: u64,
+        step: VmTimelineStep,
+    },
+}
+
+/// 帧内延迟队列项（按 `(deadline, ordinal)` 确定性出队）。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct VmDelayedPath {
+    pub deadline: Duration,
+    pub ordinal: u64,
+    pub node_id: String,
+    pub route: VmDelayRoute,
+}
+
+/// 紧凑帧续体条目（存放在可复用 `Vec` 中）。
+#[derive(Clone, Debug)]
+pub(super) enum VmCont {
+    /// `Sequence` 或 `Timeline` 事件轨道后续分支 PC。
     Jump(u32),
     /// `ForLoop` / `ForLoopWithBreak` 通用续体。
     For {
@@ -33,29 +70,121 @@ enum VmCont {
     },
     /// `WhileLoop` 条件重评续体。
     While { head_pc: u32 },
+    /// `Timeline` 完成本拍 Update 与事件后，决定结束/循环/继续挂入定时队列。
+    TimelineWait {
+        desc_idx: u16,
+        generation: u64,
+        sample_at: Duration,
+        phase: usize,
+    },
+    /// `Timeline` 定时恢复后推进时间轴并采样。
+    TimelineAdvance {
+        desc_idx: u16,
+        generation: u64,
+        sample_at: Duration,
+        step: Option<VmTimelineStep>,
+    },
+    /// `ForEach` 集合迭代续体。
+    ForEach {
+        array: Arc<TypedArrayValue>,
+        body_entry: EntryKey,
+        body_chunk: u16,
+        next_index: usize,
+        count_reg: Option<u16>,
+        effect_slot: u16,
+        completed_pc: u32,
+    },
+}
+
+/// 挂起上下文（用于 `resume()` 精确校验载荷、保留失败时的挂起态并精准定位源码节点）。
+#[derive(Debug)]
+pub(super) enum PendingSuspend {
+    Delay {
+        node_id: String,
+        next_pc: u32,
+        is_timeline: bool,
+    },
+    WaitEvent {
+        node_id: String,
+        event: EventId,
+        target: InstanceHandle,
+        desc_idx: u16,
+    },
+    HostTask {
+        node_id: String,
+        operation: crate::HostOperation,
+        ticket: HostTaskHandle,
+        desc_idx: u16,
+        expected_outputs: Vec<HostParameter>,
+    },
+    PublicCall {
+        node_id: String,
+        ticket: HostTaskHandle,
+        desc_idx: u16,
+        expected_outputs: Vec<HostParameter>,
+    },
+    LibraryTask {
+        node_id: String,
+        ticket: HostTaskHandle,
+        desc_idx: u16,
+        call: Arc<CompiledLibraryCall>,
+        expected_outputs: Vec<HostParameter>,
+    },
+}
+
+impl PendingSuspend {
+    pub(super) fn node_id(&self) -> &str {
+        match self {
+            Self::Delay { node_id, .. }
+            | Self::WaitEvent { node_id, .. }
+            | Self::HostTask { node_id, .. }
+            | Self::PublicCall { node_id, .. }
+            | Self::LibraryTask { node_id, .. } => node_id,
+        }
+    }
 }
 
 /// 轻量调用帧（不含任何 `HashMap` / `BTreeMap`）。
-struct VmFrame {
-    chunk_idx: u16,
+pub(super) struct VmFrame {
+    pub id: Option<FrameId>,
+    pub chunk_idx: u16,
     /// 本帧在共享 `value_stack` 中的基址。
-    base: usize,
+    pub base: usize,
     /// 下一条待执行指令 PC。
-    pc: u32,
+    pub pc: u32,
     /// 本帧在 `cont_stack` 中的起始深度（帧返回时回退至此）。
-    cont_base: usize,
-    /// 本帧 Effect 执行就绪位图（最多支持 64 个 Effect 槽位使用单 u64，更多自动落入溢出 vec）。
-    effect_bits_inline: u64,
-    effect_bits_extra: Vec<u64>,
+    pub cont_base: usize,
+    /// 本帧单调递增的操作序号（用于 `EffectCallId`、`MultiGate`、`DelayedPath`）。
+    pub ordinal: u64,
+    /// 本帧 Effect 执行就绪位图（前 64 个槽位使用单 u64，超出自动落入溢出 vec）。
+    pub effect_bits_inline: u64,
+    pub effect_bits_extra: Vec<u64>,
+    /// 独立宿主下的帧私有有状态流控 / Timeline 状态槽（按需懒分配）。
+    pub flow_states: Vec<Option<FlowNodeState>>,
+    /// 同帧并发延迟分支优先队列。
+    pub delayed_paths: BinaryHeap<Reverse<VmDelayedPath>>,
+    /// 无时钟宿主下的单调延迟基准时钟。
+    pub delay_clock: Duration,
+    /// 本帧是否处于 Function 上下文（禁止挂起与异步任务）。
+    pub is_function: bool,
+    /// 本帧是否处于 Pure 上下文（禁止副作用与调用不纯函数）。
+    pub is_pure_context: bool,
     /// 本帧是否作为纯数据调用压入（用于 `host_epoch` 变更时截断回退）。
-    is_pure_call: bool,
-    /// 同步调用返回后结果写入调用方寄存器的描述索引（根帧为 `None`）。
-    caller_call_desc: Option<u16>,
+    pub is_pure_call: bool,
+    /// 本帧是否为 `ForEach` 循环体帧。
+    pub is_foreach_body: bool,
+    /// 同步调用返回后结果写入调用方寄存器的描述索引（根帧或 `ForEach` 体为 `None`）。
+    pub caller_call_desc: Option<u16>,
 }
 
 impl VmFrame {
     #[inline]
-    fn mark_effect_ready(&mut self, slot: u16) {
+    pub(super) fn ensure_frame_id(&mut self) -> FrameId {
+        *self.id.get_or_insert_with(|| SystemIdGenerator.generate())
+    }
+
+    #[inline]
+    pub(super) fn mark_effect_ready(&mut self, slot: u16) {
         let idx = slot as usize;
         if idx < 64 {
             self.effect_bits_inline |= 1u64 << idx;
@@ -69,7 +198,20 @@ impl VmFrame {
     }
 
     #[inline]
-    fn is_effect_ready(&self, slot: u16) -> bool {
+    pub(super) fn unmark_effect_ready(&mut self, slot: u16) {
+        let idx = slot as usize;
+        if idx < 64 {
+            self.effect_bits_inline &= !(1u64 << idx);
+        } else {
+            let word = (idx - 64) / 64;
+            if let Some(w) = self.effect_bits_extra.get_mut(word) {
+                *w &= !(1u64 << ((idx - 64) % 64));
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_effect_ready(&self, slot: u16) -> bool {
         let idx = slot as usize;
         if idx < 64 {
             (self.effect_bits_inline >> idx) & 1 != 0
@@ -84,23 +226,28 @@ impl VmFrame {
 
 /// 独立高速寄存器字节码执行状态（可由 `ProgramInvocation` 直接驱动）。
 pub(crate) struct FastVm {
-    prepared: Arc<PreparedProgram>,
-    module: Arc<BytecodeModule>,
-    scope: InvocationScope,
-    limits: ExecutionLimits,
-    budget: RunBudget,
-    frames: Vec<VmFrame>,
-    value_stack: Vec<VmVal>,
-    cont_stack: Vec<VmCont>,
-    state: InvocationState,
-    host_epoch: Option<u64>,
-    last_source: Option<SourceLocation>,
-    forbid_yield: bool,
-    stepped: bool,
+    pub(super) prepared: Arc<PreparedProgram>,
+    pub(super) module: Arc<BytecodeModule>,
+    pub(super) scope: InvocationScope,
+    pub(super) limits: ExecutionLimits,
+    pub(super) budget: RunBudget,
+    pub(super) frames: Vec<VmFrame>,
+    pub(super) value_stack: Vec<VmVal>,
+    pub(super) cont_stack: Vec<VmCont>,
+    pub(super) state: InvocationState,
+    pub(super) host_epoch: Option<u64>,
+    pub(super) last_source: Option<SourceLocation>,
+    pub(super) synchronous: bool,
+    pub(super) public_synchronous: bool,
+    pub(super) stepped: bool,
     /// 当单次 `slice_steps` 小于基本块步数权重时暂存未缴清的余量，防止小切片死循环让出。
-    step_debt: u32,
+    pub(super) step_debt: u32,
     /// 根帧初始化时保留的字节数（仅用于未步进前切换旧帧时退还，防止双重计费）。
-    initial_frame_bytes: usize,
+    pub(super) initial_frame_bytes: usize,
+    pub(super) pending_suspend: Option<PendingSuspend>,
+    pub(super) library_error: Option<LibraryCallError>,
+    pub(super) suspended_library: Option<Arc<CompiledLibraryCall>>,
+    pub(super) emitted_messages: usize,
 }
 
 impl FastVm {
@@ -152,13 +299,21 @@ impl FastVm {
         }
 
         let root_frame = VmFrame {
+            id: None,
             chunk_idx,
             base: 0,
             pc: 0,
             cont_base: 0,
+            ordinal: 0,
             effect_bits_inline: 0,
             effect_bits_extra: Vec::new(),
+            flow_states: Vec::new(),
+            delayed_paths: BinaryHeap::new(),
+            delay_clock: Duration::ZERO,
+            is_function: chunk.is_function,
+            is_pure_context: chunk.pure_context,
             is_pure_call: false,
+            is_foreach_body: false,
             caller_call_desc: None,
         };
 
@@ -174,10 +329,15 @@ impl FastVm {
             state: InvocationState::Ready,
             host_epoch: None,
             last_source: None,
-            forbid_yield: false,
+            synchronous: false,
+            public_synchronous: false,
             stepped: false,
             step_debt: 0,
             initial_frame_bytes,
+            pending_suspend: None,
+            library_error: None,
+            suspended_library: None,
+            emitted_messages: 0,
         })
     }
 
@@ -185,8 +345,98 @@ impl FastVm {
         self.initial_frame_bytes
     }
 
-    pub(crate) fn set_forbid_yield(&mut self, forbid: bool) {
-        self.forbid_yield = forbid;
+    pub(crate) fn set_synchronous(&mut self, synchronous: bool) {
+        self.synchronous = synchronous;
+    }
+
+    pub(crate) fn set_public_synchronous(&mut self, public_synchronous: bool) {
+        self.public_synchronous = public_synchronous;
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.limits
+            .retained_bytes
+            .saturating_sub(self.budget.remaining_bytes())
+    }
+
+    pub(crate) fn library_error(&self) -> Option<&LibraryCallError> {
+        self.library_error.as_ref()
+    }
+
+    pub(crate) fn suspended_library_call(&self) -> Option<&Arc<CompiledLibraryCall>> {
+        self.suspended_library.as_ref()
+    }
+
+    /// 供白盒单测校验指定节点输出槽位是否已就绪。
+    #[cfg(test)]
+    pub(crate) fn has_effect_output(&self, node_id: &str) -> bool {
+        let Some(frame) = self.frames.last() else {
+            return false;
+        };
+        let chunk = self.module.chunk(frame.chunk_idx);
+        let slot = chunk
+            .lib_calls
+            .iter()
+            .find(|d| d.node_id == node_id)
+            .map(|d| d.effect_slot)
+            .or_else(|| {
+                chunk
+                    .host_ops
+                    .iter()
+                    .find(|d| d.node_id == node_id)
+                    .map(|d| d.effect_slot)
+            })
+            .or_else(|| {
+                chunk
+                    .messages
+                    .iter()
+                    .find(|d| d.node_id == node_id)
+                    .map(|d| d.effect_slot)
+            });
+        slot.is_some_and(|s| s != u16::MAX && frame.is_effect_ready(s))
+    }
+
+    /// 供挂起态附加调试暂停时读取当前挂起帧的调试元数据。
+    pub(crate) fn suspended_debug_meta(
+        &mut self,
+    ) -> Option<(FrameId, blueprint_definition::GraphId, String, u64)> {
+        let node_id = self.pending_suspend.as_ref()?.node_id().to_owned();
+        let frame = self.frames.last_mut()?;
+        let fid = frame.ensure_frame_id();
+        let graph_id = self.module.chunk(frame.chunk_idx).graph_id;
+        let ordinal = frame.ordinal;
+        Some((fid, graph_id, node_id, ordinal))
+    }
+
+    /// 供挂起态调试快照构建栈帧摘要。
+    pub(crate) fn debug_frame_summaries(
+        &self,
+    ) -> Vec<(
+        Option<FrameId>,
+        blueprint_definition::GraphId,
+        EntryKey,
+        String,
+        u64,
+    )> {
+        let pending_node = self.pending_suspend.as_ref().map(|p| p.node_id());
+        self.frames
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let chunk = self.module.chunk(f.chunk_idx);
+                let node_id = if i + 1 == self.frames.len()
+                    && let Some(n) = pending_node
+                {
+                    n.to_owned()
+                } else {
+                    chunk
+                        .node_at_pc(f.pc.saturating_sub(1))
+                        .unwrap_or("")
+                        .to_owned()
+                };
+                (f.id, chunk.graph_id, chunk.entry_key, node_id, f.ordinal)
+            })
+            .collect()
     }
 
     pub(crate) fn has_stepped(&self) -> bool {
@@ -322,23 +572,29 @@ impl FastVm {
 
     /// 当 `host_epoch` 变更时，将当前尚未提交的纯求值（含纯子函数帧）回退至序言起点。
     fn rollback_provisional_pure(&mut self) {
+        let mut rolled_back = false;
         if let Some(first_pure) = self.frames.iter().position(|f| f.is_pure_call) {
             let cont_base = self.frames[first_pure].cont_base;
             let base = self.frames[first_pure].base;
             self.frames.truncate(first_pure);
             self.cont_stack.truncate(cont_base);
             self.value_stack.truncate(base);
+            rolled_back = true;
         }
         if let Some(frame) = self.frames.last_mut() {
             let chunk = self.module.chunk(frame.chunk_idx);
             if let Some(start_pc) = chunk.demand_region_start(frame.pc) {
                 frame.pc = start_pc;
+                rolled_back = true;
             }
+        }
+        if rolled_back {
+            self.step_debt = 0;
         }
     }
 
     /// 仅在报错时查冷表还原 `SourceLocation`。
-    fn populate_fault_source(&mut self) {
+    pub(super) fn populate_fault_source(&mut self) {
         if let Some(frame) = self.frames.last() {
             let chunk = self.module.chunk(frame.chunk_idx);
             let fault_pc = frame.pc.saturating_sub(1);
@@ -364,7 +620,15 @@ impl FastVm {
             let Some(&instr) = chunk.code.get(pc) else {
                 // 到达字节码末尾按隐式结束处理。
                 self.frames[frame_idx].pc = pc as u32;
-                if self.handle_end_branch(frame_idx, &mut chunk_idx, &mut base, &mut pc, true)? {
+                if self.handle_end_branch(
+                    host,
+                    frame_idx,
+                    &mut chunk_idx,
+                    &mut base,
+                    &mut pc,
+                    true,
+                    remaining,
+                )? {
                     return Ok(());
                 }
                 frame_idx = self.frames.len() - 1;
@@ -847,7 +1111,9 @@ impl FastVm {
                     let order = match (lhs, rhs) {
                         (VmVal::Int(a), VmVal::Int(b)) => Some(a.cmp(b)),
                         _ => match (lhs.as_f64(), rhs.as_f64()) {
-                            (Some(a), Some(b)) if a.is_finite() && b.is_finite() => a.partial_cmp(&b),
+                            (Some(a), Some(b)) if a.is_finite() && b.is_finite() => {
+                                a.partial_cmp(&b)
+                            }
                             _ => None,
                         },
                     };
@@ -1014,7 +1280,15 @@ impl FastVm {
                 Opcode::EndBranch => {
                     self.frames[frame_idx].pc = pc as u32;
                     let allow_void = instr.flags != 0;
-                    if self.handle_end_branch(frame_idx, &mut chunk_idx, &mut base, &mut pc, allow_void)? {
+                    if self.handle_end_branch(
+                        host,
+                        frame_idx,
+                        &mut chunk_idx,
+                        &mut base,
+                        &mut pc,
+                        allow_void,
+                        remaining,
+                    )? {
                         return Ok(());
                     }
                     frame_idx = self.frames.len() - 1;
@@ -1022,15 +1296,21 @@ impl FastVm {
 
                 Opcode::Yield => {
                     self.frames[frame_idx].pc = pc as u32;
-                    if self.forbid_yield {
-                        return Err("synchronous lifecycle/function cannot yield or wait".into());
-                    }
+                    self.check_sync_async_allowed(false)?;
                     self.state = InvocationState::Yielded;
                     return Ok(());
                 }
 
-                // ---- 函数调用与返回 ----
-                Opcode::CallFn => {
+                // ---- 函数调用与任务调用 ----
+                Opcode::CallFn | Opcode::CallTask => {
+                    let is_task = instr.op == Opcode::CallTask;
+                    if is_task {
+                        self.frames[frame_idx].pc = pc as u32;
+                        self.check_sync_async_allowed(false)?;
+                        if self.frames[frame_idx].is_function {
+                            return Err("function cannot call a suspending task".into());
+                        }
+                    }
                     if self.frames.len() >= self.limits.depth {
                         self.frames[frame_idx].pc = pc as u32;
                         return Err("execution call depth exhausted".into());
@@ -1048,26 +1328,34 @@ impl FastVm {
                     self.value_stack
                         .resize(new_base + new_reg_count, VmVal::None);
 
-                    // 直接拷贝实参至被调帧连续寄存器 `[new_base .. new_base + argc]`，零 HashMap！
                     for (slot, &arg_reg) in desc.arg_regs.iter().enumerate() {
                         let val = self.value_stack[base + arg_reg as usize].clone();
                         self.value_stack[new_base + slot] = val;
                     }
-                    // 初始化被调帧局部变量默认值。
                     let local_base = new_base + callee.local_base as usize;
                     for (i, default_val) in callee.local_defaults.iter().enumerate() {
                         self.value_stack[local_base + i] = default_val.clone();
                     }
 
+                    let parent_is_fn = self.frames[frame_idx].is_function;
+                    let parent_pure = self.frames[frame_idx].is_pure_context;
                     let cont_base = self.cont_stack.len();
                     self.frames.push(VmFrame {
+                        id: None,
                         chunk_idx: callee_idx,
                         base: new_base,
                         pc: 0,
                         cont_base,
+                        ordinal: 0,
                         effect_bits_inline: 0,
                         effect_bits_extra: Vec::new(),
+                        flow_states: Vec::new(),
+                        delayed_paths: BinaryHeap::new(),
+                        delay_clock: Duration::ZERO,
+                        is_function: (!is_task && callee.is_function) || parent_is_fn,
+                        is_pure_context: callee.pure_context || parent_pure,
                         is_pure_call: desc.pure_call,
+                        is_foreach_body: false,
                         caller_call_desc: Some(desc_idx),
                     });
 
@@ -1084,25 +1372,35 @@ impl FastVm {
                     self.cont_stack.truncate(popped.cont_base);
 
                     if let Some(caller) = self.frames.last() {
-                        let caller_chunk = self.module.chunk(caller.chunk_idx);
-                        let call_desc =
-                            &caller_chunk.fn_calls[popped.caller_call_desc.unwrap() as usize];
-                        let caller_base = caller.base;
-                        for (i, &dst_reg) in call_desc.dst_regs.iter().enumerate() {
-                            let val = if i < ret_count {
-                                std::mem::replace(&mut self.value_stack[ret_base + i], VmVal::None)
-                            } else {
-                                VmVal::None
-                            };
-                            self.value_stack[caller_base + dst_reg as usize] = val;
+                        if !popped.is_foreach_body
+                            && let Some(desc_idx) = popped.caller_call_desc
+                        {
+                            let caller_chunk = self.module.chunk(caller.chunk_idx);
+                            let call_desc = &caller_chunk.fn_calls[desc_idx as usize];
+                            let caller_base = caller.base;
+                            for (i, &dst_reg) in call_desc.dst_regs.iter().enumerate() {
+                                let val = if i < ret_count {
+                                    std::mem::replace(
+                                        &mut self.value_stack[ret_base + i],
+                                        VmVal::None,
+                                    )
+                                } else {
+                                    VmVal::None
+                                };
+                                self.value_stack[caller_base + dst_reg as usize] = val;
+                            }
                         }
                         self.value_stack.truncate(popped.base);
                         frame_idx = self.frames.len() - 1;
                         chunk_idx = caller.chunk_idx;
                         base = caller.base;
                         pc = caller.pc as usize;
+                        // 纯函数子调用返回时若本切片步数已用尽，立即让出以便外部 epoch 变化能在提交前生效。
+                        if popped.is_pure_call && *remaining == 0 {
+                            self.state = InvocationState::Yielded;
+                            return Ok(());
+                        }
                     } else {
-                        // 根帧完成：组装最终 `NamedValues` 返回。
                         let mut out = BTreeMap::new();
                         for (i, (port_id, _)) in chunk.outputs.iter().enumerate() {
                             let val = if i < ret_count {
@@ -1123,10 +1421,20 @@ impl FastVm {
                 Opcode::GetVar => {
                     let desc = &chunk.vars[instr.b as usize];
                     let raw = host.variable_get(&self.scope, desc.variable)?;
-                    if !matches!(raw, Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None)
-                    {
+                    if !matches!(
+                        raw,
+                        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None
+                    ) {
                         self.budget.process_value(&raw)?;
                     }
+                    let raw = if matches!(raw, Value::Array(_) | Value::Struct(_) | Value::Enum(_))
+                    {
+                        self.canonical_owned_values(std::slice::from_ref(&desc.ty), vec![raw])?
+                            .pop()
+                            .unwrap()
+                    } else {
+                        raw
+                    };
                     let vm_val = cast_value_in(&raw, &desc.ty, self.limits.value_bytes)?;
                     self.value_stack[base + instr.a as usize] = vm_val;
                 }
@@ -1153,7 +1461,10 @@ impl FastVm {
                 Opcode::CheckEffectReady => {
                     if !self.frames[frame_idx].is_effect_ready(instr.a) {
                         self.frames[frame_idx].pc = pc as u32;
-                        return Err("effect must execute through flow before its data output is read".into());
+                        return Err(
+                            "effect must execute through flow before its data output is read"
+                                .into(),
+                        );
                     }
                 }
 
@@ -1162,75 +1473,426 @@ impl FastVm {
                     let msg = chunk.traps[instr.a as usize].clone();
                     return Err(msg);
                 }
+
+                // ---- M2 扩展指令分发 ----
+                Opcode::CheckSyncAsync => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    self.check_sync_async_allowed(instr.flags != 0)?;
+                }
+
+                Opcode::LoadTypedConst => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    let module = self.module.clone();
+                    self.exec_load_typed_const(
+                        module.chunk(chunk_idx),
+                        base,
+                        instr.a,
+                        instr.b,
+                        instr.c,
+                    )?;
+                }
+
+                Opcode::StatefulFlow => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    match self.exec_stateful_flow(
+                        host,
+                        frame_idx,
+                        chunk_idx,
+                        base,
+                        instr.a,
+                        instr.flags,
+                    )? {
+                        M2Flow::Jump(target) => pc = target,
+                        M2Flow::Continue => {}
+                        M2Flow::EndBranch => {
+                            if self.handle_end_branch(
+                                host,
+                                frame_idx,
+                                &mut chunk_idx,
+                                &mut base,
+                                &mut pc,
+                                true,
+                                remaining,
+                            )? {
+                                return Ok(());
+                            }
+                            frame_idx = self.frames.len() - 1;
+                        }
+                        M2Flow::SuspendOrYield => return Ok(()),
+                        M2Flow::FramePushed => {
+                            frame_idx = self.frames.len() - 1;
+                            chunk_idx = self.frames[frame_idx].chunk_idx;
+                            base = self.frames[frame_idx].base;
+                            pc = self.frames[frame_idx].pc as usize;
+                        }
+                    }
+                }
+
+                Opcode::Delay => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    match self.exec_delay(host, frame_idx, chunk_idx, base, instr.a, instr.b)? {
+                        M2Flow::Jump(target) => pc = target,
+                        M2Flow::EndBranch => {
+                            if self.handle_end_branch(
+                                host,
+                                frame_idx,
+                                &mut chunk_idx,
+                                &mut base,
+                                &mut pc,
+                                true,
+                                remaining,
+                            )? {
+                                return Ok(());
+                            }
+                            frame_idx = self.frames.len() - 1;
+                        }
+                        M2Flow::SuspendOrYield => return Ok(()),
+                        M2Flow::Continue | M2Flow::FramePushed => {}
+                    }
+                }
+
+                Opcode::TimelineOp => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    match self.exec_timeline_op(
+                        host,
+                        frame_idx,
+                        chunk_idx,
+                        base,
+                        instr.a,
+                        instr.flags,
+                        instr.b,
+                    )? {
+                        M2Flow::Jump(target) => pc = target,
+                        M2Flow::EndBranch => {
+                            if self.handle_end_branch(
+                                host,
+                                frame_idx,
+                                &mut chunk_idx,
+                                &mut base,
+                                &mut pc,
+                                true,
+                                remaining,
+                            )? {
+                                return Ok(());
+                            }
+                            frame_idx = self.frames.len() - 1;
+                        }
+                        M2Flow::SuspendOrYield => return Ok(()),
+                        M2Flow::Continue | M2Flow::FramePushed => {}
+                    }
+                }
+
+                Opcode::SelfVal => {
+                    let v = host.self_value(&self.scope)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::from_value(v);
+                }
+
+                Opcode::OwnerVal => {
+                    let v = host.owner_value(&self.scope)?;
+                    self.value_stack[base + instr.a as usize] = VmVal::from_value(v);
+                }
+
+                Opcode::GetBinding => {
+                    let desc = &chunk.bindings[instr.b as usize];
+                    let raw = host.binding_get(&self.scope, desc.binding)?;
+                    let vm_val = cast_value_in(&raw, &desc.ty, self.limits.value_bytes)?;
+                    self.value_stack[base + instr.a as usize] = vm_val;
+                }
+
+                Opcode::HostOp => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    let as_exec = instr.flags != 0;
+                    match self.exec_host_op(host, frame_idx, chunk_idx, base, instr.a, as_exec)? {
+                        M2Flow::Jump(target) => pc = target,
+                        M2Flow::Continue => {
+                            // 纯求值查询在耗尽本切片步数时立即让出，保证跨切片 epoch 变更能回退重算。
+                            if !as_exec && *remaining == 0 {
+                                self.state = InvocationState::Yielded;
+                                return Ok(());
+                            }
+                        }
+                        M2Flow::SuspendOrYield => return Ok(()),
+                        M2Flow::EndBranch | M2Flow::FramePushed => {}
+                    }
+                }
+
+                Opcode::EmitEvent => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    self.exec_event_op(host, frame_idx, chunk_idx, base, instr.a, false)?;
+                }
+
+                Opcode::WaitEvent => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    if matches!(
+                        self.exec_event_op(host, frame_idx, chunk_idx, base, instr.a, true)?,
+                        M2Flow::SuspendOrYield
+                    ) {
+                        return Ok(());
+                    }
+                }
+
+                Opcode::EmitMessage => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    self.exec_emit_message(host, frame_idx, chunk_idx, base, instr.a)?;
+                }
+
+                Opcode::CollectionOp => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    self.exec_collection_op(chunk_idx, base, instr.a, instr.b, remaining)?;
+                }
+
+                Opcode::ForEachEnter => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    match self.exec_foreach_enter(frame_idx, chunk_idx, base, instr.a, remaining)? {
+                        M2Flow::Jump(target) => pc = target,
+                        M2Flow::FramePushed => {
+                            frame_idx = self.frames.len() - 1;
+                            chunk_idx = self.frames[frame_idx].chunk_idx;
+                            base = self.frames[frame_idx].base;
+                            pc = self.frames[frame_idx].pc as usize;
+                        }
+                        _ => {}
+                    }
+                }
+
+                Opcode::PublicGetProp => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    self.exec_public_get_prop(host, frame_idx, chunk_idx, base, instr.a, instr.b)?;
+                }
+
+                Opcode::PublicSubscribe => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    self.exec_public_subscribe(host, frame_idx, chunk_idx, base, instr.a)?;
+                }
+
+                Opcode::PublicCall => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    if matches!(
+                        self.exec_public_call(host, frame_idx, chunk_idx, base, instr.a)?,
+                        M2Flow::SuspendOrYield
+                    ) {
+                        return Ok(());
+                    }
+                }
+
+                Opcode::LibraryCall => {
+                    self.frames[frame_idx].pc = pc as u32;
+                    let as_exec = instr.flags != 0;
+                    match self.exec_library_call(
+                        host, frame_idx, chunk_idx, base, instr.a, as_exec, remaining,
+                    )? {
+                        M2Flow::Jump(target) => pc = target,
+                        M2Flow::Continue => {
+                            // 纯求值外部库查询在耗尽本切片步数时立即让出，保证跨切片 epoch 变更能回退重算。
+                            if !as_exec && *remaining == 0 {
+                                self.state = InvocationState::Yielded;
+                                return Ok(());
+                            }
+                        }
+                        M2Flow::SuspendOrYield => return Ok(()),
+                        M2Flow::EndBranch | M2Flow::FramePushed => {}
+                    }
+                }
             }
         }
     }
 
-    /// 处理支路结束：优先弹出本帧续体，若无续体则完成当前帧。返回 `true` 表示整个调用已完成。
+    /// 处理支路结束：优先弹出本帧续体，再检查延迟队列，最后完成当前帧。返回 `true` 表示整个调用已完成或挂起。
+    #[allow(clippy::too_many_arguments)]
     fn handle_end_branch(
         &mut self,
+        host: &mut dyn Host,
         frame_idx: usize,
         chunk_idx: &mut u16,
         base: &mut usize,
         pc: &mut usize,
         allow_implicit_void: bool,
+        remaining: &mut u32,
     ) -> Result<bool, String> {
-        let cont_base = self.frames[frame_idx].cont_base;
-        while self.cont_stack.len() > cont_base {
-            match self.cont_stack.pop().unwrap() {
-                VmCont::Jump(next_pc) => {
-                    *pc = next_pc as usize;
-                    return Ok(false);
-                }
-                VmCont::While { head_pc } => {
-                    *pc = head_pc as usize;
-                    return Ok(false);
-                }
-                VmCont::For {
-                    loop_id,
-                    idx_reg,
-                    last_reg,
-                    eff_reg,
-                    body_pc,
-                    completed_pc,
-                    broken,
-                } => {
-                    let cur = self.value_stack[*base + idx_reg as usize]
-                        .as_i64()
-                        .unwrap_or(0);
-                    let last = self.value_stack[*base + last_reg as usize]
-                        .as_i64()
-                        .unwrap_or(-1);
-                    if broken || cur >= last {
-                        *pc = completed_pc as usize;
+        loop {
+            let cont_base = self.frames[frame_idx].cont_base;
+            while self.cont_stack.len() > cont_base {
+                match self.cont_stack.pop().unwrap() {
+                    VmCont::Jump(next_pc) => {
+                        *pc = next_pc as usize;
                         return Ok(false);
                     }
-                    let next_i = cur.checked_add(1).ok_or("integer addition overflow")?;
-                    self.value_stack[*base + idx_reg as usize] = VmVal::Int(next_i);
-                    self.value_stack[*base + eff_reg as usize] = VmVal::Int(next_i);
-                    self.cont_stack.push(VmCont::For {
+                    VmCont::While { head_pc } => {
+                        *pc = head_pc as usize;
+                        return Ok(false);
+                    }
+                    VmCont::For {
                         loop_id,
                         idx_reg,
                         last_reg,
                         eff_reg,
                         body_pc,
                         completed_pc,
-                        broken: false,
-                    });
-                    *pc = body_pc as usize;
-                    return Ok(false);
+                        broken,
+                    } => {
+                        let cur = self.value_stack[*base + idx_reg as usize]
+                            .as_i64()
+                            .unwrap_or(0);
+                        let last = self.value_stack[*base + last_reg as usize]
+                            .as_i64()
+                            .unwrap_or(-1);
+                        if broken || cur >= last {
+                            *pc = completed_pc as usize;
+                            return Ok(false);
+                        }
+                        let next_i = cur.checked_add(1).ok_or("integer addition overflow")?;
+                        self.value_stack[*base + idx_reg as usize] = VmVal::Int(next_i);
+                        self.value_stack[*base + eff_reg as usize] = VmVal::Int(next_i);
+                        self.cont_stack.push(VmCont::For {
+                            loop_id,
+                            idx_reg,
+                            last_reg,
+                            eff_reg,
+                            body_pc,
+                            completed_pc,
+                            broken: false,
+                        });
+                        *pc = body_pc as usize;
+                        return Ok(false);
+                    }
+                    VmCont::TimelineWait {
+                        desc_idx,
+                        generation,
+                        sample_at,
+                        phase,
+                    } => {
+                        if let Some(next) = self.advance_timeline_wait(
+                            host, frame_idx, *chunk_idx, desc_idx, generation, sample_at, phase,
+                        )? {
+                            *pc = next;
+                            return Ok(false);
+                        }
+                    }
+                    VmCont::TimelineAdvance {
+                        desc_idx,
+                        generation,
+                        sample_at,
+                        step,
+                    } => {
+                        // 推进一次 Timeline 采样消耗 1 步预算，防止 backlog 在小切片内越界推进。
+                        if *remaining == 0 {
+                            self.cont_stack.push(VmCont::TimelineAdvance {
+                                desc_idx,
+                                generation,
+                                sample_at,
+                                step,
+                            });
+                            if self.budget.remaining_steps() == 0 {
+                                return Err("execution step budget exhausted".into());
+                            }
+                            self.frames[frame_idx].pc =
+                                self.module.chunk(*chunk_idx).code.len().saturating_sub(1) as u32;
+                            self.state = InvocationState::Yielded;
+                            return Ok(true);
+                        }
+                        *remaining -= 1;
+                        if let Some(next) = self.advance_timeline_step(
+                            host, frame_idx, *chunk_idx, *base, desc_idx, generation, sample_at,
+                            step,
+                        )? {
+                            *pc = next;
+                            return Ok(false);
+                        }
+                    }
+                    VmCont::ForEach {
+                        array,
+                        body_entry,
+                        body_chunk,
+                        next_index,
+                        count_reg,
+                        effect_slot,
+                        completed_pc,
+                    } => {
+                        // 每次迭代推进计费 1 步，确保跨挂起不重置且严格受 ExecutionLimits.steps 约束。
+                        if *remaining == 0 {
+                            self.cont_stack.push(VmCont::ForEach {
+                                array,
+                                body_entry,
+                                body_chunk,
+                                next_index,
+                                count_reg,
+                                effect_slot,
+                                completed_pc,
+                            });
+                            if self.budget.remaining_steps() == 0 {
+                                return Err("execution step budget exhausted".into());
+                            }
+                            self.frames[frame_idx].pc =
+                                self.module.chunk(*chunk_idx).code.len().saturating_sub(1) as u32;
+                            self.state = InvocationState::Yielded;
+                            return Ok(true);
+                        }
+                        *remaining -= 1;
+                        if next_index < array.items().len() {
+                            let item = array.items()[next_index].clone();
+                            self.cont_stack.push(VmCont::ForEach {
+                                array,
+                                body_entry,
+                                body_chunk,
+                                next_index: next_index + 1,
+                                count_reg,
+                                effect_slot,
+                                completed_pc,
+                            });
+                            let parent_resume_pc =
+                                self.module.chunk(*chunk_idx).code.len().saturating_sub(1) as u32;
+                            self.frames[frame_idx].pc = parent_resume_pc;
+                            self.push_foreach_body_frame(
+                                frame_idx, body_entry, body_chunk, item, next_index,
+                            )?;
+                            let top = self.frames.last().unwrap();
+                            *chunk_idx = top.chunk_idx;
+                            *base = top.base;
+                            *pc = top.pc as usize;
+                            return Ok(false);
+                        }
+                        // 遍历结束：写入 `count` 输出并跳转至 `completed_pc`。
+                        if let Some(reg) = count_reg {
+                            self.value_stack[*base + reg as usize] =
+                                VmVal::Int(array.items().len() as i64);
+                        }
+                        self.frames[frame_idx].mark_effect_ready(effect_slot);
+                        *pc = completed_pc as usize;
+                        return Ok(false);
+                    }
                 }
             }
+
+            // 本帧续体清空后，弹出最早到期的延迟路径（Delay / Timeline）。
+            if let Some(flow) = self.pop_delayed_path(host, frame_idx, *chunk_idx)? {
+                match flow {
+                    M2Flow::Jump(target) => {
+                        *pc = target;
+                        return Ok(false);
+                    }
+                    M2Flow::SuspendOrYield => return Ok(true),
+                    M2Flow::EndBranch => continue,
+                    _ => {}
+                }
+            }
+            break;
         }
 
         if !allow_implicit_void {
             return Err("execution frame ended without declared return output".into());
         }
 
-        // 无输出帧隐式正常完成。
+        // 无输出帧隐式正常完成（ForEach 迭代体退出计费 1 步以保持严格帧退出预算对齐）。
         let popped = self.frames.pop().unwrap();
         self.cont_stack.truncate(popped.cont_base);
         if let Some(caller) = self.frames.last() {
+            if popped.is_foreach_body {
+                if *remaining > 0 {
+                    *remaining -= 1;
+                } else {
+                    self.step_debt = self.step_debt.saturating_add(1);
+                }
+            }
             self.value_stack.truncate(popped.base);
             *chunk_idx = caller.chunk_idx;
             *base = caller.base;
@@ -1253,7 +1915,11 @@ fn read_f64(val: &VmVal) -> Result<f64, String> {
     }
 }
 
-fn cast_value_in(value: &Value, expected: &ValueType, limit: usize) -> Result<VmVal, String> {
+pub(super) fn cast_value_in(
+    value: &Value,
+    expected: &ValueType,
+    limit: usize,
+) -> Result<VmVal, String> {
     let actual = value.value_type();
     if actual != *expected && !expected.can_cast_from(&actual) {
         return Err(format!("runtime value type {actual:?} is not {expected:?}"));

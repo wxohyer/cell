@@ -263,7 +263,7 @@ impl ProgramInvocation {
         let mut invocation = Self::new_prepared(prepared, entry, scope, args, limits)?;
         invocation.synchronous = true;
         if let Some(fast) = &mut invocation.fast_vm {
-            fast.set_forbid_yield(true);
+            fast.set_synchronous(true);
         }
         Ok(invocation)
     }
@@ -277,7 +277,7 @@ impl ProgramInvocation {
         let mut invocation = Self::new_prepared(prepared, entry, scope, args, limits)?;
         invocation.public_synchronous = true;
         if let Some(fast) = &mut invocation.fast_vm {
-            fast.set_forbid_yield(true);
+            fast.set_public_synchronous(true);
         }
         Ok(invocation)
     }
@@ -346,22 +346,57 @@ impl ProgramInvocation {
             return Err("invocation cannot acquire debug pause".into());
         }
         if self.debug.is_none() {
-            self.set_debug_policy(Default::default())?;
+            if self.fast_vm.is_some() && matches!(self.state, InvocationState::Suspended(_)) {
+                let policy = crate::DebugPolicy::default();
+                let growth = self.debug_policy_growth(&policy)?;
+                let bound = self.prepared.bind_debug_policy(&policy)?;
+                self.budget.retain(growth)?;
+                self.debug = Some(crate::debug::InvocationDebug {
+                    policy,
+                    generation: 0,
+                    request: None,
+                    request_granularity: None,
+                    origin: None,
+                    origin_cursor: None,
+                    bound,
+                    policy_charge: growth,
+                    breakpoint_visits: Default::default(),
+                    skip: None,
+                    progress: false,
+                    candidate: None,
+                    pause: None,
+                    install: None,
+                });
+            } else {
+                self.set_debug_policy(Default::default())?;
+            }
         }
         if matches!(self.state, InvocationState::Suspended(_)) {
-            let frame = self
-                .frames
-                .last()
-                .ok_or("waiting invocation frame missing")?;
-            let node = self
-                .suspended_node
-                .as_deref()
-                .ok_or("waiting invocation source missing")?;
+            let (frame_id, graph_id, node_id, ordinal) =
+                if let Some(fast) = self.fast_vm.as_mut() {
+                    fast.suspended_debug_meta()
+                        .ok_or("waiting invocation frame missing")?
+                } else {
+                    let frame = self
+                        .frames
+                        .last()
+                        .ok_or("waiting invocation frame missing")?;
+                    let node = self
+                        .suspended_node
+                        .as_deref()
+                        .ok_or("waiting invocation source missing")?;
+                    (
+                        frame.id,
+                        frame.graph_id,
+                        node.to_owned(),
+                        self.deferred_wait_ordinal.unwrap_or(frame.ordinal),
+                    )
+                };
             let cursor = self.make_debug_cursor(
-                frame.id,
-                frame.graph_id,
-                node,
-                self.deferred_wait_ordinal.unwrap_or(frame.ordinal),
+                frame_id,
+                graph_id,
+                &node_id,
+                ordinal,
                 crate::DebugPhase::AfterEffect,
             );
             let debug = self.debug.as_mut().unwrap();
@@ -781,6 +816,16 @@ impl ProgramInvocation {
     }
     pub fn suspended_library_call(&self) -> Option<&crate::CompiledLibraryCall> {
         self.suspended_library.as_deref()
+    }
+    /// 供单测检查当前栈顶帧中指定节点是否已发布输出（兼容 FastVm 与旧 Frame）。
+    #[cfg(test)]
+    pub(super) fn has_effect_output(&self, node: &str) -> bool {
+        if let Some(fast) = &self.fast_vm {
+            return fast.has_effect_output(node);
+        }
+        self.frames
+            .last()
+            .is_some_and(|frame| frame.effects.contains_key(node))
     }
     pub fn library_error(&self) -> Option<&crate::LibraryCallError> {
         self.library_error.as_ref()

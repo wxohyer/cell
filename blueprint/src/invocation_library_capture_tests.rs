@@ -133,7 +133,15 @@ fn m6a_success_business_success_visits_replace_complete_output_sets() {
         .unwrap();
     graph.connect_execution("success", "then", "call").unwrap();
     graph.connect_execution("failure", "then", "call").unwrap();
-    let mut invocation = vm(p, key);
+    // 该测试白盒断言旧 Frame 内部 effects/cache/next 字段，显式使用旧引擎验证。
+    let mut invocation = ProgramInvocation::new_prepared_legacy(
+        PreparedProgram::prepare(Arc::new(p)).unwrap(),
+        key,
+        scope(),
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
     let mut host = LibraryHost::default();
     for index in 0..4 {
         let ticket = ticket(&mut invocation, &mut host);
@@ -278,14 +286,7 @@ fn m6a_system_and_undeclared_business_errors_cannot_be_captured() {
         );
         assert_eq!(invocation.library_error().unwrap().kind, kind);
         assert!(invocation.library_error().unwrap().reference.is_some());
-        assert!(
-            !invocation
-                .frames
-                .last()
-                .unwrap()
-                .effects
-                .contains_key("call")
-        );
+        assert!(!invocation.has_effect_output("call"));
         assert_eq!(host.tasks, 1);
     }
     for unknown_field in [false, true] {
@@ -348,14 +349,7 @@ fn m6a_capture_single_value_budget_fails_before_publishing_error_outputs() {
     assert_eq!(structured.kind, LibraryCallErrorKind::Budget);
     assert_eq!(structured.reference.as_ref(), Some(call.reference()));
     assert!(structured.source.as_ref().unwrap().node.is_some());
-    assert!(
-        !invocation
-            .frames
-            .last()
-            .unwrap()
-            .effects
-            .contains_key("call")
-    );
+    assert!(!invocation.has_effect_output("call"));
     assert_eq!(host.tasks, 1);
 }
 
@@ -410,14 +404,7 @@ fn m6a_capture_early_and_late_retained_budget_rejections_keep_actual_attribution
         assert_eq!(structured.kind, LibraryCallErrorKind::Budget);
         assert_eq!(structured.reference.as_ref(), Some(call.reference()));
         assert!(structured.source.as_ref().unwrap().node.is_some());
-        assert!(
-            !invocation
-                .frames
-                .last()
-                .unwrap()
-                .effects
-                .contains_key("call")
-        );
+        assert!(!invocation.has_effect_output("call"));
         assert_eq!(host.tasks, 1);
     }
 }

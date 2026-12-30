@@ -14,9 +14,25 @@ use std::sync::Arc;
 struct DiffHost {
     vars: BTreeMap<VariableId, Value>,
     epoch: u64,
+    messages: Vec<String>,
+    active_time: Option<std::time::Duration>,
 }
 
 impl Host for DiffHost {
+    fn active_time(&self) -> Option<std::time::Duration> {
+        self.active_time
+    }
+    fn publish_messages(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        for msg in messages {
+            self.messages.push(msg.text);
+        }
+        Ok(())
+    }
     fn operation_spec(&self, _: HostOperation) -> Option<HostOperationSpec> {
         None
     }
@@ -263,7 +279,10 @@ fn diff_mixed_arithmetic_overflow_and_div_zero() {
         ExecutionLimits::default(),
         &DiffHost::default(),
     );
-    assert_eq!(st, InvocationState::Completed(BTreeMap::from([(out_port, Value::Float(3.5))])));
+    assert_eq!(
+        st,
+        InvocationState::Completed(BTreeMap::from([(out_port, Value::Float(3.5))]))
+    );
 
     // 除零报错对拍
     let (st, _) = assert_differential(
@@ -312,10 +331,30 @@ fn diff_short_circuit_skips_div_by_zero_in_and_or_select_select_int() {
             ty: ValueType::Int,
         },
     ));
-    g.add_node(Node::new("one", NodeKind::Const { value: Value::Float(1.0) }));
-    g.add_node(Node::new("zero", NodeKind::Const { value: Value::Float(0.0) }));
-    g.add_node(Node::new("safe_a", NodeKind::Const { value: Value::Float(42.0) }));
-    g.add_node(Node::new("safe_b", NodeKind::Const { value: Value::Float(99.0) }));
+    g.add_node(Node::new(
+        "one",
+        NodeKind::Const {
+            value: Value::Float(1.0),
+        },
+    ));
+    g.add_node(Node::new(
+        "zero",
+        NodeKind::Const {
+            value: Value::Float(0.0),
+        },
+    ));
+    g.add_node(Node::new(
+        "safe_a",
+        NodeKind::Const {
+            value: Value::Float(42.0),
+        },
+    ));
+    g.add_node(Node::new(
+        "safe_b",
+        NodeKind::Const {
+            value: Value::Float(99.0),
+        },
+    ));
     // 危险节点：若被错误求值必除零报错。
     g.add_node(Node::new("boom", NodeKind::Divide));
     g.add_node(Node::new("sel", NodeKind::Select));
@@ -817,7 +856,12 @@ fn diff_recursive_function_and_depth_and_step_limits() {
             ty: ValueType::Int,
         },
     ));
-    g.add_node(Node::new("c1", NodeKind::Const { value: Value::Int(1) }));
+    g.add_node(Node::new(
+        "c1",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
     g.add_node(Node::new(
         "cmp",
         NodeKind::Compare {
@@ -916,4 +960,581 @@ fn diff_recursive_function_and_depth_and_step_limits() {
         &DiffHost::default(),
     );
     assert!(matches!(st, InvocationState::Faulted(_)));
+}
+
+/// 驱动包含 `Delay` 挂起的调用直到终态，记录挂起时长列表与最终状态。
+fn run_vm_with_delays(
+    mut vm: ProgramInvocation,
+    host: &mut DiffHost,
+    slice: u32,
+) -> (InvocationState, Vec<std::time::Duration>) {
+    let mut delays = Vec::new();
+    for _ in 0..200_000 {
+        let res = vm.step(host, slice);
+        match res.state {
+            InvocationState::Ready | InvocationState::Yielded => continue,
+            InvocationState::Suspended(Suspension::Delay(d)) => {
+                delays.push(d);
+                if let Some(t) = host.active_time.as_mut() {
+                    *t += d;
+                }
+                vm.resume(ResumePayload::DelayElapsed)
+                    .expect("Delay 恢复失败");
+            }
+            terminal => return (terminal, delays),
+        }
+    }
+    panic!("带 Delay 的 VM 未能在上限内结束")
+}
+
+#[test]
+fn diff_m2_stateful_flow_controls_don_doonce_flipflop_gate_multigate() {
+    let mut ids = SystemIdGenerator;
+    let mut program = CompiledProgram::new(diff_owner());
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+    let out_port: PortId = ids.generate();
+    let acc_local: LocalVariableId = ids.generate();
+
+    program.locals.insert(
+        gid,
+        BTreeMap::from([(
+            acc_local,
+            CompiledLocalVariable {
+                id: acc_local,
+                name: "acc".into(),
+                data_type: ValueType::Int,
+                default: Value::Int(0),
+            },
+        )]),
+    );
+
+    // 循环 6 次触发 FlipFlop -> DoN(n=2) / MultiGate -> DoOnce -> 累加结果，验证全状态流控等价。
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "c0",
+        NodeKind::Const {
+            value: Value::Int(0),
+        },
+    ));
+    g.add_node(Node::new(
+        "c5",
+        NodeKind::Const {
+            value: Value::Int(5),
+        },
+    ));
+    g.add_node(Node::new(
+        "c2",
+        NodeKind::Const {
+            value: Value::Int(2),
+        },
+    ));
+    g.add_node(Node::new(
+        "c10",
+        NodeKind::Const {
+            value: Value::Int(10),
+        },
+    ));
+    g.add_node(Node::new(
+        "c1",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    g.add_node(Node::new(
+        "c_false",
+        NodeKind::Const {
+            value: Value::Bool(false),
+        },
+    ));
+    g.add_node(Node::new(
+        "loop",
+        NodeKind::FlowControl(FlowControl::ForLoop),
+    ));
+    g.add_node(Node::new(
+        "ff",
+        NodeKind::FlowControl(FlowControl::FlipFlop),
+    ));
+    g.add_node(Node::new("don", NodeKind::FlowControl(FlowControl::DoN)));
+    g.add_node(Node::new(
+        "once",
+        NodeKind::FlowControl(FlowControl::DoOnce),
+    ));
+    g.add_node(Node::new(
+        "mg",
+        NodeKind::FlowControl(FlowControl::MultiGate {
+            outputs: vec!["out_0".into(), "out_1".into()],
+        }),
+    ));
+    g.add_node(Node::new(
+        "get_a",
+        NodeKind::GetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new("add10", NodeKind::Add));
+    g.add_node(Node::new(
+        "set10",
+        NodeKind::SetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "get_b",
+        NodeKind::GetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new("add1", NodeKind::Add));
+    g.add_node(Node::new(
+        "set1",
+        NodeKind::SetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "get_end",
+        NodeKind::GetLocal {
+            variable: acc_local,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+
+    g.connect("c0", "out", "loop", "first_index").unwrap();
+    g.connect("c5", "out", "loop", "last_index").unwrap();
+    g.connect("c2", "out", "don", "n").unwrap();
+    g.connect("c_false", "out", "once", "start_closed").unwrap();
+    g.connect("get_a", "out", "add10", "lhs").unwrap();
+    g.connect("c10", "out", "add10", "rhs").unwrap();
+    g.connect("add10", "sum", "set10", "value").unwrap();
+    g.connect("get_b", "out", "add1", "lhs").unwrap();
+    g.connect("c1", "out", "add1", "rhs").unwrap();
+    g.connect("add1", "sum", "set1", "value").unwrap();
+    g.connect("get_end", "out", "ret", &out_port.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "loop").unwrap();
+    g.connect_execution("loop", "loop_body", "ff").unwrap();
+    g.connect_execution("ff", "a", "don").unwrap();
+    g.connect_execution("don", "exit", "set10").unwrap();
+    g.connect_execution("ff", "b", "mg").unwrap();
+    g.connect_execution("mg", "out_0", "once").unwrap();
+    g.connect_execution("once", "completed", "set1").unwrap();
+    g.connect_execution("mg", "out_1", "set1").unwrap();
+    g.connect_execution("loop", "completed", "ret").unwrap();
+
+    program.graphs.insert(gid, Arc::new(g));
+    let entry = EntryKey::Function(export);
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "acc".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let (st, _) = assert_differential(
+        &prepared,
+        entry,
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+        &DiffHost::default(),
+    );
+    // FlipFlop: a 跑 3 次（DoN=2 通过 2 次 -> +20），b 跑 3 次（MultiGate 不循环：out_0 过 DoOnce +1，out_1 +1 -> +2），总计 22。
+    assert_eq!(
+        st,
+        InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(22))]))
+    );
+}
+
+#[test]
+fn diff_m2_concurrent_sequence_delays() {
+    let mut ids = SystemIdGenerator;
+    let mut program = CompiledProgram::new(diff_owner());
+    let gid: GraphId = ids.generate();
+    let export = ids.generate();
+
+    // Sequence 分出两条并发延迟路径：out_0 延迟 0.3s 后打印 "slow"，out_1 延迟 0.1s 后打印 "fast"。
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "seq",
+        NodeKind::FlowControl(FlowControl::Sequence {
+            outputs: vec!["out_0".into(), "out_1".into()],
+        }),
+    ));
+    g.add_node(Node::new("d_slow", NodeKind::Delay));
+    g.add_node(Node::new("d_fast", NodeKind::Delay));
+    g.add_node(Node::new(
+        "t_slow",
+        NodeKind::Const {
+            value: Value::Float(0.3),
+        },
+    ));
+    g.add_node(Node::new(
+        "t_fast",
+        NodeKind::Const {
+            value: Value::Float(0.1),
+        },
+    ));
+    g.add_node(Node::new(
+        "s_slow",
+        NodeKind::Const {
+            value: Value::Str("slow".into()),
+        },
+    ));
+    g.add_node(Node::new(
+        "s_fast",
+        NodeKind::Const {
+            value: Value::Str("fast".into()),
+        },
+    ));
+    g.add_node(Node::new("log_slow", NodeKind::ConsoleLog { prefix: None }));
+    g.add_node(Node::new("log_fast", NodeKind::ConsoleLog { prefix: None }));
+
+    g.connect("t_slow", "out", "d_slow", "duration").unwrap();
+    g.connect("t_fast", "out", "d_fast", "duration").unwrap();
+    g.connect("s_slow", "out", "log_slow", "in").unwrap();
+    g.connect("s_fast", "out", "log_fast", "in").unwrap();
+
+    g.connect_execution("begin", "then", "seq").unwrap();
+    g.connect_execution("seq", "out_0", "d_slow").unwrap();
+    g.connect_execution("seq", "out_1", "d_fast").unwrap();
+    g.connect_execution("d_slow", "completed", "log_slow")
+        .unwrap();
+    g.connect_execution("d_fast", "completed", "log_fast")
+        .unwrap();
+
+    program.graphs.insert(gid, Arc::new(g));
+    let entry = EntryKey::Task(export);
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    assert!(prepared.bytecode().is_some());
+
+    let mut legacy_host = DiffHost {
+        active_time: Some(std::time::Duration::ZERO),
+        ..Default::default()
+    };
+    let legacy_vm = ProgramInvocation::new_prepared_legacy(
+        prepared.clone(),
+        entry,
+        diff_scope(),
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let (legacy_st, legacy_delays) = run_vm_with_delays(legacy_vm, &mut legacy_host, 32);
+
+    for slice in [1u32, 4, 64] {
+        let mut fast_host = DiffHost {
+            active_time: Some(std::time::Duration::ZERO),
+            ..Default::default()
+        };
+        let fast_vm = ProgramInvocation::new_prepared(
+            prepared.clone(),
+            entry,
+            diff_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let (fast_st, fast_delays) = run_vm_with_delays(fast_vm, &mut fast_host, slice);
+        assert_states_equivalent(&legacy_st, &fast_st, slice);
+        assert_eq!(legacy_delays, fast_delays, "切片 {slice} 延迟序列不一致");
+        assert_eq!(legacy_host.messages, fast_host.messages);
+        assert_eq!(
+            fast_host.messages,
+            vec!["fast".to_owned(), "slow".to_owned()]
+        );
+    }
+}
+
+#[test]
+fn diff_m2_controlled_collections_and_foreach() {
+    let mut ids = SystemIdGenerator;
+    let owner = diff_owner();
+    let mut program = CompiledProgram::new(owner);
+    let def_source = DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: owner.project,
+            resource: owner.resource,
+            kind: ResourceKind::Blueprint,
+            version: ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 1,
+                fingerprint: [7; 32],
+            },
+        },
+        definition: owner.definition,
+    };
+    program.definition_source = Some(def_source);
+
+    let arr_ty = TypeKey {
+        source: def_source.into(),
+        id: ids.generate(),
+    };
+    let struct_ty = TypeKey {
+        source: def_source.into(),
+        id: ids.generate(),
+    };
+    let f_val: blueprint_definition::FieldId = ids.generate();
+    program.types.insert(
+        arr_ty.clone(),
+        CompiledTypeDeclaration::Array {
+            element: ValueType::Int,
+            element_numeric: None,
+            max_items: 8,
+        },
+    );
+    program.types.insert(
+        struct_ty.clone(),
+        CompiledTypeDeclaration::Struct {
+            fields: BTreeMap::from([(
+                f_val,
+                CompiledStructField {
+                    name: "val".into(),
+                    data_type: ValueType::Int,
+                    numeric: None,
+                },
+            )]),
+        },
+    );
+
+    let sum_var: VariableId = ids.generate();
+    program
+        .variables
+        .insert(sum_var, (ValueType::Int, Value::Int(0)));
+
+    // ForEach 体：sum_var += item + index
+    let body_gid: GraphId = ids.generate();
+    let body_export = ids.generate();
+    let item_p: PortId = ids.generate();
+    let idx_p: PortId = ids.generate();
+    let mut body = Graph::new();
+    body.add_node(Node::new("begin", NodeKind::BeginPlay));
+    body.add_node(Node::new(
+        "item",
+        NodeKind::Input {
+            name: item_p.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    body.add_node(Node::new(
+        "idx",
+        NodeKind::Input {
+            name: idx_p.to_string(),
+            ty: ValueType::Int,
+        },
+    ));
+    body.add_node(Node::new(
+        "get_s",
+        NodeKind::GetVariable {
+            variable: sum_var,
+            ty: ValueType::Int,
+        },
+    ));
+    body.add_node(Node::new("add1", NodeKind::Add));
+    body.add_node(Node::new("add2", NodeKind::Add));
+    body.add_node(Node::new(
+        "set_s",
+        NodeKind::SetVariable {
+            variable: sum_var,
+            ty: ValueType::Int,
+        },
+    ));
+    body.connect("item", "out", "add1", "lhs").unwrap();
+    body.connect("idx", "out", "add1", "rhs").unwrap();
+    body.connect("get_s", "out", "add2", "lhs").unwrap();
+    body.connect("add1", "sum", "add2", "rhs").unwrap();
+    body.connect("add2", "sum", "set_s", "value").unwrap();
+    body.connect_execution("begin", "then", "set_s").unwrap();
+
+    let body_key = EntryKey::Function(body_export);
+    program.graphs.insert(body_gid, Arc::new(body));
+    program.entries.insert(
+        body_key,
+        CompiledEntry {
+            graph: body_gid,
+            node: "begin".into(),
+            inputs: vec![
+                EntryPort {
+                    id: item_p,
+                    name: "item".into(),
+                    ty: ValueType::Int,
+                },
+                EntryPort {
+                    id: idx_p,
+                    name: "index".into(),
+                    ty: ValueType::Int,
+                },
+            ],
+            outputs: vec![],
+        },
+    );
+
+    // 根图：StructMake -> StructSet -> StructGet -> ArrayMake -> ArraySet -> ForEach -> Return(sum_var + count)
+    let root_gid: GraphId = ids.generate();
+    let root_export = ids.generate();
+    let out_port: PortId = ids.generate();
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new(
+        "c10",
+        NodeKind::Const {
+            value: Value::Int(10),
+        },
+    ));
+    g.add_node(Node::new(
+        "c20",
+        NodeKind::Const {
+            value: Value::Int(20),
+        },
+    ));
+    g.add_node(Node::new(
+        "c30",
+        NodeKind::Const {
+            value: Value::Int(30),
+        },
+    ));
+    g.add_node(Node::new(
+        "c1",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    g.add_node(Node::new(
+        "sm",
+        NodeKind::StructMake {
+            ty: struct_ty.clone(),
+            fields: BTreeMap::from([(f_val, ValueType::Int)]),
+        },
+    ));
+    g.add_node(Node::new(
+        "ss",
+        NodeKind::StructSet {
+            ty: struct_ty.clone(),
+            field: f_val,
+            field_type: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "sg",
+        NodeKind::StructGet {
+            ty: struct_ty,
+            field: f_val,
+            field_type: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "am",
+        NodeKind::ArrayMake {
+            ty: arr_ty.clone(),
+            element: ValueType::Int,
+            count: 3,
+        },
+    ));
+    g.add_node(Node::new(
+        "aset",
+        NodeKind::ArraySet {
+            ty: arr_ty.clone(),
+            element: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new(
+        "fe",
+        NodeKind::ForEach {
+            ty: arr_ty,
+            body: body_key,
+        },
+    ));
+    g.add_node(Node::new(
+        "get_end",
+        NodeKind::GetVariable {
+            variable: sum_var,
+            ty: ValueType::Int,
+        },
+    ));
+    g.add_node(Node::new("add_cnt", NodeKind::Add));
+    g.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+        },
+    ));
+
+    g.connect("c10", "out", "sm", &f_val.to_string()).unwrap();
+    g.connect("sm", "out", "ss", "struct").unwrap();
+    g.connect("c30", "out", "ss", "value").unwrap();
+    g.connect("ss", "out", "sg", "struct").unwrap();
+
+    g.connect("c10", "out", "am", "item0").unwrap();
+    g.connect("c20", "out", "am", "item1").unwrap();
+    g.connect("sg", "out", "am", "item2").unwrap();
+    g.connect("am", "out", "aset", "array").unwrap();
+    g.connect("c1", "out", "aset", "index").unwrap();
+    g.connect("c30", "out", "aset", "value").unwrap();
+    g.connect("aset", "out", "fe", "array").unwrap();
+    g.connect("get_end", "out", "add_cnt", "lhs").unwrap();
+    g.connect("fe", "count", "add_cnt", "rhs").unwrap();
+    g.connect("add_cnt", "sum", "ret", &out_port.to_string())
+        .unwrap();
+
+    g.connect_execution("begin", "then", "fe").unwrap();
+    g.connect_execution("fe", "completed", "ret").unwrap();
+
+    let entry = EntryKey::Function(root_export);
+    program.graphs.insert(root_gid, Arc::new(g));
+    program.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: root_gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: out_port,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let mut host = DiffHost::default();
+    host.vars.insert(sum_var, Value::Int(0));
+    let (st, _) = assert_differential(
+        &prepared,
+        entry,
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+        &host,
+    );
+    // 数组 [10, 30, 30]，item+index 之和 = (10+0)+(30+1)+(30+2) = 73，加上 count=3 -> 76。
+    assert_eq!(
+        st,
+        InvocationState::Completed(BTreeMap::from([(out_port, Value::Int(76))]))
+    );
 }

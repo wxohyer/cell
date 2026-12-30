@@ -8,7 +8,9 @@
 
 pub(crate) mod chunk;
 pub(crate) mod compiler;
+mod compiler_m2;
 pub(crate) mod exec_fast;
+mod exec_m2;
 pub(crate) mod opcode;
 pub(crate) mod value;
 

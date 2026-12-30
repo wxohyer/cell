@@ -68,7 +68,7 @@ pub(super) fn synchronous_execution_error(
     }
 }
 
-pub(super) fn validate_parameters(
+pub(crate) fn validate_parameters(
     values: &HostValues,
     schema: &[HostParameter],
     limit: usize,
@@ -136,7 +136,7 @@ pub fn validate_public_value(value: &Value) -> Result<(), String> {
 }
 
 
-pub(super) fn library_named_values(values: HostValues) -> Result<NamedValues, crate::LibraryCallError> {
+pub(crate) fn library_named_values(values: HostValues) -> Result<NamedValues, crate::LibraryCallError> {
     values
         .into_iter()
         .map(|(key, value)| {
@@ -198,7 +198,7 @@ impl ProgramInvocation {
 }
 // Private callers use immutable standard slice/map iterators. Public preflight
 // consumes a single iterator pass and never relies on Clone stability.
-pub(super) fn canonical_borrowed_inputs<'a, I>(
+pub(crate) fn canonical_borrowed_inputs<'a, I>(
     table: &crate::TypeTable,
     inputs: I,
     budget: &RunBudget,
@@ -256,7 +256,7 @@ where
     let candidate = crate::prepare_canonical_borrowed(table, &expected, &values, limits)?;
     candidate.materialize()
 }
-pub(super) fn canonical_owned_arguments(
+pub(crate) fn canonical_owned_arguments(
     table: &crate::TypeTable,
     schema: &[EntryPort],
     mut args: NamedValues,
@@ -304,7 +304,7 @@ pub(super) fn canonical_owned_arguments(
 // Gate the full resulting capacity before creating recipes or copying payload,
 // and charge the additional capacity now so that later logical retention does
 // not omit spare String capacity or charge its existing logical bytes twice.
-pub(super) fn reserve_canonical_cost(
+pub(crate) fn reserve_canonical_cost(
     budget: &RunBudget,
     cost: crate::CanonicalCost,
     logical_retained: usize,
@@ -328,7 +328,7 @@ pub(super) fn reserve_canonical_cost(
     budget.retain(reservation)
 }
 
-pub(super) fn clone_payload_bytes(value: &Value) -> usize {
+pub(crate) fn clone_payload_bytes(value: &Value) -> usize {
     match value {
         Value::Str(v) | Value::Text(v) | Value::Name(v) | Value::Object(v) => v.len(),
         _ => 0,

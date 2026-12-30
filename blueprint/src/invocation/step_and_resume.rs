@@ -4,6 +4,16 @@ use super::*;
 
 impl ProgramInvocation {
     pub fn resume(&mut self, payload: ResumePayload) -> Result<(), String> {
+        if let Some(fast) = &mut self.fast_vm {
+            let res = fast.resume(payload);
+            self.state = fast.state().clone();
+            self.library_error = fast.library_error().cloned();
+            self.suspended_library = fast.suspended_library_call().cloned();
+            if let Some(loc) = fast.source_location() {
+                self.last_source = Some(loc.clone());
+            }
+            return res;
+        }
         let event_payload = matches!(&payload, ResumePayload::Event { .. });
         let mut captured_business = false;
         let mut failure_outputs = None;
@@ -338,6 +348,8 @@ impl ProgramInvocation {
         if let Some(fast) = &mut self.fast_vm {
             let res = fast.step(host, slice_steps);
             self.state = res.state.clone();
+            self.library_error = fast.library_error().cloned();
+            self.suspended_library = fast.suspended_library_call().cloned();
             if let Some(loc) = fast.source_location() {
                 self.last_source = Some(loc.clone());
             }

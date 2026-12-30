@@ -347,7 +347,7 @@ pub struct ProgramInvocation {
 }
 
 mod eval_and_frames;
-mod helpers;
+pub(crate) mod helpers;
 mod lifecycle_and_debug;
 mod step_and_resume;
 

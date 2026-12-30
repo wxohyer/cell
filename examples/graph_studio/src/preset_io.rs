@@ -78,7 +78,12 @@ pub fn import_preset_json(fallback_json: Option<&str>) -> Result<(StudioPreset, 
                 .map_err(|e| format!("Invalid preset JSON at {}: {e}", path.display()))?;
             return Ok((
                 preset,
-                format!("Imported {} ({}B) <- {}", disk_json.len(), disk_json.len(), path.display()),
+                format!(
+                    "Imported {} ({}B) <- {}",
+                    disk_json.len(),
+                    disk_json.len(),
+                    path.display()
+                ),
             ));
         }
     }
@@ -88,7 +93,10 @@ pub fn import_preset_json(fallback_json: Option<&str>) -> Result<(StudioPreset, 
     };
     let preset =
         StudioPreset::from_json(raw).map_err(|e| format!("Invalid preset JSON buffer: {e}"))?;
-    Ok((preset, format!("Imported preset from buffer ({}B)", raw.len())))
+    Ok((
+        preset,
+        format!("Imported preset from buffer ({}B)", raw.len()),
+    ))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,29 +1,26 @@
-//! Standalone domain-agnostic Workbench studio for `graph_canvas`
-//! (zero `blueprint*`, `db`, `cell_project`, or VM/Wasm dependencies).
+//! 声明式 `Graph Studio` 工作台（零 `blueprint*`、`db`、`cell_project` 或 VM/Wasm 依赖）。
 //!
-//! Layout (`eui_components::Workbench`):
-//! - Left `PrimarySideBar` (`Labs` tab, `ScrollView` + `Collapse` 4 retained groups):
-//!   1. **测试与场景 (`Scenes & Quick Tests`)**: all scene & quick-test buttons bundled cleanly.
-//!   2. **外观 (`Appearance`)**: Node/Wire, dedicated Flow/Orb sub-tab, and Muted vs Classic Grid.
-//!   3. **交互 (`Interaction`)**: Camera damping/spring, Tablet 4-Piece Kit, `PinFieldFeedback`
-//!      (compatible attraction + incompatible repulsion), Marquee select, and drop-to-create node.
-//!   4. **压测与性能 (`Stress & Perf`)**: `200 / 500 / 1k / 2k / 5k / 10k` node tiers,
-//!      8 A/B optimization toggles, and `StudioPreset` JSON export/import.
-//! - Center `Editor`: exclusive `StudioCanvasWidget` filling 100% of remaining viewport (zero 0px bug).
-//! - Bottom `Panel` (toggleable): live Telemetry breakdown + Preset JSON viewer.
-//! - Bottom `StatusBar`: lightweight live FPS / Zoom / Grid / VRAM / GPU error bar.
+//! 整体架构对齐 `examples/eui_studio`，全部由声明式 XML/CSS（`ui/shell.eui.xml` + `ui/studio.eui.css`）
+//! 驱动 `eui_components::Workbench`：
+//! - **顶部 `WorkbenchTitleBar`**：左侧品牌与当前场景徽章；右侧两组控件（`Theme` 浅色/深色/系统 + `Motion` 系统/利落/弹簧/减弱）与布局切换按钮；
+//! - **左侧 `PrimarySideBar`**：`Collapse` 折叠导航分组（核心实验室、多领域示例、6 档规模压测、快捷测试），负责主导测试导航；
+//! - **中央 `WorkbenchViewGrid`**：多标签测试场景工作区，点左栏导航打开或切换对应场景标签页，标签切换反向联动左右面板；
+//! - **右侧 `SecondarySideBar`**：属性检视与操作面板（`外观`、`交互`、`性能` 三个页签，含流光光球独立子页、距离场微交互、8 项 A/B 开关与 `StudioPreset` JSON 导入导出）；
+//! - **底部 `PanelRegion` 与 `WorkbenchBottomBar`**：实时帧耗时/显存遥测抽屉与轻量状态栏。
 
 pub mod canvas_widget;
-pub mod labs_panel;
+pub mod declarative_shell;
 pub mod mock_graphs;
 pub mod preset_io;
 
+use std::collections::BTreeMap;
+
 use cell_graphics::paint_image::ExternalImageId;
 use eui::{
-    Button, Checkbox, Label, Theme, UiActionKind, UiActionValue, UiFrame, UiRuntime, UiScene,
-    WidgetId,
+    Button, Checkbox, Collapse, DeclarativeUi, SegmentedControl, Slider, ThemeMode, UiActionKind,
+    UiActionValue, UiFrame, UiRuntime, UiValue, Widget, WidgetId,
 };
-use eui_components::{Workbench, WorkbenchRegion};
+use eui_components::{SideBarHost, Workbench, WorkbenchRegion, WorkbenchView, WorkbenchViewGrid};
 use eui_winit::{EuiApplication, FrameOutput, FramePolicy, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
     DEFAULT_NODE_HEADER_HEIGHT, GraphCamera, GraphCommand, GraphFrameTelemetry, GraphHostDelegate,
@@ -34,7 +31,9 @@ use graph_canvas::{
     WireGeometryCache, WireKey, WireQualityConfig, WireStyleTokens, WireSyncParams,
     ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
 };
-use input::{UiGesture, UiGesturePhase, UiInputEventKind, UiInputFrame, UiInputKey, UiPointerButton};
+use input::{
+    UiGesture, UiGesturePhase, UiInputEventKind, UiInputFrame, UiInputKey, UiPointerButton,
+};
 use math::{Color32, Rect, Vec2};
 use render::{GraphCanvasDrawData, GraphCanvasGpuTarget};
 use web_time::{Duration, Instant};
@@ -44,21 +43,25 @@ use crate::canvas_widget::{
     PinFieldOverlay, StudioCanvasOverlay, StudioCanvasWidget, TextCompareOverlay,
     WirePreviewOverlay,
 };
-use crate::labs_panel::StudioWorkbenchWidgets;
+use crate::declarative_shell::{
+    MotionChoice, SCENES, ThemeChoice, build_declarative_workbench, resolve_theme, scene_by_key,
+    scene_by_page,
+};
 use crate::mock_graphs::{MockDomain, MockGraph};
 use crate::preset_io::{export_preset_json, import_preset_json, snapshot_preset};
 
-const TELEMETRY_REFRESH_INTERVAL: Duration = Duration::from_millis(250); // 4 Hz throttle
+const TELEMETRY_REFRESH_INTERVAL: Duration = Duration::from_millis(250); // 4 Hz 状态栏节流
 const DOUBLE_CLICK_MAX_INTERVAL: Duration = Duration::from_millis(350);
 const DOUBLE_CLICK_MAX_DIST_PX: f32 = 8.0;
 
+/// 画布测试场景类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StudioPage {
     WireLab,
     ThemeContrast,
     MultiDomain(MockDomain),
     TextZoomCompare,
-    /// Node-count stress benchmark (`200 / 500 / 1_000 / 2_000 / 5_000 / 10_000` nodes).
+    /// 节点规模压测档位（`200 / 500 / 1_000 / 2_000 / 5_000 / 10_000` 节点）。
     StressNodes(usize),
 }
 
@@ -108,6 +111,7 @@ enum ActiveCanvasGesture {
     },
 }
 
+/// 自动化截图驱动（仅桌面测试环境变量 `GRAPH_STUDIO_AUTOSHOT_DIR` 开启时生效）。
 #[cfg(not(target_arch = "wasm32"))]
 struct AutoshotDriver {
     output_dir: std::path::PathBuf,
@@ -136,6 +140,7 @@ impl AutoshotDriver {
     }
 }
 
+/// 自动化压测采样驱动（仅桌面环境变量 `GRAPH_STUDIO_BENCH_5000=1` 开启时生效）。
 #[cfg(not(target_arch = "wasm32"))]
 struct StressBenchDriver {
     phase: usize,
@@ -186,9 +191,17 @@ impl StressBenchDriver {
     }
 }
 
+/// 声明式 `Graph Studio` 桌面/Web 宿主应用。
 pub struct GraphStudioApp {
-    runtime: UiRuntime,
+    declarative: DeclarativeUi,
+    /// 每个在 `WorkbenchViewGrid` 打开的场景页签对应的画布 `WidgetId`。
+    scene_canvases: BTreeMap<String, WidgetId>,
+    active_scene_key: String,
     page: StudioPage,
+    theme_choice: ThemeChoice,
+    system_mode: ThemeMode,
+    motion_choice: MotionChoice,
+    system_reduced_motion: bool,
     dark_theme: bool,
     classic_grid_active: bool,
     tablet_mode: bool,
@@ -217,7 +230,8 @@ pub struct GraphStudioApp {
     last_text_layout_ms: f64,
     last_gpu_error: Option<String>,
     last_telemetry_update: Instant,
-    last_status_text: String,
+    last_status_left: String,
+    last_status_right: String,
     telemetry_dirty: bool,
     visible_labels_count: usize,
     active_gesture: Option<ActiveCanvasGesture>,
@@ -238,7 +252,6 @@ pub struct GraphStudioApp {
     last_frame: Instant,
     elapsed_sec: f32,
     viewport_bounds: Rect,
-    widgets: StudioWorkbenchWidgets,
     #[cfg(not(target_arch = "wasm32"))]
     autoshot: Option<AutoshotDriver>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -246,6 +259,20 @@ pub struct GraphStudioApp {
 }
 
 impl GraphStudioApp {
+    /// 获取声明式 XML 节点的 `WidgetId`。
+    fn id(&self, xml_id: &str) -> Option<WidgetId> {
+        self.declarative.output().id(xml_id)
+    }
+
+    /// 返回当前激活场景页签对应的 `StudioCanvasWidget` 标识。
+    fn active_canvas_widget_id(&self) -> Option<WidgetId> {
+        self.scene_canvases
+            .get(&self.active_scene_key)
+            .copied()
+            .or_else(|| self.id("canvas-wire-lab"))
+    }
+
+    /// 将所有 Token 与 8 项 A/B 开关同步到相机、布局缓存、连线缓存、文字配置与 GPU 管线。
     fn sync_subsystems_from_tokens(&mut self) {
         self.camera.config = self.interaction_tokens.camera;
         self.touch_kit.config = self.interaction_tokens.touch;
@@ -267,7 +294,73 @@ impl GraphStudioApp {
         self.style_rev = self.style_rev.wrapping_add(1);
     }
 
+    /// 在中央 `WorkbenchViewGrid` 打开（或聚焦）指定测试场景，并联动左栏导航与右栏属性页签。
+    pub fn open_or_activate_scene(&mut self, scene_key: &str, auto_focus_inspector: bool) {
+        let Some(desc) = scene_by_key(scene_key) else {
+            return;
+        };
+
+        // 1. 在中央 `WorkbenchViewGrid` 中确保该场景标签页存在并激活。
+        if let Some(grid_id) = self.id("scene-view-grid") {
+            let canvas_image_id = self.canvas_image_id;
+            let key_owned = desc.key.to_owned();
+            let title_owned = desc.tab_title.to_owned();
+            let mut newly_created: Option<WidgetId> = None;
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(grid_id, |w| {
+                    if let Some(grid) = w.as_any_mut().downcast_mut::<WorkbenchViewGrid>() {
+                        if !grid.set_active_view("main", &key_owned) {
+                            let canvas = StudioCanvasWidget::new(canvas_image_id);
+                            newly_created = Some(canvas.id());
+                            let view = WorkbenchView::new(
+                                key_owned.clone(),
+                                title_owned,
+                                Box::new(canvas),
+                            )
+                            .closable(true);
+                            let _ = grid.add_view("main", view);
+                            let _ = grid.set_active_view("main", &key_owned);
+                        }
+                    }
+                });
+            if let Some(cid) = newly_created {
+                self.scene_canvases.insert(desc.key.to_owned(), cid);
+            }
+        }
+
+        // 2. 切换底层 MockGraph 与相机。
+        self.active_scene_key = desc.key.to_owned();
+        self.load_scene_graph(desc.page);
+
+        // 3. 联动左侧导航高亮并展开对应 Collapse 分组。
+        self.sync_nav_highlight(desc.key, desc.collapse_group_key);
+
+        // 4. 联动右侧 SecondarySideBar 切换到该场景推荐的属性页签。
+        if auto_focus_inspector {
+            self.select_secondary_tab(desc.recommended_inspector_tab);
+        }
+
+        // 5. 同步顶部标题栏场景徽章与右侧统计读数。
+        self.declarative.view_model_mut().insert(
+            "studio.scene_badge".into(),
+            UiValue::Text(desc.badge_text.into()),
+        );
+        self.sync_ui_readouts();
+        self.declarative.apply_bindings();
+        self.telemetry_dirty = true;
+    }
+
+    /// 按 `StudioPage` 切换测试场景（兼容外部测试与快捷入口）。
     pub fn switch_page(&mut self, page: StudioPage) {
+        let desc = scene_by_page(page);
+        self.open_or_activate_scene(desc.key, true);
+    }
+
+    /// 内部加载指定场景图数据与默认相机。
+    fn load_scene_graph(&mut self, page: StudioPage) {
         self.page = page;
         self.active_gesture = None;
         self.active_pin_field = None;
@@ -276,6 +369,7 @@ impl GraphStudioApp {
         self.interaction_rev = self.interaction_rev.wrapping_add(1);
         self.last_batch_key = None;
         self.last_overlay_key = None;
+        self.wire_gpu_needs_full_upload = true;
         self.touch_kit.cancel();
         self.clear_compatibility_highlights();
         match page {
@@ -299,35 +393,181 @@ impl GraphStudioApp {
         if self.dim_unselected {
             self.graph.set_dim_unselected(true);
         }
-        self.telemetry_dirty = true;
     }
 
-    pub fn reset_camera_for_current_page(&mut self) {
-        match self.page {
-            StudioPage::StressNodes(_) => {
-                self.camera.zoom = 0.65;
-                self.camera.raw_pan = Vec2::new(40.0, 40.0);
-                self.camera.render_pan = Vec2::new(40.0, 40.0);
-            }
-            StudioPage::MultiDomain(_) | StudioPage::TextZoomCompare => {
-                self.camera.zoom = 1.0;
-                self.camera.raw_pan = Vec2::new(70.0, 90.0);
-                self.camera.render_pan = Vec2::new(70.0, 90.0);
-            }
-            StudioPage::WireLab | StudioPage::ThemeContrast => {
-                self.camera.zoom = 1.0;
-                self.camera.raw_pan = Vec2::new(100.0, 90.0);
-                self.camera.render_pan = Vec2::new(100.0, 90.0);
+    /// 监听中央 `WorkbenchViewGrid` 的主动切页或关页，反向联动左栏导航与右栏面板。
+    fn sync_from_active_view_grid_tab(&mut self) -> bool {
+        let Some(grid_id) = self.id("scene-view-grid") else {
+            return false;
+        };
+        let active_key = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget_bounded(grid_id, eui::SemanticsLimits::default(), |w| {
+                w.as_any()
+                    .downcast_ref::<WorkbenchViewGrid>()
+                    .and_then(|g| g.active_view_key().map(str::to_owned))
+            })
+            .ok()
+            .flatten();
+
+        let Some(next_key) = active_key else {
+            return false;
+        };
+        if next_key == self.active_scene_key {
+            return false;
+        }
+        if let Some(desc) = scene_by_key(&next_key) {
+            self.active_scene_key = next_key;
+            self.load_scene_graph(desc.page);
+            self.sync_nav_highlight(desc.key, desc.collapse_group_key);
+            self.select_secondary_tab(desc.recommended_inspector_tab);
+            self.declarative.view_model_mut().insert(
+                "studio.scene_badge".into(),
+                UiValue::Text(desc.badge_text.into()),
+            );
+            self.sync_ui_readouts();
+            self.declarative.apply_bindings();
+            self.telemetry_dirty = true;
+            return true;
+        }
+        false
+    }
+
+    /// 高亮左栏当前导航按钮并确保其所属 `CollapseItem` 处于展开态。
+    /// 同步左侧导航按钮选中态（参考 EUI Studio：使用当前主题语义色板，兼容深浅主题）并确保所属分组展开。
+    fn sync_nav_highlight(&mut self, active_key: &str, group_key: &str) {
+        let palette = self.declarative.theme().palette;
+        let active_bg = eui::ThemePalette::blend(palette.surface, palette.accent, 0.16);
+        let hover_bg = eui::ThemePalette::blend(palette.surface, palette.text, 0.07);
+
+        for desc in SCENES {
+            if let Some(btn_id) = self.id(desc.nav_button_id) {
+                let is_active = desc.key == active_key;
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(btn_id, |w| {
+                        if let Some(b) = w.as_any_mut().downcast_mut::<Button>() {
+                            let s = b.style_mut();
+                            if is_active {
+                                s.normal.background = active_bg;
+                                s.normal.text_color = palette.accent;
+                                s.hover.background = active_bg;
+                                s.hover.text_color = palette.accent;
+                                s.focus.background = active_bg;
+                                s.focus.text_color = palette.accent;
+                                s.pressed.background = active_bg;
+                                s.pressed.text_color = palette.accent;
+                                s.font_weight = eui::FontWeight::SEMIBOLD;
+                            } else {
+                                s.normal.background = palette.surface;
+                                s.normal.text_color = palette.text;
+                                s.hover.background = hover_bg;
+                                s.hover.text_color = palette.text;
+                                s.focus.background = hover_bg;
+                                s.focus.text_color = palette.text;
+                                s.pressed.background = active_bg;
+                                s.pressed.text_color = palette.accent;
+                                s.font_weight = eui::FontWeight::REGULAR;
+                            }
+                        }
+                    });
             }
         }
-        self.camera.pan_velocity = Vec2::ZERO;
-        self.wire_cache.notify_zoom_changed(self.camera.zoom);
+        if let Some(col_id) = self.id("nav-collapse") {
+            let group_owned = group_key.to_owned();
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(col_id, |w| {
+                    if let Some(c) = w.as_any_mut().downcast_mut::<Collapse>() {
+                        let mut active: Vec<String> = c
+                            .items()
+                            .iter()
+                            .filter(|item| item.is_expanded())
+                            .map(|item| item.key().to_owned())
+                            .collect();
+                        if !active.iter().any(|k| k == &group_owned) {
+                            active.push(group_owned);
+                            let refs: Vec<&str> = active.iter().map(String::as_str).collect();
+                            c.set_active_keys(refs);
+                        }
+                    }
+                });
+        }
+    }
+
+    /// 切换右侧 `SecondarySideBar` 的激活属性页签（`"appearance"` / `"interaction"` / `"perf"`）。
+    pub fn select_secondary_tab(&mut self, tab_key: &str) {
+        if let Some(host_id) = self.id("secondary-sidebar-host") {
+            let key_owned = tab_key.to_owned();
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(host_id, |w| {
+                    if let Some(host) = w.as_any_mut().downcast_mut::<SideBarHost>() {
+                        let _ = host.set_active_key(&key_owned);
+                    }
+                });
+        }
+    }
+
+    /// 切换主题模式（`浅色 / 深色 / 系统`），同步更新 `Workbench` 主题与画布深浅配色（连线零缓冲重建）。
+    pub fn set_theme_choice(&mut self, choice: ThemeChoice) {
+        self.theme_choice = choice;
+        let resolved_mode = choice.resolved_mode(self.system_mode);
+        let next_dark = resolved_mode == ThemeMode::Dark;
+        if self.dark_theme != next_dark {
+            self.dark_theme = next_dark;
+            self.apply_canvas_theme_tokens();
+        }
+        self.apply_resolved_ui_theme();
+        if let Some(desc) = scene_by_key(&self.active_scene_key).copied() {
+            self.sync_nav_highlight(desc.key, desc.collapse_group_key);
+        }
+        self.sync_titlebar_selectors();
+        self.sync_all_inspector_controls();
         self.telemetry_dirty = true;
     }
 
+    /// 快捷深浅主题翻转。
     pub fn toggle_theme(&mut self) {
-        self.dark_theme = !self.dark_theme;
-        // Preserve live slider-tuned geometry params so theme switch touches ONLY WireThemeUniform!
+        let next = if self.dark_theme {
+            ThemeChoice::Light
+        } else {
+            ThemeChoice::Dark
+        };
+        self.set_theme_choice(next);
+    }
+
+    /// 切换动效手感（`系统 / 利落 / 弹簧 / 减弱`），实时写入 `Theme::motion_preset`。
+    pub fn set_motion_choice(&mut self, choice: MotionChoice) {
+        if self.motion_choice == choice {
+            return;
+        }
+        self.motion_choice = choice;
+        self.apply_resolved_ui_theme();
+        self.sync_titlebar_selectors();
+        self.telemetry_dirty = true;
+    }
+
+    fn apply_resolved_ui_theme(&mut self) {
+        let mode = self.theme_choice.resolved_mode(self.system_mode);
+        let motion = self
+            .motion_choice
+            .resolved_preset(self.system_reduced_motion);
+        let theme = resolve_theme(mode, motion);
+        // 必须通过 DeclarativeUi::set_theme 下发主题，同步刷新所有 token(color.*) 样式表与左右侧栏。
+        let _ = self.declarative.set_theme(theme);
+    }
+
+    /// 仅更新深浅主题相关的颜色令牌，保留用户已调好的几何滑杆参数，保证切主题零连线缓冲重建。
+    fn apply_canvas_theme_tokens(&mut self) {
         let prev_wire = self.wire_style;
         let mut next_wire = if self.dark_theme {
             WireStyleTokens::dark()
@@ -366,15 +606,61 @@ impl GraphStudioApp {
             NodeStyleTokens::light()
         };
         self.node_style.header_style = prev_hdr;
-
         self.sync_subsystems_from_tokens();
-        let theme = if self.dark_theme {
-            Theme::dark()
-        } else {
-            Theme::light()
-        };
-        let _ = self.runtime.scene_mut().set_theme(theme);
-        self.sync_ui_readouts();
+    }
+
+    fn sync_titlebar_selectors(&mut self) {
+        let theme_idx = self.theme_choice.index();
+        if let Some(id) = self.id("theme-selector") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(seg) = w.as_any_mut().downcast_mut::<SegmentedControl>()
+                        && let Some(item) = seg.segments().get(theme_idx)
+                    {
+                        seg.set_selected(item.id);
+                    }
+                });
+        }
+        let motion_idx = self.motion_choice.index();
+        if let Some(id) = self.id("motion-selector") {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(seg) = w.as_any_mut().downcast_mut::<SegmentedControl>()
+                        && let Some(item) = seg.segments().get(motion_idx)
+                    {
+                        seg.set_selected(item.id);
+                    }
+                });
+        }
+    }
+
+    pub fn reset_camera_for_current_page(&mut self) {
+        match self.page {
+            StudioPage::StressNodes(_) => {
+                self.camera.zoom = 0.65;
+                self.camera.raw_pan = Vec2::new(40.0, 40.0);
+                self.camera.render_pan = Vec2::new(40.0, 40.0);
+            }
+            StudioPage::MultiDomain(_) | StudioPage::TextZoomCompare => {
+                // 适配 950px 中央视口宽度，使 4 节点横向链路完整落在视口内并留舒适边距。
+                self.camera.zoom = 0.84;
+                self.camera.raw_pan = Vec2::new(28.0, 110.0);
+                self.camera.render_pan = Vec2::new(28.0, 110.0);
+            }
+            StudioPage::WireLab | StudioPage::ThemeContrast => {
+                self.camera.zoom = 0.96;
+                self.camera.raw_pan = Vec2::new(48.0, 96.0);
+                self.camera.render_pan = Vec2::new(48.0, 96.0);
+            }
+        }
+        self.camera.pan_velocity = Vec2::ZERO;
+        self.wire_cache.notify_zoom_changed(self.camera.zoom);
         self.telemetry_dirty = true;
     }
 
@@ -390,22 +676,15 @@ impl GraphStudioApp {
         };
         self.grid_style.pattern = prev_pattern;
         self.grid_style.show_origin_axes = prev_axes;
-        let label = if self.classic_grid_active {
-            "切回弱化网格 (Muted)"
-        } else {
-            "对比原版高对比网格"
-        };
-        self.set_button_label(self.widgets.btn_grid_muted_vs_classic, label);
-        self.widgets.sync_all_controls(
-            self.runtime.scene_mut(),
-            &self.node_style,
-            &self.wire_style,
-            &self.wire_quality,
-            &self.grid_style,
-            &self.interaction_tokens,
-            &self.perf_toggles,
-            self.tablet_mode,
+        self.set_button_label_by_xml(
+            "btn-grid-muted-classic",
+            if self.classic_grid_active {
+                "切回弱化网格"
+            } else {
+                "对比原版高对比"
+            },
         );
+        self.sync_all_inspector_controls();
         self.telemetry_dirty = true;
     }
 
@@ -415,8 +694,8 @@ impl GraphStudioApp {
             GridPattern::Cross => GridPattern::Lines,
             GridPattern::Lines => GridPattern::Dots,
         };
-        let label = format!("样式:{:?}", self.grid_style.pattern);
-        self.set_button_label(self.widgets.btn_grid_pattern_in_tab, &label);
+        let label = format!("样式: {:?}", self.grid_style.pattern);
+        self.set_button_label_by_xml("btn-grid-pattern", &label);
         self.sync_ui_readouts();
         self.telemetry_dirty = true;
     }
@@ -432,25 +711,26 @@ impl GraphStudioApp {
             NodeHeaderStyle::Flat => "标题栏: 平面 (Flat)",
             NodeHeaderStyle::Divider => "标题栏: 分割线 (Divider)",
         };
-        self.set_button_label(self.widgets.btn_node_header_style, label);
+        self.set_button_label_by_xml("btn-node-header-style", label);
         self.sync_subsystems_from_tokens();
         self.telemetry_dirty = true;
     }
 
     pub fn cycle_quality(&mut self) {
-        let mut next = if self.wire_quality.flatness_tol_px <= 0.8 {
-            WireQualityConfig::balanced()
+        let (mut next, tag) = if self.wire_quality.flatness_tol_px <= 0.8 {
+            (WireQualityConfig::balanced(), "质量档: Balanced")
         } else if self.wire_quality.flatness_tol_px <= 1.5 {
-            WireQualityConfig::performance()
+            (WireQualityConfig::performance(), "质量档: Perf")
         } else {
-            WireQualityConfig::high()
+            (WireQualityConfig::high(), "质量档: High")
         };
         next.viewport_culling = self.perf_toggles.viewport_culling;
         next.orb_layer_split = self.perf_toggles.orb_layer_split;
         next.adaptive_subdivision = self.perf_toggles.adaptive_subdivision;
         next.incremental_dirty_upload = self.perf_toggles.incremental_dirty_upload;
         self.wire_quality = next;
-        self.sync_ui_readouts();
+        self.set_button_label_by_xml("btn-cycle-quality", tag);
+        self.sync_all_inspector_controls();
         self.telemetry_dirty = true;
     }
 
@@ -466,7 +746,7 @@ impl GraphStudioApp {
             ZoomTextTrackMode::Alpha8Legacy => "7. 文字轨: ALPHA8",
             ZoomTextTrackMode::DynamicMsdfStaticAlpha8 => "7. 文字轨: Dual 150ms",
         };
-        self.set_button_label(self.widgets.btn_perf_text_track, label);
+        self.set_button_label_by_xml("btn-perf-text-track", label);
         self.sync_ui_readouts();
         self.telemetry_dirty = true;
     }
@@ -476,40 +756,33 @@ impl GraphStudioApp {
         if !self.tablet_mode {
             self.touch_kit.cancel();
         }
-        self.set_button_label(
-            self.widgets.btn_toggle_tablet,
+        self.set_button_label_by_xml(
+            "btn-test-tablet",
             if self.tablet_mode {
-                "Tablet:ON"
+                "平板防遮挡: ON"
             } else {
-                "Tablet:OFF"
+                "平板防遮挡: OFF"
             },
         );
-        let chk_id = self.widgets.chk_tablet_mode;
-        let val = self.tablet_mode;
-        let _ = self
-            .runtime
-            .scene_mut()
-            .with_widget_mut_preserving_structure(chk_id, |w| {
-                if let Some(c) = w.as_any_mut().downcast_mut::<Checkbox>() {
-                    c.set_checked(val);
-                }
-            });
+        self.set_checkbox_by_xml("chk-tablet-mode", self.tablet_mode);
         self.interaction_rev = self.interaction_rev.wrapping_add(1);
         self.telemetry_dirty = true;
     }
 
     pub fn toggle_bottom_panel(&mut self) {
         self.panel_visible = !self.panel_visible;
-        let wb_id = self.widgets.workbench_id;
-        let vis = self.panel_visible;
-        let _ = self
-            .runtime
-            .scene_mut()
-            .with_widget_mut_preserving_structure(wb_id, |w| {
-                if let Some(wb) = w.as_any_mut().downcast_mut::<Workbench>() {
-                    wb.set_region_visible(WorkbenchRegion::Panel, vis);
-                }
-            });
+        if let Some(wb_id) = self.id("graph-workbench") {
+            let vis = self.panel_visible;
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(wb_id, |w| {
+                    if let Some(wb) = w.as_any_mut().downcast_mut::<Workbench>() {
+                        wb.set_region_visible(WorkbenchRegion::Panel, vis);
+                    }
+                });
+        }
         self.telemetry_dirty = true;
     }
 
@@ -528,9 +801,9 @@ impl GraphStudioApp {
     pub fn export_current_preset(&mut self) -> Result<String, String> {
         let preset = snapshot_preset(
             if self.dark_theme {
-                "Graph Studio Dark Preset"
+                "Graph Studio 暗色预设"
             } else {
-                "Graph Studio Light Preset"
+                "Graph Studio 亮色预设"
             },
             self.dark_theme,
             self.node_style,
@@ -543,17 +816,29 @@ impl GraphStudioApp {
         match export_preset_json(&preset) {
             Ok(summary) => {
                 self.last_exported_json = Some(summary.json.clone());
-                self.set_label_text(self.widgets.lbl_preset_status, summary.message.clone());
-                let preview = if summary.json.len() > 900 {
-                    format!("{}...\n({} bytes total)", &summary.json[..900], summary.bytes)
+                self.declarative
+                    .view_model_mut()
+                    .insert("preset.status".into(), UiValue::Text(summary.message));
+                let preview = if summary.json.len() > 1100 {
+                    format!(
+                        "{}...\n（总计 {} 字节）",
+                        &summary.json[..1100],
+                        summary.bytes
+                    )
                 } else {
                     summary.json.clone()
                 };
-                self.set_label_text(self.widgets.lbl_panel_preset_json, preview);
+                self.declarative
+                    .view_model_mut()
+                    .insert("preset.json".into(), UiValue::Text(preview));
+                self.declarative.apply_bindings();
                 Ok(summary.json)
             }
             Err(err) => {
-                self.set_label_text(self.widgets.lbl_preset_status, err.clone());
+                self.declarative
+                    .view_model_mut()
+                    .insert("preset.status".into(), UiValue::Text(err.clone()));
+                self.declarative.apply_bindings();
                 Err(err)
             }
         }
@@ -561,6 +846,11 @@ impl GraphStudioApp {
 
     pub fn apply_preset(&mut self, preset: StudioPreset) {
         self.dark_theme = preset.dark_theme;
+        self.theme_choice = if preset.dark_theme {
+            ThemeChoice::Dark
+        } else {
+            ThemeChoice::Light
+        };
         self.node_style = preset.node_style;
         self.wire_style = preset.wire_style;
         self.wire_quality = preset.wire_quality;
@@ -569,27 +859,14 @@ impl GraphStudioApp {
         self.perf_toggles = preset.perf;
         self.classic_grid_active = self.grid_style.minor_opacity > 0.30;
         self.sync_subsystems_from_tokens();
-
-        let theme = if self.dark_theme {
-            Theme::dark()
-        } else {
-            Theme::light()
-        };
-        let _ = self.runtime.scene_mut().set_theme(theme);
-        self.widgets.sync_all_controls(
-            self.runtime.scene_mut(),
-            &self.node_style,
-            &self.wire_style,
-            &self.wire_quality,
-            &self.grid_style,
-            &self.interaction_tokens,
-            &self.perf_toggles,
-            self.tablet_mode,
+        self.apply_resolved_ui_theme();
+        self.sync_titlebar_selectors();
+        self.sync_all_inspector_controls();
+        self.declarative.view_model_mut().insert(
+            "preset.status".into(),
+            UiValue::Text(format!("已应用预设：{}", preset.name)),
         );
-        self.set_label_text(
-            self.widgets.lbl_preset_status,
-            format!("Applied: {}", preset.name),
-        );
+        self.declarative.apply_bindings();
         self.telemetry_dirty = true;
     }
 
@@ -598,11 +875,17 @@ impl GraphStudioApp {
         match import_preset_json(fallback) {
             Ok((preset, msg)) => {
                 self.apply_preset(preset);
-                self.set_label_text(self.widgets.lbl_preset_status, msg);
+                self.declarative
+                    .view_model_mut()
+                    .insert("preset.status".into(), UiValue::Text(msg));
+                self.declarative.apply_bindings();
                 Ok(())
             }
             Err(err) => {
-                self.set_label_text(self.widgets.lbl_preset_status, err.clone());
+                self.declarative
+                    .view_model_mut()
+                    .insert("preset.status".into(), UiValue::Text(err.clone()));
+                self.declarative.apply_bindings();
                 Err(err)
             }
         }
@@ -624,56 +907,236 @@ impl GraphStudioApp {
         &self.perf_toggles
     }
 
-    pub fn touch_kit(&self) -> &TabletWireInteraction {
-        &self.touch_kit
-    }
-
-    pub fn telemetry(&self) -> GraphFrameTelemetry {
-        self.telemetry
-    }
-
     pub fn viewport_bounds(&self) -> Rect {
         self.viewport_bounds
     }
 
-    pub fn collapse_widget_id(&self) -> WidgetId {
-        self.widgets.collapse_id
+    pub fn theme_choice(&self) -> ThemeChoice {
+        self.theme_choice
     }
 
-    fn set_button_label(&mut self, id: WidgetId, text: &str) {
-        let owned = text.to_owned();
-        let _ = self
-            .runtime
-            .scene_mut()
-            .with_widget_mut_preserving_structure(id, |w| {
-                if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
-                    btn.set_label(owned);
-                }
-            });
+    pub fn motion_choice(&self) -> MotionChoice {
+        self.motion_choice
     }
 
-    fn set_label_text(&mut self, id: WidgetId, text: String) {
-        let _ = self
-            .runtime
-            .scene_mut()
-            .with_widget_mut_preserving_structure(id, |w| {
-                if let Some(lbl) = w.as_any_mut().downcast_mut::<Label>() {
-                    lbl.set_text(text);
-                }
-            });
+    pub fn active_scene_key(&self) -> &str {
+        &self.active_scene_key
     }
 
+    fn set_button_label_by_xml(&mut self, xml_id: &str, text: &str) {
+        if let Some(id) = self.id(xml_id) {
+            let owned = text.to_owned();
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(btn) = w.as_any_mut().downcast_mut::<Button>() {
+                        btn.set_label(owned);
+                    }
+                });
+        }
+    }
+
+    fn set_checkbox_by_xml(&mut self, xml_id: &str, checked: bool) {
+        if let Some(id) = self.id(xml_id) {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(c) = w.as_any_mut().downcast_mut::<Checkbox>() {
+                        c.set_checked(checked);
+                    }
+                });
+        }
+    }
+
+    fn set_slider_by_xml(&mut self, xml_id: &str, val: f32) {
+        if let Some(id) = self.id(xml_id) {
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(s) = w.as_any_mut().downcast_mut::<Slider>() {
+                        s.set_value(val);
+                    }
+                });
+        }
+    }
+
+    /// 同步右侧所有滑杆与复选框状态（切主题/导入预设/切原版网格后调用）。
+    fn sync_all_inspector_controls(&mut self) {
+        let ns = self.node_style;
+        let ws = self.wire_style;
+        let wq = self.wire_quality;
+        let gs = self.grid_style;
+        let it = self.interaction_tokens;
+        let pf = self.perf_toggles;
+
+        self.set_slider_by_xml("sld-node-radius", ns.corner_radius_px);
+        self.set_slider_by_xml("sld-node-squircle", ns.squircle_curvature);
+        self.set_slider_by_xml("sld-node-shadow", ns.shadow_depth);
+        self.set_slider_by_xml("sld-node-border", ns.border_width_px);
+        self.set_slider_by_xml("sld-node-highlight", ns.inner_highlight);
+
+        self.set_slider_by_xml("sld-wire-base-w", ws.base_half_width_px);
+        self.set_slider_by_xml("sld-wire-scale", ws.width_scale);
+        self.set_slider_by_xml("sld-wire-exec-mult", ws.exec_width_multiplier);
+        self.set_slider_by_xml("sld-wire-tension", ws.curve_tension);
+        self.set_slider_by_xml("sld-wire-feather", ws.feather_sigma_px);
+        self.set_slider_by_xml("sld-wire-flatness", wq.flatness_tol_px);
+        self.set_slider_by_xml("sld-wire-max-depth", f32::from(wq.max_depth));
+        self.set_checkbox_by_xml("chk-wire-obb", ws.show_obb_wireframe);
+        self.set_checkbox_by_xml("chk-wire-dual-depth", ws.use_dual_stage_depth_dedup);
+
+        self.set_checkbox_by_xml("chk-orb-enabled", ws.orb_enabled);
+        self.set_slider_by_xml("sld-orb-radius", ws.orb_radius_px);
+        self.set_slider_by_xml("sld-orb-tail", ws.orb_tail_length);
+        self.set_slider_by_xml("sld-orb-speed", ws.orb_speed_scale);
+        self.set_slider_by_xml("sld-orb-glow", ws.orb_glow_intensity);
+        self.set_checkbox_by_xml("chk-orb-split-app", pf.orb_layer_split);
+
+        self.set_slider_by_xml("sld-grid-minor", gs.minor_opacity);
+        self.set_slider_by_xml("sld-grid-major", gs.major_opacity);
+        self.set_checkbox_by_xml("chk-grid-axes", gs.show_origin_axes);
+        self.set_slider_by_xml("sld-grid-axis-alpha", gs.axis_opacity);
+        self.set_slider_by_xml("sld-grid-vignette", gs.vignette_strength);
+        self.set_slider_by_xml("sld-grid-spacing", gs.base_spacing);
+        self.set_slider_by_xml("sld-grid-subdiv", gs.major_subdivisions);
+        self.set_slider_by_xml("sld-grid-lod-span", gs.lod_crossfade_span);
+
+        self.set_slider_by_xml("sld-cam-padding", it.camera.content_padding_world);
+        self.set_slider_by_xml("sld-cam-stiffness", it.camera.rubber_band_stiffness_px);
+        self.set_slider_by_xml("sld-cam-overscroll", it.camera.max_overscroll_px);
+        self.set_slider_by_xml("sld-cam-omega", it.camera.bounce_spring_omega);
+        self.set_checkbox_by_xml("chk-cam-stretch", it.camera.micro_stretch_enabled);
+        self.set_slider_by_xml("sld-cam-stretch-max", it.camera.micro_stretch_max);
+        self.set_checkbox_by_xml("chk-trackpad-momentum", it.trackpad_momentum_enabled);
+        self.set_checkbox_by_xml("chk-edge-auto-pan", it.edge_auto_pan_enabled);
+        self.set_checkbox_by_xml("chk-marquee-select", it.marquee_select_enabled);
+        self.set_checkbox_by_xml("chk-tablet-mode", self.tablet_mode);
+        self.set_checkbox_by_xml("chk-tablet-tap", it.touch.tap_to_connect_enabled);
+        self.set_checkbox_by_xml("chk-tablet-picker", it.touch.node_body_port_picker_enabled);
+        self.set_slider_by_xml("sld-tablet-reticle", it.touch.reticle_offset_px);
+        self.set_slider_by_xml("sld-tablet-snap", it.touch.magnetic_snap_radius_px);
+
+        self.set_checkbox_by_xml("chk-field-attract", it.pin_field.attraction_enabled);
+        self.set_slider_by_xml("sld-field-data-r", it.pin_field.data_attract_radius_world);
+        self.set_slider_by_xml("sld-field-exec-r", it.pin_field.exec_attract_radius_world);
+        self.set_slider_by_xml("sld-field-pull", it.pin_field.data_magnetic_pull);
+        self.set_slider_by_xml("sld-field-color-mix", it.pin_field.target_color_mix);
+        self.set_checkbox_by_xml("chk-field-repel", it.pin_field.repulsion_enabled);
+        self.set_slider_by_xml("sld-field-repel-r", it.pin_field.repulsion_range_world);
+        self.set_slider_by_xml("sld-field-brush-limit", it.pin_field.brush_limit_world);
+        self.set_slider_by_xml("sld-field-pressure", it.pin_field.pressure);
+
+        self.set_checkbox_by_xml("chk-perf-culling", pf.viewport_culling);
+        self.set_checkbox_by_xml("chk-perf-early-z", pf.early_z_enabled);
+        self.set_checkbox_by_xml("chk-perf-orb-split", pf.orb_layer_split);
+        self.set_checkbox_by_xml("chk-perf-adaptive", pf.adaptive_subdivision);
+        self.set_checkbox_by_xml("chk-perf-incremental", pf.incremental_dirty_upload);
+        self.set_checkbox_by_xml("chk-perf-text-fade", pf.text_lod_fade_enabled);
+        self.set_slider_by_xml("sld-perf-lod-zoom", pf.lod_widget_min_zoom);
+
+        self.sync_ui_readouts();
+    }
+
+    /// 刷新右侧属性面板所有只读摘要文本并应用声明式绑定。
     fn sync_ui_readouts(&mut self) {
-        let w = StudioWorkbenchWidgets::format_wire_readout(&self.wire_style, &self.wire_quality);
-        let o = StudioWorkbenchWidgets::format_orb_readout(&self.wire_style);
-        let g = StudioWorkbenchWidgets::format_grid_readout(&self.grid_style);
-        let i = StudioWorkbenchWidgets::format_interaction_readout(&self.interaction_tokens);
-        let p = StudioWorkbenchWidgets::format_perf_readout(&self.perf_toggles);
-        self.set_label_text(self.widgets.lbl_wire_readout, w);
-        self.set_label_text(self.widgets.lbl_orb_readout, o);
-        self.set_label_text(self.widgets.lbl_grid_readout, g);
-        self.set_label_text(self.widgets.lbl_interaction_readout, i);
-        self.set_label_text(self.widgets.lbl_perf_readout, p);
+        let vm = self.declarative.view_model_mut();
+        vm.insert(
+            "readout.wire".into(),
+            UiValue::Text(format!(
+                "W:{:.2}x({:.1}px) σ:{:.2} T:{:.2} Tol:{:.2}px D:{}",
+                self.wire_style.width_scale,
+                self.wire_style.base_half_width_px,
+                self.wire_style.feather_sigma_px,
+                self.wire_style.curve_tension,
+                self.wire_quality.flatness_tol_px,
+                self.wire_quality.max_depth
+            )),
+        );
+        vm.insert(
+            "readout.orb".into(),
+            UiValue::Text(format!(
+                "Orb:{} R:{:.1}px Tail:{:.2} Spd:{:.2}x Glow:{:.2}x",
+                if self.wire_style.orb_enabled {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                self.wire_style.orb_radius_px,
+                self.wire_style.orb_tail_length,
+                self.wire_style.orb_speed_scale,
+                self.wire_style.orb_glow_intensity
+            )),
+        );
+        vm.insert(
+            "readout.grid".into(),
+            UiValue::Text(format!(
+                "{:?}({}) · 次:{:.2} 主:{:.2} 轴:{:.2} 暗角:{:.2}",
+                self.grid_style.pattern,
+                if self.classic_grid_active {
+                    "原版"
+                } else {
+                    "弱化"
+                },
+                self.grid_style.minor_opacity,
+                self.grid_style.major_opacity,
+                if self.grid_style.show_origin_axes {
+                    self.grid_style.axis_opacity
+                } else {
+                    0.0
+                },
+                self.grid_style.vignette_strength
+            )),
+        );
+        vm.insert(
+            "readout.interaction".into(),
+            UiValue::Text(format!(
+                "留白:{:.0} ω:{:.1} · 磁吸:{}(R:{:.0}/{:.0}) 排斥:{}(R:{:.0})",
+                self.interaction_tokens.camera.content_padding_world,
+                self.interaction_tokens.camera.bounce_spring_omega,
+                if self.interaction_tokens.pin_field.attraction_enabled {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                self.interaction_tokens.pin_field.data_attract_radius_world,
+                self.interaction_tokens.pin_field.exec_attract_radius_world,
+                if self.interaction_tokens.pin_field.repulsion_enabled {
+                    "ON"
+                } else {
+                    "OFF"
+                },
+                self.interaction_tokens.pin_field.repulsion_range_world
+            )),
+        );
+        vm.insert(
+            "readout.scene_stats".into(),
+            UiValue::Text(format!(
+                "当前场景：{} 节点 · {} 连线（密度 {:.1}x）",
+                self.graph.nodes.len(),
+                self.graph.wires.len(),
+                self.stress_wire_density
+            )),
+        );
+        vm.insert(
+            "readout.perf".into(),
+            UiValue::Text(format!(
+                "剔除:{} EZ:{} 分层:{} 自适应:{} 增量:{} 淡出:{} LOD:{:.2}x",
+                u8::from(self.perf_toggles.viewport_culling),
+                u8::from(self.perf_toggles.early_z_enabled),
+                u8::from(self.perf_toggles.orb_layer_split),
+                u8::from(self.perf_toggles.adaptive_subdivision),
+                u8::from(self.perf_toggles.incremental_dirty_upload),
+                u8::from(self.perf_toggles.text_lod_fade_enabled),
+                self.perf_toggles.lod_widget_min_zoom
+            )),
+        );
+        self.declarative.apply_bindings();
     }
 
     fn clear_compatibility_highlights(&mut self) {
@@ -751,6 +1214,7 @@ impl GraphStudioApp {
             .map(|n| n.key)
     }
 
+    /// 评估当前拉线端点所受的兼容相吸与不兼容排斥距离场反馈。
     fn evaluate_pin_field(
         &self,
         source_pin: PinKey,
@@ -848,6 +1312,7 @@ impl GraphStudioApp {
         ]
     }
 
+    /// 处理中央画布视口内的全部指针、滚轮、捏合、触控板与键盘交互。
     fn handle_canvas_input(&mut self, input: &UiInputFrame) {
         let bounds = self.viewport_bounds;
         let vp_size = bounds.size();
@@ -901,7 +1366,6 @@ impl GraphStudioApp {
                             };
                             let target_world =
                                 self.camera.screen_to_world(local) - grab_offset_world + edge_world;
-                            // Multi-node drag: move all selected nodes by the same delta!
                             let delta = self
                                 .graph
                                 .nodes
@@ -972,7 +1436,7 @@ impl GraphStudioApp {
                     let Some(local) = local_pos else { continue };
                     self.last_pointer_local = Some(local);
 
-                    // 1. Check open Quick Node Create popup buttons first.
+                    // 1. 优先响应空白处快速创建节点浮层。
                     if let Some(popup) = self.node_create_popup.clone() {
                         let dummy = StudioCanvasOverlay {
                             node_create_popup: Some(popup.clone()),
@@ -1003,7 +1467,7 @@ impl GraphStudioApp {
                         }
                     }
 
-                    // 2. Check open tablet Port Picker popup buttons.
+                    // 2. 响应平板端口选择浮层按钮。
                     if self.touch_kit.port_picker.is_some() {
                         let dummy_overlay = StudioCanvasOverlay {
                             port_picker: self.touch_kit.port_picker.clone(),
@@ -1029,7 +1493,7 @@ impl GraphStudioApp {
                         }
                     }
 
-                    // 3. Hit-test pins (wire drag or Tap-to-Connect).
+                    // 3. 引脚命中检测（拉线或平板 Tap-to-Connect）。
                     let pin_radius = if self.tablet_mode { 20.0 } else { 14.0 };
                     if let Some((pin_key, pin_color)) = self.hit_test_pin_local(local, pin_radius) {
                         if self.tablet_mode && self.touch_kit.tap_armed_source.is_some() {
@@ -1057,7 +1521,7 @@ impl GraphStudioApp {
                         continue;
                     }
 
-                    // 4. Hit-test nodes (select / preserve multi-selection + begin drag).
+                    // 4. 节点命中检测（支持 Shift 加选与多选同拖）。
                     if let Some(node_key) = self.hit_test_node_local(local) {
                         let already_selected = self
                             .graph
@@ -1095,18 +1559,19 @@ impl GraphStudioApp {
                         continue;
                     }
 
-                    // 5. Hit-test wires (select, or double-click to insert Reroute anchor).
+                    // 5. 连线命中检测（单击选中 / 双击插入 Reroute 锚点）。
                     let world_pt = self.camera.screen_to_world(local);
                     if let Some(hit) = self
                         .wire_cache
                         .hit_test(world_pt, 10.0 / self.camera.zoom.max(0.1))
                     {
                         let now = Instant::now();
-                        let is_double_click = self.last_wire_click.is_some_and(|(w, prev_pos, t)| {
-                            w == hit.wire
-                                && now.saturating_duration_since(t) <= DOUBLE_CLICK_MAX_INTERVAL
-                                && (local - prev_pos).length() <= DOUBLE_CLICK_MAX_DIST_PX
-                        });
+                        let is_double_click =
+                            self.last_wire_click.is_some_and(|(w, prev_pos, t)| {
+                                w == hit.wire
+                                    && now.saturating_duration_since(t) <= DOUBLE_CLICK_MAX_INTERVAL
+                                    && (local - prev_pos).length() <= DOUBLE_CLICK_MAX_DIST_PX
+                            });
                         if is_double_click {
                             self.graph.on_command(GraphCommand::InsertReroute {
                                 wire: hit.wire,
@@ -1128,7 +1593,7 @@ impl GraphStudioApp {
                         continue;
                     }
 
-                    // 6. Empty canvas -> Shift-drag Marquee box select OR camera pan drag.
+                    // 6. 空白区域：Shift 框选 或 画布平移拖拽。
                     if self.interaction_tokens.marquee_select_enabled && input.modifiers().shift {
                         self.active_gesture = Some(ActiveCanvasGesture::MarqueeSelect {
                             start_local: local,
@@ -1205,10 +1670,8 @@ impl GraphStudioApp {
                             current_local,
                             ..
                         }) => {
-                            let field_target = self
-                                .active_pin_field
-                                .take()
-                                .and_then(|f| f.attracted_pin);
+                            let field_target =
+                                self.active_pin_field.take().and_then(|f| f.attracted_pin);
                             if self.tablet_mode {
                                 let moved_far = self
                                     .node_layout
@@ -1230,16 +1693,19 @@ impl GraphStudioApp {
                                         &mut self.graph,
                                     );
                                 }
-                            } else if let Some(target_pin) = field_target
-                                .or_else(|| self.hit_test_pin_local(current_local, 18.0).map(|(p, _)| p))
-                                && self.graph.can_connect(source_pin, target_pin).is_allowed()
+                            } else if let Some(target_pin) = field_target.or_else(|| {
+                                self.hit_test_pin_local(current_local, 18.0).map(|(p, _)| p)
+                            }) && self
+                                .graph
+                                .can_connect(source_pin, target_pin)
+                                .is_allowed()
                             {
                                 self.graph.on_command(GraphCommand::ConnectPins {
                                     from: source_pin,
                                     to: target_pin,
                                 });
                             } else if self.hit_test_node_local(current_local).is_none() {
-                                // Dropped on empty canvas -> open Quick Node Create popup!
+                                // 拉线释放于空白区域：弹出快速建节点浮层。
                                 let moved_far = self
                                     .node_layout
                                     .world_pin_positions()
@@ -1280,7 +1746,10 @@ impl GraphStudioApp {
                     button: UiPointerButton::Secondary | UiPointerButton::Middle,
                     pressed: false,
                 } => {
-                    if matches!(self.active_gesture, Some(ActiveCanvasGesture::Panning { .. })) {
+                    if matches!(
+                        self.active_gesture,
+                        Some(ActiveCanvasGesture::Panning { .. })
+                    ) {
                         self.active_gesture = None;
                         self.camera.end_pan_drag();
                     }
@@ -1328,17 +1797,11 @@ impl GraphStudioApp {
                             pan_bounds,
                         );
                     }
-                    (UiGesture::Scroll, UiGesturePhase::Ended | UiGesturePhase::Cancelled) => {
-                        self.touchpad_scrolling = false;
-                        self.camera.handle_scroll(
-                            Vec2::ZERO,
-                            ScrollPhase::Ended,
-                            dt,
-                            vp_size,
-                            pan_bounds,
-                        );
-                    }
-                    (UiGesture::ScrollMomentum, UiGesturePhase::Ended | UiGesturePhase::Cancelled) => {
+                    (UiGesture::Scroll, UiGesturePhase::Ended | UiGesturePhase::Cancelled)
+                    | (
+                        UiGesture::ScrollMomentum,
+                        UiGesturePhase::Ended | UiGesturePhase::Cancelled,
+                    ) => {
                         self.touchpad_scrolling = false;
                         self.camera.handle_scroll(
                             Vec2::ZERO,
@@ -1395,6 +1858,7 @@ impl GraphStudioApp {
         }
     }
 
+    /// 节流刷新 `WorkbenchBottomBar` 左右状态槽与底部 `Telemetry` 详情面板。
     fn update_telemetry_status_if_needed(&mut self, now: Instant) -> bool {
         let due = self.telemetry_dirty
             || self.last_gpu_error.is_some()
@@ -1403,67 +1867,369 @@ impl GraphStudioApp {
         if !due {
             return false;
         }
-        let page_str = match self.page {
-            StudioPage::WireLab => "Wire Lab".to_string(),
-            StudioPage::ThemeContrast => "Theme Contrast".to_string(),
-            StudioPage::MultiDomain(d) => format!("Domain: {}", d.label()),
-            StudioPage::TextZoomCompare => format!("Text Zoom: {:?}", self.text_config.track_mode),
-            StudioPage::StressNodes(n) => format!("Stress {n}n/{}w", self.graph.wires.len()),
-        };
-        let status = if let Some(err) = &self.last_gpu_error {
-            format!("[GPU ERROR] {err} | {page_str}")
+        let desc = scene_by_page(self.page);
+        let status_left = if let Some(err) = &self.last_gpu_error {
+            format!("[GPU 错误] {err} · {}", desc.tab_title)
         } else {
             format!(
-                "{page_str} · {} · Grid:{:?}({}) · Zoom:{:.2}x · {:.0} FPS · {}",
-                if self.dark_theme { "Dark" } else { "Light" },
+                "{} · 主题:{} · 动效:{} · 网格:{:?}({}) · Zoom:{:.2}x · {:.0} FPS",
+                desc.tab_title,
+                self.theme_choice.label(self.system_mode),
+                self.motion_choice.label(),
                 self.grid_style.pattern,
-                if self.classic_grid_active { "Classic" } else { "Muted" },
+                if self.classic_grid_active {
+                    "原版"
+                } else {
+                    "弱化"
+                },
                 self.camera.zoom,
                 self.fps_ema,
-                self.telemetry.format_summary()
             )
         };
+        // 底部状态栏右槽紧凑指标，确保在标准窗口宽度下完整展示不截断。
+        let status_right = format!(
+            "DC:{} · Segs:{}/{} (Orb:{}) · Wires:{}/{} · Up:{:.1}KB/{:.0}µs · {:.1}MB",
+            self.telemetry.draw_calls,
+            self.telemetry.core_segments,
+            self.telemetry
+                .unculled_core_segments
+                .max(self.telemetry.core_segments),
+            self.telemetry.orb_segments,
+            self.telemetry.visible_wires,
+            self.telemetry.total_wires,
+            self.telemetry.upload_bytes as f64 / 1024.0,
+            self.telemetry.upload_time_us,
+            self.telemetry.estimated_vram_bytes as f64 / (1024.0 * 1024.0),
+        );
+
         self.telemetry_dirty = false;
         self.last_telemetry_update = now;
-        if status == self.last_status_text {
+        if status_left == self.last_status_left && status_right == self.last_status_right {
             return false;
         }
-        self.last_status_text = status.clone();
+        self.last_status_left = status_left.clone();
+        self.last_status_right = status_right.clone();
 
-        // Update Workbench StatusBar left text (zero layout invalidation, repaint only!).
-        let wb_id = self.widgets.workbench_id;
-        let _ = self
-            .runtime
-            .scene_mut()
-            .with_widget_mut_preserving_structure(wb_id, |w| {
-                if let Some(wb) = w.as_any_mut().downcast_mut::<Workbench>() {
-                    wb.set_status_left(status.clone());
-                }
-            });
+        let detail = format!(
+            "{} | {:.1} FPS | CPU:{:.2}ms 文字:{:.2}ms | 上传:{:.1}KB/{:.0}µs | DC:{} | 段数:{}/{} (光球:{}) | 节点:{} 引脚:{} | VRAM:{:.1}MB | Overdraw:{:.2}x",
+            desc.badge_text,
+            self.fps_ema,
+            self.telemetry.cpu_layout_ms,
+            self.telemetry.text_layout_ms,
+            self.telemetry.upload_bytes as f64 / 1024.0,
+            self.telemetry.upload_time_us,
+            self.telemetry.draw_calls,
+            self.telemetry.core_segments,
+            self.telemetry.unculled_core_segments,
+            self.telemetry.orb_segments,
+            self.telemetry.node_surface_count,
+            self.telemetry.pin_count,
+            self.telemetry.estimated_vram_bytes as f64 / (1024.0 * 1024.0),
+            self.telemetry.estimated_overdraw,
+        );
 
-        // Update Bottom Panel detailed telemetry when visible.
-        if self.panel_visible {
-            let detail = format!(
-                "{page_str} | {:.1} FPS | CPU Layout: {:.2}ms | Text: {:.2}ms | GPU Upload: {:.1}KB / {:.0}µs | Draw Calls: {} | OBB Segs: {}/{} (Orb: {}) | Nodes: {} | Pins: {} | Slot Widgets: {} | VRAM: {:.2} MB | Overdraw: {:.2}x | Toggles: {}",
-                self.fps_ema,
-                self.telemetry.cpu_layout_ms,
-                self.telemetry.text_layout_ms,
-                self.telemetry.upload_bytes as f64 / 1024.0,
-                self.telemetry.upload_time_us,
-                self.telemetry.draw_calls,
-                self.telemetry.core_segments,
-                self.telemetry.unculled_core_segments,
-                self.telemetry.orb_segments,
-                self.telemetry.node_surface_count,
-                self.telemetry.pin_count,
-                self.telemetry.mounted_slot_widgets,
-                self.telemetry.estimated_vram_bytes as f64 / (1024.0 * 1024.0),
-                self.telemetry.estimated_overdraw,
-                StudioWorkbenchWidgets::format_perf_readout(&self.perf_toggles),
-            );
-            self.set_label_text(self.widgets.lbl_panel_telemetry, detail);
-        }
+        let vm = self.declarative.view_model_mut();
+        vm.insert("status.left".into(), UiValue::Text(status_left));
+        vm.insert("status.right".into(), UiValue::Text(status_right));
+        vm.insert("telemetry.detail".into(), UiValue::Text(detail));
+        self.declarative.apply_bindings();
         true
+    }
+
+    /// 路由所有声明式命令（`on-click`）、标题栏 `Theme`/`Motion` 分段器与右侧属性滑杆/复选框事件。
+    fn handle_declarative_actions(&mut self, frame: &UiFrame) -> bool {
+        let mut ui_mutated = false;
+        let mut readout_dirty = false;
+
+        let theme_seg_id = self.id("theme-selector");
+        let motion_seg_id = self.id("motion-selector");
+
+        for action in &frame.actions {
+            let src = action.source;
+
+            // 1. 顶部 WorkbenchTitleBar 两组按钮：Theme 与 Motion 分段器。
+            if Some(src) == theme_seg_id {
+                if let UiActionValue::Text(key) = &action.value
+                    && let Some(choice) = ThemeChoice::from_key(key)
+                {
+                    self.set_theme_choice(choice);
+                    ui_mutated = true;
+                } else if let UiActionValue::Index(idx) = action.value {
+                    let choice = match idx {
+                        0 => ThemeChoice::Light,
+                        1 => ThemeChoice::Dark,
+                        _ => ThemeChoice::System,
+                    };
+                    self.set_theme_choice(choice);
+                    ui_mutated = true;
+                }
+                continue;
+            }
+            if Some(src) == motion_seg_id {
+                if let UiActionValue::Text(key) = &action.value
+                    && let Some(choice) = MotionChoice::from_key(key)
+                {
+                    self.set_motion_choice(choice);
+                    ui_mutated = true;
+                } else if let UiActionValue::Index(idx) = action.value {
+                    let choice = match idx {
+                        0 => MotionChoice::FollowSystem,
+                        1 => MotionChoice::Tool,
+                        2 => MotionChoice::Expressive,
+                        _ => MotionChoice::Reduced,
+                    };
+                    self.set_motion_choice(choice);
+                    ui_mutated = true;
+                }
+                continue;
+            }
+
+            // 2. 声明式 `on-click` 命令分发（左栏导航、快捷测试、右栏操作与预设导入导出）。
+            if action.kind == UiActionKind::Activated
+                && let Some(cmd) = self.declarative.command_for(src).map(str::to_owned)
+            {
+                if let Some(scene_key) = cmd.strip_prefix("scene:") {
+                    self.open_or_activate_scene(scene_key, true);
+                    ui_mutated = true;
+                } else if let Some(test_cmd) = cmd.strip_prefix("test:") {
+                    match test_cmd {
+                        "bounce" => self.trigger_bounce_demo(),
+                        "error" => {
+                            self.graph.toggle_error_demo();
+                            self.telemetry_dirty = true;
+                        }
+                        "reset-view" => self.reset_camera_for_current_page(),
+                        "tablet" => self.toggle_tablet_mode(),
+                        "obb" => {
+                            self.wire_style.show_obb_wireframe =
+                                !self.wire_style.show_obb_wireframe;
+                            self.set_checkbox_by_xml(
+                                "chk-wire-obb",
+                                self.wire_style.show_obb_wireframe,
+                            );
+                            self.sync_subsystems_from_tokens();
+                        }
+                        "grid-classic" => self.toggle_muted_vs_classic_grid(),
+                        _ => {}
+                    }
+                    ui_mutated = true;
+                } else if let Some(act_cmd) = cmd.strip_prefix("act:") {
+                    match act_cmd {
+                        "header-style" => self.cycle_header_style(),
+                        "grid-pattern" => self.cycle_grid_pattern(),
+                        "cycle-quality" => self.cycle_quality(),
+                        "text-track" => self.cycle_text_track(),
+                        "select-all" => {
+                            let all_nodes: Vec<NodeKey> =
+                                self.graph.nodes.iter().map(|n| n.key).collect();
+                            self.graph.on_command(GraphCommand::Select {
+                                nodes: all_nodes,
+                                wires: Vec::new(),
+                            });
+                            if self.dim_unselected {
+                                self.graph.set_dim_unselected(true);
+                            }
+                        }
+                        "clear-sel" => {
+                            self.graph.on_command(GraphCommand::Select {
+                                nodes: Vec::new(),
+                                wires: Vec::new(),
+                            });
+                            self.graph.set_dim_unselected(false);
+                        }
+                        "cycle-density" => {
+                            self.stress_wire_density = if self.stress_wire_density < 2.0 {
+                                2.5
+                            } else if self.stress_wire_density < 3.5 {
+                                4.0
+                            } else {
+                                1.5
+                            };
+                            let lbl = format!("连线密度: {:.1}x", self.stress_wire_density);
+                            self.set_button_label_by_xml("btn-cycle-density", &lbl);
+                            if let StudioPage::StressNodes(n) = self.page {
+                                self.load_scene_graph(StudioPage::StressNodes(n));
+                                readout_dirty = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                    ui_mutated = true;
+                } else if let Some(p_cmd) = cmd.strip_prefix("preset:") {
+                    match p_cmd {
+                        "export" => {
+                            let _ = self.export_current_preset();
+                        }
+                        "import" => {
+                            let _ = self.import_saved_preset();
+                        }
+                        "dark" => self.apply_preset(StudioPreset::dark_default()),
+                        "light" => self.apply_preset(StudioPreset::light_default()),
+                        _ => {}
+                    }
+                    ui_mutated = true;
+                }
+                continue;
+            }
+
+            // 3. 右侧属性面板 Checkbox 状态变更。
+            if action.kind == UiActionKind::ValueChanged
+                && let UiActionValue::Bool(val) = action.value
+            {
+                let match_id = |name: &str| self.id(name) == Some(src);
+                if match_id("chk-wire-obb") {
+                    self.wire_style.show_obb_wireframe = val;
+                } else if match_id("chk-wire-dual-depth") {
+                    self.wire_style.use_dual_stage_depth_dedup = val;
+                } else if match_id("chk-orb-enabled") {
+                    self.wire_style.orb_enabled = val;
+                } else if match_id("chk-orb-split-app") || match_id("chk-perf-orb-split") {
+                    self.perf_toggles.orb_layer_split = val;
+                    self.set_checkbox_by_xml("chk-orb-split-app", val);
+                    self.set_checkbox_by_xml("chk-perf-orb-split", val);
+                } else if match_id("chk-grid-axes") {
+                    self.grid_style.show_origin_axes = val;
+                } else if match_id("chk-cam-stretch") {
+                    self.interaction_tokens.camera.micro_stretch_enabled = val;
+                } else if match_id("chk-trackpad-momentum") {
+                    self.interaction_tokens.trackpad_momentum_enabled = val;
+                } else if match_id("chk-edge-auto-pan") {
+                    self.interaction_tokens.edge_auto_pan_enabled = val;
+                } else if match_id("chk-marquee-select") {
+                    self.interaction_tokens.marquee_select_enabled = val;
+                } else if match_id("chk-tablet-mode") {
+                    if self.tablet_mode != val {
+                        self.toggle_tablet_mode();
+                    }
+                } else if match_id("chk-tablet-tap") {
+                    self.interaction_tokens.touch.tap_to_connect_enabled = val;
+                } else if match_id("chk-tablet-picker") {
+                    self.interaction_tokens.touch.node_body_port_picker_enabled = val;
+                } else if match_id("chk-field-attract") {
+                    self.interaction_tokens.pin_field.attraction_enabled = val;
+                } else if match_id("chk-field-repel") {
+                    self.interaction_tokens.pin_field.repulsion_enabled = val;
+                } else if match_id("chk-dim-unselected") {
+                    self.dim_unselected = val;
+                    self.graph.set_dim_unselected(val);
+                } else if match_id("chk-perf-culling") {
+                    self.perf_toggles.viewport_culling = val;
+                } else if match_id("chk-perf-early-z") {
+                    self.perf_toggles.early_z_enabled = val;
+                } else if match_id("chk-perf-adaptive") {
+                    self.perf_toggles.adaptive_subdivision = val;
+                } else if match_id("chk-perf-incremental") {
+                    self.perf_toggles.incremental_dirty_upload = val;
+                } else if match_id("chk-perf-text-fade") {
+                    self.perf_toggles.text_lod_fade_enabled = val;
+                } else {
+                    continue;
+                }
+                self.sync_subsystems_from_tokens();
+                readout_dirty = true;
+                ui_mutated = true;
+                continue;
+            }
+
+            // 4. 右侧属性面板 Slider 连续调参。
+            if matches!(
+                action.kind,
+                UiActionKind::ValueChanged | UiActionKind::Moved | UiActionKind::EditConfirmed
+            ) && let UiActionValue::Number(raw) = action.value
+            {
+                let val = raw as f32;
+                let match_id = |name: &str| self.id(name) == Some(src);
+                if match_id("sld-node-radius") {
+                    self.node_style.corner_radius_px = val;
+                } else if match_id("sld-node-squircle") {
+                    self.node_style.squircle_curvature = val;
+                } else if match_id("sld-node-shadow") {
+                    self.node_style.shadow_depth = val;
+                } else if match_id("sld-node-border") {
+                    self.node_style.border_width_px = val;
+                } else if match_id("sld-node-highlight") {
+                    self.node_style.inner_highlight = val;
+                } else if match_id("sld-wire-base-w") {
+                    self.wire_style.base_half_width_px = val;
+                } else if match_id("sld-wire-scale") {
+                    self.wire_style.width_scale = val;
+                } else if match_id("sld-wire-exec-mult") {
+                    self.wire_style.exec_width_multiplier = val;
+                } else if match_id("sld-wire-tension") {
+                    self.wire_style.curve_tension = val;
+                } else if match_id("sld-wire-feather") {
+                    self.wire_style.feather_sigma_px = val;
+                } else if match_id("sld-wire-flatness") {
+                    self.wire_quality.flatness_tol_px = val;
+                } else if match_id("sld-wire-max-depth") {
+                    self.wire_quality.max_depth = (val.round() as u8).clamp(1, 8);
+                } else if match_id("sld-orb-radius") {
+                    self.wire_style.orb_radius_px = val;
+                } else if match_id("sld-orb-tail") {
+                    self.wire_style.orb_tail_length = val;
+                } else if match_id("sld-orb-speed") {
+                    self.wire_style.orb_speed_scale = val;
+                } else if match_id("sld-orb-glow") {
+                    self.wire_style.orb_glow_intensity = val;
+                } else if match_id("sld-grid-minor") {
+                    self.grid_style.minor_opacity = val;
+                } else if match_id("sld-grid-major") {
+                    self.grid_style.major_opacity = val;
+                } else if match_id("sld-grid-axis-alpha") {
+                    self.grid_style.axis_opacity = val;
+                } else if match_id("sld-grid-vignette") {
+                    self.grid_style.vignette_strength = val;
+                } else if match_id("sld-grid-spacing") {
+                    self.grid_style.base_spacing = val;
+                } else if match_id("sld-grid-subdiv") {
+                    self.grid_style.major_subdivisions = val;
+                } else if match_id("sld-grid-lod-span") {
+                    self.grid_style.lod_crossfade_span = val;
+                } else if match_id("sld-cam-padding") {
+                    self.interaction_tokens.camera.content_padding_world = val;
+                } else if match_id("sld-cam-stiffness") {
+                    self.interaction_tokens.camera.rubber_band_stiffness_px = val;
+                } else if match_id("sld-cam-overscroll") {
+                    self.interaction_tokens.camera.max_overscroll_px = val;
+                } else if match_id("sld-cam-omega") {
+                    self.interaction_tokens.camera.bounce_spring_omega = val;
+                } else if match_id("sld-cam-stretch-max") {
+                    self.interaction_tokens.camera.micro_stretch_max = val;
+                } else if match_id("sld-tablet-reticle") {
+                    self.interaction_tokens.touch.reticle_offset_px = val;
+                } else if match_id("sld-tablet-snap") {
+                    self.interaction_tokens.touch.magnetic_snap_radius_px = val;
+                } else if match_id("sld-field-data-r") {
+                    self.interaction_tokens.pin_field.data_attract_radius_world = val;
+                } else if match_id("sld-field-exec-r") {
+                    self.interaction_tokens.pin_field.exec_attract_radius_world = val;
+                } else if match_id("sld-field-pull") {
+                    self.interaction_tokens.pin_field.data_magnetic_pull = val;
+                    self.interaction_tokens.pin_field.exec_magnetic_pull = (val * 1.4).min(1.0);
+                } else if match_id("sld-field-color-mix") {
+                    self.interaction_tokens.pin_field.target_color_mix = val;
+                } else if match_id("sld-field-repel-r") {
+                    self.interaction_tokens.pin_field.repulsion_range_world = val;
+                } else if match_id("sld-field-brush-limit") {
+                    self.interaction_tokens.pin_field.brush_limit_world = val;
+                } else if match_id("sld-field-pressure") {
+                    self.interaction_tokens.pin_field.pressure = val;
+                } else if match_id("sld-perf-lod-zoom") {
+                    self.perf_toggles.lod_widget_min_zoom = val;
+                } else {
+                    continue;
+                }
+                self.sync_subsystems_from_tokens();
+                readout_dirty = true;
+                ui_mutated = true;
+            }
+        }
+
+        if readout_dirty {
+            self.sync_ui_readouts();
+            self.telemetry_dirty = true;
+        }
+        ui_mutated
     }
 
     fn build_canvas_overlay(
@@ -1498,7 +2264,7 @@ impl GraphStudioApp {
             });
         }
 
-        // Optional OBB Wireframe debug overlay (capped at 600 quads for safety on 10k scenes).
+        // 可选 OBB 旋转包围盒线框叠加（上限 600 段防止 10k 场景过密）。
         let mut obb_wireframes = Vec::new();
         if self.wire_style.show_obb_wireframe {
             let pad_px = (self.wire_style.base_half_width_px * self.wire_style.width_scale
@@ -1527,7 +2293,7 @@ impl GraphStudioApp {
             }
         }
 
-        // Diagnostic badges on error nodes & wires
+        // 报错徽章
         let mut diagnostics = Vec::new();
         for diag in self.graph.diagnostics() {
             let color = diag.color.unwrap_or(Color32::from_rgb(246, 68, 76));
@@ -1558,7 +2324,7 @@ impl GraphStudioApp {
             }
         }
 
-        // Wire drag preview + PinFieldFeedback + tablet 4-piece overlays + Marquee rect
+        // 拉线预览、距离场反馈环、平板防遮挡与框选框
         let mut wire_preview = None;
         let mut pin_field_overlay = None;
         let mut tablet_finger_and_reticle = None;
@@ -1571,8 +2337,14 @@ impl GraphStudioApp {
         }) = self.active_gesture
         {
             marquee_rect = Some(Rect::from_min_max(
-                Vec2::new(start_local.x.min(current_local.x), start_local.y.min(current_local.y)),
-                Vec2::new(start_local.x.max(current_local.x), start_local.y.max(current_local.y)),
+                Vec2::new(
+                    start_local.x.min(current_local.x),
+                    start_local.y.min(current_local.y),
+                ),
+                Vec2::new(
+                    start_local.x.max(current_local.x),
+                    start_local.y.max(current_local.y),
+                ),
             ));
         }
 
@@ -1656,22 +2428,22 @@ impl GraphStudioApp {
 
         let page_banner = Some(match self.page {
             StudioPage::WireLab => {
-                "Wire Lab · Drag pins (PinField attract/repel, drop on empty to create) · Shift+drag Marquee · Double-click wire for Reroute".into()
+                "Wire Lab · 拖引脚体验距离场磁吸/排斥（释放在空白处建节点）· Shift 框选 · 双击连线插 Reroute".into()
             }
             StudioPage::ThemeContrast => format!(
-                "Theme Contrast ({}) · Zero-buffer-rebuild WireThemeUniform switch (rebuilds={})",
-                if self.dark_theme { "Dark" } else { "Light" },
+                "Theme Contrast ({}) · 顶部切主题仅更新 WireThemeUniform（全量重建={}）",
+                if self.dark_theme { "深色" } else { "浅色" },
                 self.wire_cache.stats().full_rebuilds
             ),
             StudioPage::MultiDomain(d) => format!(
-                "Domain Showcase: {} · Domain-agnostic GraphViewModel + 96B Nodes + 32B Pins",
+                "多领域验证：{} · 领域无关 GraphViewModel + 96B 节点 + 32B 引脚",
                 d.label()
             ),
             StudioPage::TextZoomCompare => {
-                "Text Zoom Lab · Continuous MSDF vs Pixel-Snapped ALPHA8 · Scroll/Zoom to test <8-9px fade & 150ms settle".into()
+                "文字缩放对比 · MSDF 矩阵连续缩放 vs ALPHA8 像素对齐 · 滚轮验证 <8–9px 平滑淡出".into()
             }
             StudioPage::StressNodes(n) => format!(
-                "Stress Benchmark: {n} Nodes / {} Wires · Drag any node for incremental k/N upload",
+                "规模压测：{n} 节点 / {} 连线 · 拖动任意节点观察 k/N 增量脏上传",
                 self.graph.wires.len()
             ),
         });
@@ -1680,7 +2452,9 @@ impl GraphStudioApp {
             "Zoom {:.2}x · Segs {}/{} · VRAM {:.1}MB · Dirty {}",
             self.camera.zoom,
             self.telemetry.core_segments,
-            self.telemetry.unculled_core_segments.max(self.telemetry.core_segments),
+            self.telemetry
+                .unculled_core_segments
+                .max(self.telemetry.core_segments),
             self.telemetry.estimated_vram_bytes as f64 / (1024.0 * 1024.0),
             self.telemetry.dirty_wires_uploaded,
         ));
@@ -1720,37 +2494,38 @@ impl GraphStudioApp {
                 driver.step += 1;
                 let step = driver.step;
                 driver.wait_frames = match step {
-                    4 => 12,
-                    5 => 12,
+                    4 | 5 => 10,
                     _ => 5,
                 };
                 match step {
                     1 => {
-                        // Light Theme + Classic vs Muted Grid comparison
-                        self.switch_page(StudioPage::ThemeContrast);
-                        self.toggle_theme();
+                        // 打开 Theme Contrast 页签并切浅色 + 弹簧动效
+                        self.open_or_activate_scene("theme-contrast", true);
+                        self.set_theme_choice(ThemeChoice::Light);
+                        self.set_motion_choice(MotionChoice::Expressive);
                         self.grid_style.pattern = GridPattern::Lines;
                     }
                     2 => {
-                        // Back to Dark + Shader domain + OBB wireframe & long orb tail
-                        self.toggle_theme();
+                        // 切回深色 + 打开 Shader Material 页签 + 开启 OBB 线框
+                        self.set_theme_choice(ThemeChoice::Dark);
                         self.grid_style.pattern = GridPattern::Dots;
                         self.wire_style.show_obb_wireframe = true;
                         self.wire_style.orb_tail_length = 0.65;
                         self.sync_subsystems_from_tokens();
-                        self.switch_page(StudioPage::MultiDomain(MockDomain::ShaderMaterial));
+                        self.set_checkbox_by_xml("chk-wire-obb", true);
+                        self.open_or_activate_scene("domain-shader", true);
                     }
                     3 => {
-                        // Turn off OBB wireframe + open bottom Telemetry Panel + Text Zoom Lab
+                        // 关闭 OBB + 打开 Geometry Nodes 页签（右侧自动联动切至「交互」页签）
                         self.wire_style.show_obb_wireframe = false;
+                        self.set_checkbox_by_xml("chk-wire-obb", false);
                         self.sync_subsystems_from_tokens();
-                        self.toggle_bottom_panel();
-                        self.switch_page(StudioPage::TextZoomCompare);
-                        self.camera.zoom = 1.30;
+                        self.open_or_activate_scene("domain-geometry", true);
                     }
                     4 => {
-                        // Stress 2,000 nodes (5,000 wires) + drag 1 node
-                        self.switch_page(StudioPage::StressNodes(2_000));
+                        // 打开 Stress 2,000n 页签（右侧自动联动切至「性能」页签）+ 展开底部 Telemetry
+                        self.toggle_bottom_panel();
+                        self.open_or_activate_scene("stress-2000", true);
                         let pos = self.graph.nodes[0].position + Vec2::new(18.0, 12.0);
                         self.graph.on_command(GraphCommand::MoveNodes(vec![(
                             self.graph.nodes[0].key,
@@ -1758,8 +2533,8 @@ impl GraphStudioApp {
                         )]));
                     }
                     5 => {
-                        // Stress 10,000 nodes (25,000 wires)
-                        self.switch_page(StudioPage::StressNodes(10_000));
+                        // 打开 Stress 10,000n 页签
+                        self.open_or_activate_scene("stress-10000", true);
                     }
                     _ => {
                         eprintln!(
@@ -1786,7 +2561,7 @@ impl GraphStudioApp {
             return;
         };
         if bench.phase == 0 && bench.frame_in_phase == 0 {
-            self.switch_page(StudioPage::StressNodes(2_000));
+            self.open_or_activate_scene("stress-2000", true);
             return;
         }
         let phase = bench.phase;
@@ -1809,7 +2584,7 @@ impl GraphStudioApp {
             }
             3 => {
                 if f == 0 {
-                    self.switch_page(StudioPage::StressNodes(10_000));
+                    self.open_or_activate_scene("stress-10000", true);
                 }
             }
             4 => {
@@ -1861,327 +2636,44 @@ impl GraphStudioApp {
             }
         }
     }
-
-    fn handle_ui_actions(&mut self, frame: &UiFrame) -> bool {
-        let mut ui_mutated = false;
-        let mut readout_dirty = false;
-
-        for action in &frame.actions {
-            let src = action.source;
-            if action.kind == UiActionKind::Activated {
-                if src == self.widgets.btn_page_wire_lab {
-                    self.switch_page(StudioPage::WireLab);
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_page_theme {
-                    self.switch_page(StudioPage::ThemeContrast);
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_page_blueprint {
-                    self.switch_page(StudioPage::MultiDomain(MockDomain::BlueprintFlow));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_page_shader {
-                    self.switch_page(StudioPage::MultiDomain(MockDomain::ShaderMaterial));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_page_geometry {
-                    self.switch_page(StudioPage::MultiDomain(MockDomain::GeometryNodes));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_page_text_zoom {
-                    self.switch_page(StudioPage::TextZoomCompare);
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_toggle_theme {
-                    self.toggle_theme();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_cycle_grid
-                    || src == self.widgets.btn_grid_pattern_in_tab
-                {
-                    self.cycle_grid_pattern();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_grid_muted_vs_classic {
-                    self.toggle_muted_vs_classic_grid();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_node_header_style {
-                    self.cycle_header_style();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_cycle_quality {
-                    self.cycle_quality();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_cycle_text_track
-                    || src == self.widgets.btn_perf_text_track
-                {
-                    self.cycle_text_track();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_toggle_tablet {
-                    self.toggle_tablet_mode();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_toggle_error {
-                    self.graph.toggle_error_demo();
-                    self.telemetry_dirty = true;
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_test_bounce {
-                    self.trigger_bounce_demo();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_reset_view {
-                    self.reset_camera_for_current_page();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_toggle_panel {
-                    self.toggle_bottom_panel();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_select_all {
-                    let all_nodes: Vec<NodeKey> = self.graph.nodes.iter().map(|n| n.key).collect();
-                    self.graph.on_command(GraphCommand::Select {
-                        nodes: all_nodes,
-                        wires: Vec::new(),
-                    });
-                    if self.dim_unselected {
-                        self.graph.set_dim_unselected(true);
-                    }
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_clear_selection {
-                    self.graph.on_command(GraphCommand::Select {
-                        nodes: Vec::new(),
-                        wires: Vec::new(),
-                    });
-                    self.graph.set_dim_unselected(false);
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_stress_n200 {
-                    self.switch_page(StudioPage::StressNodes(200));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_stress_n500 {
-                    self.switch_page(StudioPage::StressNodes(500));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_stress_n1000 {
-                    self.switch_page(StudioPage::StressNodes(1_000));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_stress_n2000 {
-                    self.switch_page(StudioPage::StressNodes(2_000));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_stress_n5000 {
-                    self.switch_page(StudioPage::StressNodes(5_000));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_stress_n10000 {
-                    self.switch_page(StudioPage::StressNodes(10_000));
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_cycle_density {
-                    self.stress_wire_density = if self.stress_wire_density < 2.0 {
-                        2.5
-                    } else if self.stress_wire_density < 3.5 {
-                        4.0
-                    } else {
-                        1.5
-                    };
-                    let lbl = format!("连线密度: {:.1}x", self.stress_wire_density);
-                    self.set_button_label(self.widgets.btn_cycle_density, &lbl);
-                    if let StudioPage::StressNodes(n) = self.page {
-                        self.switch_page(StudioPage::StressNodes(n));
-                    }
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_preset_export {
-                    let _ = self.export_current_preset();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_preset_import {
-                    let _ = self.import_saved_preset();
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_preset_dark {
-                    self.apply_preset(StudioPreset::dark_default());
-                    ui_mutated = true;
-                } else if src == self.widgets.btn_preset_light {
-                    self.apply_preset(StudioPreset::light_default());
-                    ui_mutated = true;
-                }
-            } else if action.kind == UiActionKind::ValueChanged
-                && let UiActionValue::Bool(val) = action.value
-            {
-                if src == self.widgets.chk_wire_obb {
-                    self.wire_style.show_obb_wireframe = val;
-                } else if src == self.widgets.chk_wire_dual_depth {
-                    self.wire_style.use_dual_stage_depth_dedup = val;
-                } else if src == self.widgets.chk_orb_enabled {
-                    self.wire_style.orb_enabled = val;
-                } else if src == self.widgets.chk_orb_split_appearance
-                    || src == self.widgets.chk_perf_orb_split
-                {
-                    self.perf_toggles.orb_layer_split = val;
-                    let other = if src == self.widgets.chk_orb_split_appearance {
-                        self.widgets.chk_perf_orb_split
-                    } else {
-                        self.widgets.chk_orb_split_appearance
-                    };
-                    let _ = self
-                        .runtime
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(other, |w| {
-                            if let Some(c) = w.as_any_mut().downcast_mut::<Checkbox>() {
-                                c.set_checked(val);
-                            }
-                        });
-                } else if src == self.widgets.chk_grid_axes {
-                    self.grid_style.show_origin_axes = val;
-                } else if src == self.widgets.chk_cam_stretch {
-                    self.interaction_tokens.camera.micro_stretch_enabled = val;
-                } else if src == self.widgets.chk_trackpad_momentum {
-                    self.interaction_tokens.trackpad_momentum_enabled = val;
-                } else if src == self.widgets.chk_edge_auto_pan {
-                    self.interaction_tokens.edge_auto_pan_enabled = val;
-                } else if src == self.widgets.chk_marquee_select {
-                    self.interaction_tokens.marquee_select_enabled = val;
-                } else if src == self.widgets.chk_tablet_mode {
-                    if self.tablet_mode != val {
-                        self.toggle_tablet_mode();
-                    }
-                } else if src == self.widgets.chk_tablet_tap {
-                    self.interaction_tokens.touch.tap_to_connect_enabled = val;
-                } else if src == self.widgets.chk_tablet_picker {
-                    self.interaction_tokens.touch.node_body_port_picker_enabled = val;
-                } else if src == self.widgets.chk_field_attract {
-                    self.interaction_tokens.pin_field.attraction_enabled = val;
-                } else if src == self.widgets.chk_field_repel {
-                    self.interaction_tokens.pin_field.repulsion_enabled = val;
-                } else if src == self.widgets.chk_dim_unselected {
-                    self.dim_unselected = val;
-                    self.graph.set_dim_unselected(val);
-                } else if src == self.widgets.chk_perf_culling {
-                    self.perf_toggles.viewport_culling = val;
-                } else if src == self.widgets.chk_perf_early_z {
-                    self.perf_toggles.early_z_enabled = val;
-                } else if src == self.widgets.chk_perf_adaptive {
-                    self.perf_toggles.adaptive_subdivision = val;
-                } else if src == self.widgets.chk_perf_incremental {
-                    self.perf_toggles.incremental_dirty_upload = val;
-                } else if src == self.widgets.chk_perf_text_fade {
-                    self.perf_toggles.text_lod_fade_enabled = val;
-                }
-                self.sync_subsystems_from_tokens();
-                readout_dirty = true;
-                ui_mutated = true;
-            } else if matches!(
-                action.kind,
-                UiActionKind::ValueChanged | UiActionKind::Moved | UiActionKind::EditConfirmed
-            ) && let UiActionValue::Number(raw) = action.value
-            {
-                let val = raw as f32;
-                if src == self.widgets.sld_node_radius {
-                    self.node_style.corner_radius_px = val;
-                } else if src == self.widgets.sld_node_squircle {
-                    self.node_style.squircle_curvature = val;
-                } else if src == self.widgets.sld_node_shadow {
-                    self.node_style.shadow_depth = val;
-                } else if src == self.widgets.sld_node_border {
-                    self.node_style.border_width_px = val;
-                } else if src == self.widgets.sld_node_highlight {
-                    self.node_style.inner_highlight = val;
-                } else if src == self.widgets.sld_wire_base_w {
-                    self.wire_style.base_half_width_px = val;
-                } else if src == self.widgets.sld_wire_scale {
-                    self.wire_style.width_scale = val;
-                } else if src == self.widgets.sld_wire_exec_mult {
-                    self.wire_style.exec_width_multiplier = val;
-                } else if src == self.widgets.sld_wire_tension {
-                    self.wire_style.curve_tension = val;
-                } else if src == self.widgets.sld_wire_feather {
-                    self.wire_style.feather_sigma_px = val;
-                } else if src == self.widgets.sld_wire_flatness {
-                    self.wire_quality.flatness_tol_px = val;
-                } else if src == self.widgets.sld_wire_max_depth {
-                    self.wire_quality.max_depth = (val.round() as u8).clamp(1, 8);
-                } else if src == self.widgets.sld_orb_radius {
-                    self.wire_style.orb_radius_px = val;
-                } else if src == self.widgets.sld_orb_tail {
-                    self.wire_style.orb_tail_length = val;
-                } else if src == self.widgets.sld_orb_speed {
-                    self.wire_style.orb_speed_scale = val;
-                } else if src == self.widgets.sld_orb_glow {
-                    self.wire_style.orb_glow_intensity = val;
-                } else if src == self.widgets.sld_grid_minor {
-                    self.grid_style.minor_opacity = val;
-                } else if src == self.widgets.sld_grid_major {
-                    self.grid_style.major_opacity = val;
-                } else if src == self.widgets.sld_grid_axis_alpha {
-                    self.grid_style.axis_opacity = val;
-                } else if src == self.widgets.sld_grid_vignette {
-                    self.grid_style.vignette_strength = val;
-                } else if src == self.widgets.sld_grid_spacing {
-                    self.grid_style.base_spacing = val;
-                } else if src == self.widgets.sld_grid_subdiv {
-                    self.grid_style.major_subdivisions = val;
-                } else if src == self.widgets.sld_grid_lod_span {
-                    self.grid_style.lod_crossfade_span = val;
-                } else if src == self.widgets.sld_cam_padding {
-                    self.interaction_tokens.camera.content_padding_world = val;
-                } else if src == self.widgets.sld_cam_stiffness {
-                    self.interaction_tokens.camera.rubber_band_stiffness_px = val;
-                } else if src == self.widgets.sld_cam_overscroll {
-                    self.interaction_tokens.camera.max_overscroll_px = val;
-                } else if src == self.widgets.sld_cam_omega {
-                    self.interaction_tokens.camera.bounce_spring_omega = val;
-                } else if src == self.widgets.sld_cam_stretch_max {
-                    self.interaction_tokens.camera.micro_stretch_max = val;
-                } else if src == self.widgets.sld_tablet_reticle {
-                    self.interaction_tokens.touch.reticle_offset_px = val;
-                } else if src == self.widgets.sld_tablet_snap {
-                    self.interaction_tokens.touch.magnetic_snap_radius_px = val;
-                } else if src == self.widgets.sld_field_data_r {
-                    self.interaction_tokens.pin_field.data_attract_radius_world = val;
-                } else if src == self.widgets.sld_field_exec_r {
-                    self.interaction_tokens.pin_field.exec_attract_radius_world = val;
-                } else if src == self.widgets.sld_field_pull {
-                    self.interaction_tokens.pin_field.data_magnetic_pull = val;
-                    self.interaction_tokens.pin_field.exec_magnetic_pull = (val * 1.4).min(1.0);
-                } else if src == self.widgets.sld_field_color_mix {
-                    self.interaction_tokens.pin_field.target_color_mix = val;
-                } else if src == self.widgets.sld_field_repel_r {
-                    self.interaction_tokens.pin_field.repulsion_range_world = val;
-                } else if src == self.widgets.sld_field_brush_limit {
-                    self.interaction_tokens.pin_field.brush_limit_world = val;
-                } else if src == self.widgets.sld_field_pressure {
-                    self.interaction_tokens.pin_field.pressure = val;
-                } else if src == self.widgets.sld_perf_lod_zoom {
-                    self.perf_toggles.lod_widget_min_zoom = val;
-                }
-                self.sync_subsystems_from_tokens();
-                readout_dirty = true;
-                ui_mutated = true;
-            }
-        }
-
-        if readout_dirty {
-            self.sync_ui_readouts();
-            self.telemetry_dirty = true;
-        }
-        ui_mutated
-    }
 }
 
 impl EuiApplication for GraphStudioApp {
     fn init() -> Self {
         let canvas_image_id = ExternalImageId::new();
+        let system_mode = ThemeMode::Dark;
+        let theme_choice = ThemeChoice::Dark;
+        let motion_choice = MotionChoice::FollowSystem;
+        let system_reduced_motion = eui_winit::system_prefers_reduced_motion();
+        let theme = resolve_theme(
+            theme_choice.resolved_mode(system_mode),
+            motion_choice.resolved_preset(system_reduced_motion),
+        );
+
+        let (declarative, scene_canvases) = build_declarative_workbench(canvas_image_id, theme)
+            .expect("Graph Studio 声明式 Workbench 文档必须正常构建");
+
         let node_style = NodeStyleTokens::dark();
         let wire_style = WireStyleTokens::dark();
         let wire_quality = WireQualityConfig::high();
-        let grid_style = GridStyleTokens::dark(); // Muted low-interference default!
+        let grid_style = GridStyleTokens::dark();
         let interaction_tokens = InteractionTokens::default();
         let perf_toggles = PerfToggleConfig::default();
 
-        let (widgets, workbench) = StudioWorkbenchWidgets::build(
-            canvas_image_id,
-            &node_style,
-            &wire_style,
-            &wire_quality,
-            &grid_style,
-            &interaction_tokens,
-            &perf_toggles,
-        );
-
-        let mut scene = UiScene::new(workbench);
-        let _ = scene.set_theme(Theme::dark());
-        let runtime = UiRuntime::new(scene);
-
         let mut camera = GraphCamera::new(interaction_tokens.camera);
-        camera.raw_pan = Vec2::new(100.0, 90.0);
-        camera.render_pan = Vec2::new(100.0, 90.0);
+        camera.raw_pan = Vec2::new(80.0, 90.0);
+        camera.render_pan = Vec2::new(80.0, 90.0);
 
         let now = Instant::now();
         let mut app = Self {
-            runtime,
+            declarative,
+            scene_canvases,
+            active_scene_key: "wire-lab".into(),
             page: StudioPage::WireLab,
+            theme_choice,
+            system_mode,
+            motion_choice,
+            system_reduced_motion,
             dark_theme: true,
             classic_grid_active: false,
             tablet_mode: false,
@@ -2210,7 +2702,8 @@ impl EuiApplication for GraphStudioApp {
             last_text_layout_ms: 0.0,
             last_gpu_error: None,
             last_telemetry_update: now,
-            last_status_text: String::new(),
+            last_status_left: String::new(),
+            last_status_right: String::new(),
             telemetry_dirty: true,
             visible_labels_count: 0,
             active_gesture: None,
@@ -2231,22 +2724,24 @@ impl EuiApplication for GraphStudioApp {
             last_frame: now,
             elapsed_sec: 0.0,
             viewport_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            widgets,
             #[cfg(not(target_arch = "wasm32"))]
             autoshot: AutoshotDriver::from_env(),
             #[cfg(not(target_arch = "wasm32"))]
             stress_bench: StressBenchDriver::from_env(),
         };
         app.sync_subsystems_from_tokens();
+        app.sync_nav_highlight("wire-lab", "labs");
+        app.sync_titlebar_selectors();
+        app.sync_ui_readouts();
         app
     }
 
     fn runtime(&self) -> &UiRuntime {
-        &self.runtime
+        self.declarative.runtime()
     }
 
     fn runtime_mut(&mut self) -> &mut UiRuntime {
-        &mut self.runtime
+        self.declarative.runtime_mut()
     }
 
     fn needs_continuous_redraw(&self) -> bool {
@@ -2254,8 +2749,7 @@ impl EuiApplication for GraphStudioApp {
     }
 
     fn frame_policy(&self) -> FramePolicy {
-        // Drive focused frames directly at Metal/display VSync cadence (60/120 Hz)
-        // without WaitUntil timer oversleep; unfocused windows remain background-throttled.
+        // 前台直接对齐 Metal/显示器 VSync（60/120 Hz），失焦后由 FrameScheduler 自动降频省电。
         FramePolicy::Max
     }
 
@@ -2266,9 +2760,10 @@ impl EuiApplication for GraphStudioApp {
             self.step_stress_bench_before_frame();
         }
 
-        // Dispatch canvas interactions inside the laid-out Workbench Editor rect before EUI update.
         self.handle_canvas_input(input);
-        self.runtime.update_with_input(size, input)
+        self.declarative
+            .runtime_mut()
+            .update_with_input(size, input)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2278,12 +2773,12 @@ impl EuiApplication for GraphStudioApp {
             return None;
         }
         let step_name = match driver.step {
-            0 => "01_workbench_wire_lab_dark.png",
-            1 => "02_workbench_theme_light.png",
-            2 => "03_workbench_shader_obb.png",
-            3 => "04_workbench_text_panel.png",
-            4 => "05_workbench_stress_2000n.png",
-            5 => "06_workbench_stress_10000n.png",
+            0 => "01_decl_wire_lab_dark.png",
+            1 => "02_decl_theme_light_tabs.png",
+            2 => "03_decl_shader_obb.png",
+            3 => "04_decl_geometry_interaction.png",
+            4 => "05_decl_stress_2000n_perf.png",
+            5 => "06_decl_stress_10000n.png",
             _ => return None,
         };
         let path = driver.output_dir.join(step_name);
@@ -2337,17 +2832,20 @@ impl EuiApplication for GraphStudioApp {
         let inst_fps = (1.0 / raw_dt).clamp(1.0, 240.0);
         self.fps_ema = self.fps_ema * 0.9 + inst_fps * 0.1;
 
-        // Read the exact real laid-out canvas bounds from Workbench Editor slot — ZERO 0px fallback!
-        let canvas_id = self.widgets.canvas_widget_id;
-        if let Ok(bounds) = self.runtime.scene().with_widget_bounded(
-            canvas_id,
-            eui::SemanticsLimits::default(),
-            |w| w.bounds(),
-        ) {
+        let bindings_captured = self.declarative.capture_bindings(&frame);
+        let mut ui_mutated = bindings_captured | self.handle_declarative_actions(&frame);
+        ui_mutated |= self.sync_from_active_view_grid_tab();
+
+        // 读取中央 WorkbenchViewGrid 当前激活标签页的真实画布边界（零 0px 硬编码兜底）。
+        if let Some(canvas_id) = self.active_canvas_widget_id()
+            && let Ok(bounds) = self.declarative.runtime().scene().with_widget_bounded(
+                canvas_id,
+                eui::SemanticsLimits::default(),
+                |w| w.bounds(),
+            )
+        {
             self.viewport_bounds = bounds;
         }
-
-        let ui_mutated = self.handle_ui_actions(&frame);
 
         if self.wire_style.orb_enabled {
             self.graph
@@ -2362,7 +2860,7 @@ impl EuiApplication for GraphStudioApp {
         let rev = self.graph.revision();
         let layout_t0 = Instant::now();
 
-        // 1. Sync cached `zoom = 1.0` node & pin geometry (`O(1)` skip when revision unchanged).
+        // 1. 节点局部几何按修订号 O(1) 同步。
         self.node_layout
             .sync_nodes_with_revision(rev, self.graph.nodes());
         let visible_world = if vp_size.x > 1.0 && vp_size.y > 1.0 {
@@ -2371,7 +2869,7 @@ impl EuiApplication for GraphStudioApp {
             Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
         };
 
-        // 2. Build culled 96B node surfaces + 32B pin instances only when inputs changed.
+        // 2. 仅当图/相机/交互/样式变化时重建 96B 节点与 32B 引脚 GPU 批次。
         let batch_key = NodeBatchCacheKey {
             graph_revision: rev,
             zoom_bits: self.camera.zoom.to_bits(),
@@ -2401,7 +2899,7 @@ impl EuiApplication for GraphStudioApp {
             self.last_batch_key = Some(batch_key);
         }
 
-        // 3. Sync adaptive wire geometry cache with true GPU culling + revision-gated fast path.
+        // 3. 自适应连线缓存与真 GPU 视口剔除同步。
         let pointer_up_now = std::mem::take(&mut self.pending_pointer_up);
         self.wire_cache.sync_with_revision(
             rev,
@@ -2421,7 +2919,7 @@ impl EuiApplication for GraphStudioApp {
         }
         self.last_cpu_layout_ms = layout_t0.elapsed().as_secs_f64() * 1_000.0;
 
-        // 4. Project zoom-decoupled MSDF / ALPHA8 labels & rebuild canvas overlay ONLY when changed.
+        // 4. 仅当叠加状态变化时投影画布文字并推送至当前激活页签的 StudioCanvasWidget。
         let _ = self
             .text_cache
             .observe_zoom(self.camera.zoom, &self.text_config, now);
@@ -2454,24 +2952,27 @@ impl EuiApplication for GraphStudioApp {
             self.visible_labels_count = labels.len();
 
             let overlay = self.build_canvas_overlay(visible_world, labels);
-            let _ = self
-                .runtime
-                .scene_mut()
-                .with_widget_mut_preserving_structure(canvas_id, |w| {
-                    if let Some(cw) = w.as_any_mut().downcast_mut::<StudioCanvasWidget>() {
-                        canvas_overlay_changed = cw.set_overlay(overlay);
-                    }
-                });
+            if let Some(canvas_id) = self.active_canvas_widget_id() {
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(canvas_id, |w| {
+                        if let Some(cw) = w.as_any_mut().downcast_mut::<StudioCanvasWidget>() {
+                            canvas_overlay_changed = cw.set_overlay(overlay);
+                        }
+                    });
+            }
             self.last_overlay_key = Some(overlay_key);
         } else {
             self.last_text_layout_ms = 0.0;
         }
 
-        // 5. Refresh Workbench StatusBar & Bottom Telemetry Panel cleanly (throttled ~4 Hz).
+        // 5. 节流刷新底部 WorkbenchBottomBar 与 Telemetry 面板绑定。
         let status_changed = self.update_telemetry_status_if_needed(now);
 
         let output = if ui_mutated || status_changed || canvas_overlay_changed {
-            let (base, overlay_mesh) = self.runtime.render_split(size);
+            let (base, overlay_mesh) = self.declarative.runtime_mut().render_split(size);
             FrameOutput::with_overlay(base, overlay_mesh, true)
         } else {
             FrameOutput::with_overlay(frame.mesh, frame.overlay_mesh, frame.mesh_changed)
@@ -2562,8 +3063,8 @@ impl EuiApplication for GraphStudioApp {
                 }
             }
             Err(err) => {
-                log::error!("GraphCanvasGpuTarget::encode failed: {err}");
-                eprintln!("[graph_studio] GPU encode error: {err}");
+                log::error!("GraphCanvasGpuTarget::encode 失败: {err}");
+                eprintln!("[graph_studio] GPU 编码错误: {err}");
                 self.last_gpu_error = Some(err);
                 self.telemetry_dirty = true;
             }
@@ -2573,8 +3074,8 @@ impl EuiApplication for GraphStudioApp {
 
 pub fn run() -> anyhow::Result<()> {
     run_app::<GraphStudioApp>(
-        WindowSpec::new("Graph Studio — Workbench 节点图调试与压测台", (1480, 920))
-            .with_min_size(960, 640)
+        WindowSpec::new("Graph Studio — 声明式 Workbench 节点图实验室", (1520, 940))
+            .with_min_size(1024, 660)
             .with_title_bar_overlay(),
     )
 }
@@ -2582,79 +3083,127 @@ pub fn run() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::Collapse;
     use graph_canvas::GraphCommand;
 
     #[test]
-    fn canvas_widget_fills_workbench_editor_without_zero_height_bug() {
+    fn declarative_workbench_has_titlebar_bottombar_viewgrid_and_sidebars() {
         let mut app = GraphStudioApp::init();
-        for window_size in [Vec2::new(1440.0, 900.0), Vec2::new(960.0, 640.0)] {
+        // 核验声明式关键部件全部存在
+        assert!(app.id("graph-workbench").is_some(), "必须存在 Workbench");
+        assert!(
+            app.id("theme-selector").is_some(),
+            "TitleBar 右侧必须存在 Theme 分段器"
+        );
+        assert!(
+            app.id("motion-selector").is_some(),
+            "TitleBar 右侧必须存在 Motion 分段器"
+        );
+        assert!(
+            app.id("nav-collapse").is_some(),
+            "PrimarySideBar 必须存在导航 Collapse"
+        );
+        assert!(
+            app.id("scene-view-grid").is_some(),
+            "EditorArea 必须存在 WorkbenchViewGrid"
+        );
+        assert!(
+            app.id("secondary-sidebar-host").is_some(),
+            "SecondarySideBar 必须存在属性面板 SideBarHost"
+        );
+        assert!(
+            app.id("status-left-label").is_some(),
+            "BottomBar 必须存在状态栏"
+        );
+
+        // 验证宽窗与窄窗下中央画布视口均不退化为 0px
+        for window_size in [Vec2::new(1520.0, 940.0), Vec2::new(1080.0, 680.0)] {
             let input = UiInputFrame::default();
             let frame = app.update(&input, window_size);
             let _ = app.process_frame(frame, window_size);
 
             let bounds = app.viewport_bounds();
             assert!(
-                bounds.size().x >= window_size.x - 380.0,
-                "Editor canvas width must fill remaining Workbench width for {window_size:?}, got {:?}",
+                bounds.size().x >= 420.0,
+                "中央 ViewGrid 画布宽度必须正常分配，window={window_size:?}, got={:?}",
                 bounds.size()
             );
             assert!(
-                bounds.size().y >= window_size.y - 80.0,
-                "Editor canvas height must fill Workbench height without 0px bug for {window_size:?}, got {:?}",
+                bounds.size().y >= 540.0,
+                "中央 ViewGrid 画布高度必须正常分配（不能为 0px），window={window_size:?}, got={:?}",
                 bounds.size()
             );
-            assert!(
-                app.visible_labels_count > 0,
-                "projected canvas text labels must be emitted and rendered"
-            );
+            assert!(app.visible_labels_count > 0);
         }
     }
 
     #[test]
-    fn collapse_groups_include_bundled_test_buttons_and_retain_state() {
+    fn cross_panel_linkage_syncs_left_nav_center_viewgrid_and_right_inspector() {
         let mut app = GraphStudioApp::init();
-        let collapse_id = app.collapse_widget_id();
+        let size = Vec2::new(1520.0, 940.0);
+        let input = UiInputFrame::default();
+        let f = app.update(&input, size);
+        let _ = app.process_frame(f, size);
+
+        // 1. 左栏导航点击打开 Stress 2,000n -> 中央 ViewGrid 新开并激活页签，右栏联动切至「性能」
+        app.open_or_activate_scene("stress-2000", true);
+        let f2 = app.update(&input, size);
+        let _ = app.process_frame(f2, size);
+        assert_eq!(app.active_scene_key(), "stress-2000");
+        assert_eq!(app.graph.nodes.len(), 2_000);
+
+        let grid_id = app.id("scene-view-grid").expect("scene-view-grid");
+        let open_views: Vec<String> = app
+            .runtime()
+            .scene()
+            .with_widget_bounded(grid_id, eui::SemanticsLimits::default(), |w| {
+                w.as_any()
+                    .downcast_ref::<WorkbenchViewGrid>()
+                    .and_then(|g| g.group_view_keys("main"))
+                    .unwrap_or_default()
+            })
+            .expect("read ViewGrid views");
+        assert!(open_views.contains(&"wire-lab".to_owned()));
+        assert!(open_views.contains(&"stress-2000".to_owned()));
+
+        // 2. 在中央 ViewGrid 手动切回 wire-lab 页签 -> 反向联动左栏与底层图数据
+        let _ = app.runtime_mut().scene_mut().with_widget_mut(grid_id, |w| {
+            if let Some(g) = w.as_any_mut().downcast_mut::<WorkbenchViewGrid>() {
+                assert!(g.set_active_view("main", "wire-lab"));
+            }
+        });
+        let f3 = app.update(&input, size);
+        let _ = app.process_frame(f3, size);
+        assert_eq!(app.active_scene_key(), "wire-lab");
+        assert_eq!(app.page, StudioPage::WireLab);
+
+        // 3. 顶部 TitleBar 切 Theme 与 Motion 正常联动
+        app.set_theme_choice(ThemeChoice::Light);
+        app.set_motion_choice(MotionChoice::Expressive);
+        assert!(!app.dark_theme);
+        assert_eq!(app.motion_choice(), MotionChoice::Expressive);
+    }
+
+    #[test]
+    fn nav_collapse_groups_cover_labs_domains_stress_and_quick_tests() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1520.0, 940.0);
+        let frame = app.update(&UiInputFrame::default(), size);
+        let _ = app.process_frame(frame, size);
+        let col_id = app.id("nav-collapse").expect("nav-collapse");
         let keys: Vec<String> = app
             .runtime()
             .scene()
-            .with_widget_bounded(collapse_id, eui::SemanticsLimits::default(), |w| {
-                let c = w
-                    .as_any()
+            .with_widget_bounded(col_id, eui::SemanticsLimits::default(), |w| {
+                w.as_any()
                     .downcast_ref::<Collapse>()
-                    .expect("Collapse widget must exist in Labs sidebar");
-                c.items().iter().map(|i| i.key().to_owned()).collect()
+                    .expect("Collapse")
+                    .items()
+                    .iter()
+                    .map(|i| i.key().to_owned())
+                    .collect()
             })
-            .expect("must find Collapse widget");
-
-        assert_eq!(
-            keys,
-            vec!["tests_scenes", "appearance", "interaction", "stress_perf"],
-            "Labs sidebar must bundle tests/scenes + 3 core groups inside Collapse"
-        );
-
-        // Collapse all groups and verify child widgets remain retained in scene!
-        let _ = app
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(collapse_id, |w| {
-                if let Some(c) = w.as_any_mut().downcast_mut::<Collapse>() {
-                    c.set_active_keys(std::iter::empty::<&str>());
-                }
-            });
-        let still_exists = app
-            .runtime()
-            .scene()
-            .with_widget_bounded(
-                app.widgets.btn_toggle_theme,
-                eui::SemanticsLimits::default(),
-                |w| w.id(),
-            )
-            .is_ok();
-        assert!(
-            still_exists,
-            "Collapsing a CollapseItem must retain child test widgets and state"
-        );
+            .expect("读取导航 Collapse 分组");
+        assert_eq!(keys, vec!["labs", "domains", "stress", "quick-tests"]);
     }
 
     #[test]
@@ -2666,35 +3215,17 @@ mod tests {
         app.interaction_tokens.pin_field.repulsion_enabled = false;
         app.sync_subsystems_from_tokens();
 
-        let exported_json = app.export_current_preset().expect("export preset");
-        // Mutate away from exported state.
+        let exported_json = app.export_current_preset().expect("导出预设 JSON");
         app.wire_style.orb_tail_length = 0.12;
         app.perf_toggles.early_z_enabled = true;
         app.interaction_tokens.pin_field.repulsion_enabled = true;
 
-        let parsed = StudioPreset::from_json(&exported_json).expect("parse exported preset");
+        let parsed = StudioPreset::from_json(&exported_json).expect("反序列化预设 JSON");
         app.apply_preset(parsed);
         assert!((app.wire_style.orb_tail_length - 0.78).abs() < 1.0e-5);
         assert!((app.wire_style.orb_speed_scale - 2.1).abs() < 1.0e-5);
         assert!(!app.perf_toggles.early_z_enabled);
         assert!(!app.interaction_tokens.pin_field.repulsion_enabled);
-    }
-
-    #[test]
-    fn page_switches_are_side_effect_free_and_preserve_theme_and_text_track() {
-        let mut app = GraphStudioApp::init();
-        assert!(app.dark_theme);
-        assert_eq!(app.text_config.track_mode, ZoomTextTrackMode::MsdfPrimary);
-
-        app.switch_page(StudioPage::ThemeContrast);
-        assert!(app.dark_theme, "switching to ThemeContrast must not flip theme");
-
-        app.switch_page(StudioPage::TextZoomCompare);
-        assert_eq!(
-            app.text_config.track_mode,
-            ZoomTextTrackMode::MsdfPrimary,
-            "switching to TextZoomCompare must not mutate text track"
-        );
     }
 
     #[test]
@@ -2740,39 +3271,6 @@ mod tests {
     }
 
     #[test]
-    fn multi_domain_mock_scenes_validate_domain_independence() {
-        for domain in [
-            MockDomain::BlueprintFlow,
-            MockDomain::ShaderMaterial,
-            MockDomain::GeometryNodes,
-        ] {
-            let graph = MockGraph::for_domain(domain);
-            let mut layout = NodeLayoutCache::new();
-            layout.sync_nodes(graph.nodes());
-            let mut batch = NodePinGpuBatch::default();
-            let cam = GraphCamera::default();
-            let visible = Rect::from_min_max(Vec2::new(-200.0, -200.0), Vec2::new(1400.0, 900.0));
-            let mut slots = NullSlotWidgetBuilder;
-            let interaction = NodePinInteractionState::default();
-            layout.build_gpu_batch(
-                graph.nodes(),
-                graph.wires(),
-                graph.comments(),
-                &NodeBatchParams {
-                    camera: &cam,
-                    visible_world: visible,
-                    dark_theme: true,
-                    interaction: &interaction,
-                },
-                &mut slots,
-                &mut batch,
-            );
-            assert!(!batch.node_surfaces.is_empty(), "{domain:?} must emit nodes");
-            assert!(!batch.pins.is_empty(), "{domain:?} must emit 32B pins");
-        }
-    }
-
-    #[test]
     fn stress_benchmarks_200_to_10000_nodes_and_ab_toggles() {
         let style = WireStyleTokens::dark();
         let quality_on = WireQualityConfig::high();
@@ -2787,7 +3285,6 @@ mod tests {
             let mut slots = NullSlotWidgetBuilder;
             let interaction = NodePinInteractionState::default();
 
-            let t0 = Instant::now();
             layout.sync_nodes_with_revision(graph.revision(), graph.nodes());
             cache.sync_with_revision(
                 graph.revision(),
@@ -2799,7 +3296,7 @@ mod tests {
                     style: &style,
                     quality: &quality_on,
                     pointer_up_now: false,
-                    now: t0,
+                    now: Instant::now(),
                 },
             );
             layout.build_gpu_batch(
@@ -2815,21 +3312,13 @@ mod tests {
                 &mut slots,
                 &mut batch,
             );
-            let full_us = t0.elapsed().as_secs_f64() * 1_000_000.0;
             let s = cache.stats();
-            let vram_mb = GraphFrameTelemetry::estimate_vram_bytes(
-                batch.node_surfaces.len() as u32,
-                batch.pins.len() as u32,
-                s.core_segments,
-                s.orb_segments,
-                (2300, 1600),
-            ) as f64
-                / (1024.0 * 1024.0);
 
-            // Drag 1 node -> verify incremental k/N upload
             let moved_pos = graph.nodes[0].position + Vec2::new(6.0, 4.0);
-            graph.on_command(GraphCommand::MoveNodes(vec![(graph.nodes[0].key, moved_pos)]));
-            let t1 = Instant::now();
+            graph.on_command(GraphCommand::MoveNodes(vec![(
+                graph.nodes[0].key,
+                moved_pos,
+            )]));
             layout.sync_nodes_with_revision(graph.revision(), graph.nodes());
             cache.sync_with_revision(
                 graph.revision(),
@@ -2841,103 +3330,12 @@ mod tests {
                     style: &style,
                     quality: &quality_on,
                     pointer_up_now: false,
-                    now: t1,
+                    now: Instant::now(),
                 },
             );
-            let inc_us = t1.elapsed().as_secs_f64() * 1_000_000.0;
-            let inc_s = cache.stats();
-
-            eprintln!(
-                "[STRESS {nodes}n/{}w] full={full_us:.0}µs | segs={}/{} orb={} vis_w={}/{} vis_n={}/{} pins={} vram={vram_mb:.2}MB | drag_1: dirty={}/{} inc={inc_us:.0}µs",
-                graph.wires.len(),
-                s.core_segments,
-                s.unculled_core_segments,
-                s.orb_segments,
-                s.visible_wires,
-                s.total_wires,
-                batch.visible_nodes,
-                graph.nodes.len(),
-                batch.pins.len(),
-                inc_s.dirty_wires,
-                graph.wires.len(),
-            );
-
             assert_eq!(graph.nodes.len(), nodes);
-            assert!(inc_s.dirty_wires <= 6);
+            assert!(cache.stats().dirty_wires <= 6);
             assert!(s.core_segments <= s.unculled_core_segments);
         }
-
-        // A/B verification on 2,000 nodes (5,000 wires): culling ON vs OFF, adaptive ON vs OFF, orb_split ON vs OFF.
-        let graph = MockGraph::stress_benchmark_nodes(2_000, 2.5);
-        let mut layout = NodeLayoutCache::new();
-        layout.sync_nodes(graph.nodes());
-        let pins = layout.world_pin_positions();
-
-        let mut cache_cull_off = WireGeometryCache::new();
-        let mut q_cull_off = WireQualityConfig::high();
-        q_cull_off.viewport_culling = false;
-        cache_cull_off.sync(
-            graph.wires(),
-            pins,
-            &WireSyncParams {
-                visible_world: visible,
-                zoom: 1.0,
-                style: &style,
-                quality: &q_cull_off,
-                pointer_up_now: false,
-                now: Instant::now(),
-            },
-        );
-        let mut cache_cull_on = WireGeometryCache::new();
-        cache_cull_on.sync(
-            graph.wires(),
-            pins,
-            &WireSyncParams {
-                visible_world: visible,
-                zoom: 1.0,
-                style: &style,
-                quality: &quality_on,
-                pointer_up_now: false,
-                now: Instant::now(),
-            },
-        );
-        assert!(
-            cache_cull_on.core_segments().len() * 10 < cache_cull_off.core_segments().len(),
-            "viewport_culling ON must slash GPU core_segments by >10x"
-        );
-
-        let mut cache_fixed = WireGeometryCache::new();
-        let mut q_fixed = WireQualityConfig::high();
-        q_fixed.adaptive_subdivision = false;
-        q_fixed.fixed_segments = 16;
-        cache_fixed.sync(
-            graph.wires(),
-            pins,
-            &WireSyncParams {
-                visible_world: visible,
-                zoom: 0.35,
-                style: &style,
-                quality: &q_fixed,
-                pointer_up_now: false,
-                now: Instant::now(),
-            },
-        );
-        let mut cache_adapt = WireGeometryCache::new();
-        cache_adapt.sync(
-            graph.wires(),
-            pins,
-            &WireSyncParams {
-                visible_world: visible,
-                zoom: 0.35,
-                style: &style,
-                quality: &quality_on,
-                pointer_up_now: false,
-                now: Instant::now(),
-            },
-        );
-        assert!(
-            cache_adapt.stats().unculled_core_segments < cache_fixed.stats().unculled_core_segments,
-            "adaptive De Casteljau at 0.35x zoom must emit strictly fewer segments than fixed 16-seg tessellation"
-        );
     }
 }

@@ -1,0 +1,174 @@
+/* Graph Studio — 声明式 Workbench 样式表（对齐 EUI Studio Mica/Fluent 语义令牌） */
+Label { font-family: system-ui, sans-serif; }
+
+.studio-workbench {
+  padding: 0;
+  title-bar-height: 44;
+  title-bar-leading-inset: 76;
+  status-bar-height: 26;
+  primary-min-size: 200;
+  primary-max-size: 360;
+  secondary-min-size: 260;
+  secondary-max-size: 460;
+  panel-min-size: 110;
+  panel-max-size: 360;
+  splitter-size: 1;
+  splitter-hit-extend: 4;
+}
+
+/* ── 顶部工作台标题栏：左侧品牌与右侧主题/动效工具组 ──────────────────────── */
+.title-leading {
+  padding: 0 6;
+  spacing: 8;
+  background: none;
+  border-color: none;
+  border-width: 0;
+}
+
+.title-center {
+  padding: 0 8;
+  spacing: 6;
+  background: none;
+  border-color: none;
+  border-width: 0;
+}
+
+.title-brand {
+  color: token(color.text);
+  font-size: 13;
+  font-weight: 600;
+  padding: 0;
+}
+
+.title-badge {
+  color: token(color.muted);
+  font-size: 12;
+  font-weight: 500;
+  padding: 0 6;
+}
+
+.title-trailing {
+  padding: 0 6;
+  spacing: 8;
+  background: none;
+  border-color: none;
+  border-width: 0;
+}
+
+.title-tool-pill {
+  padding: 2;
+  background: token(color.surface);
+  border-color: token(color.border);
+  border-width: 1;
+  corner-radius: 7;
+}
+
+.title-segment {
+  font-size: 11;
+}
+
+/* ── 左侧主侧边栏：Collapse 导航分组 ──────────────────────────────────────── */
+.sidebar-scroll {
+  padding: 6 6;
+  background: token(color.surface);
+  border-color: none;
+  border-width: 0;
+}
+
+.nav-collapse {
+  padding: 0;
+  background: none;
+  border-color: none;
+  border-width: 0;
+}
+
+.nav-group {
+  padding: 4 0;
+  spacing: 3;
+  background: none;
+  border-color: none;
+  border-width: 0;
+}
+
+.nav-item-btn {
+  padding: 5 10;
+  font-size: 12;
+  corner-radius: 6;
+}
+
+/* ── 右侧副侧边栏：属性检视与操作面板 ────────────────────────────────────── */
+.inspector-tabs {
+  padding: 4 4;
+  background: token(color.surface);
+  border-color: none;
+  border-width: 0;
+}
+
+.inspector-body {
+  padding: 8 8;
+  spacing: 6;
+  background: none;
+  border-color: none;
+  border-width: 0;
+}
+
+.section-title {
+  color: token(color.text);
+  font-size: 12;
+  font-weight: 600;
+  padding: 3 0;
+}
+
+.muted-readout {
+  color: token(color.muted);
+  font-size: 11;
+  padding: 2 0;
+}
+
+.slider-row {
+  padding: 1 0;
+  spacing: 6;
+  background: none;
+  border-color: none;
+  border-width: 0;
+}
+
+.slider-label {
+  color: token(color.muted);
+  font-size: 11.5;
+  min-width: 56;
+  padding: 0;
+}
+
+.inspector-slider {
+  min-width: 120;
+}
+
+.btn-row {
+  padding: 2 0;
+  spacing: 6;
+  background: none;
+  border-color: none;
+  border-width: 0;
+}
+
+/* ── 底部抽屉面板与工作台状态栏 ──────────────────────────────────────────── */
+.panel-body {
+  padding: 8 12;
+  spacing: 6;
+  background: token(color.surface);
+  border-color: none;
+  border-width: 0;
+}
+
+.mono-readout {
+  color: token(color.text);
+  font-size: 11.5;
+  padding: 2 0;
+}
+
+.status-text {
+  color: token(color.muted);
+  font-size: 11;
+  padding: 0 8;
+}

@@ -1,0 +1,414 @@
+<Workbench
+  id="graph-workbench"
+  class="studio-workbench"
+  title-bar-visible="true"
+  activity-bar-visible="false"
+  primary-visible="true"
+  secondary-visible="true"
+  panel-visible="false"
+  status-bar-visible="true"
+  layout-controls-visible="true"
+  primary-size="248"
+  secondary-size="318"
+  panel-size="168"
+>
+  <!-- 顶部工作台标题栏：左侧品牌，居中当前场景徽章（替代默认搜索框），右侧 Theme + Motion 两组按钮 + 布局控制 -->
+  <TitleBar>
+    <LeadingSlot>
+      <HBox class="title-leading" cross-align="center">
+        <Label class="title-brand" text="Graph Studio"/>
+      </HBox>
+    </LeadingSlot>
+    <CenterSlot>
+      <HBox class="title-center" cross-align="center">
+        <Label id="title-scene-badge" class="title-badge" bind="studio.scene_badge"/>
+      </HBox>
+    </CenterSlot>
+    <LayoutControl target="primary-side-bar" placement="trailing"/>
+    <LayoutControl target="panel" placement="trailing"/>
+    <LayoutControl target="secondary-side-bar" placement="trailing"/>
+    <TrailingSlot>
+      <HBox class="title-trailing" cross-align="center">
+        <Frame class="title-tool-pill" slot-width="144" slot-height="30">
+          <SegmentedControl id="theme-selector" class="title-segment" size="small" selected="1" semantics-label="主题模式">
+            <Item key="light" text="浅色"/>
+            <Item key="dark" text="深色"/>
+            <Item key="system" text="系统"/>
+          </SegmentedControl>
+        </Frame>
+        <Frame class="title-tool-pill" slot-width="176" slot-height="30">
+          <SegmentedControl id="motion-selector" class="title-segment" size="small" selected="0" semantics-label="动效手感">
+            <Item key="follow_system" text="系统"/>
+            <Item key="tool" text="利落"/>
+            <Item key="expressive" text="弹簧"/>
+            <Item key="reduced" text="减弱"/>
+          </SegmentedControl>
+        </Frame>
+      </HBox>
+    </TrailingSlot>
+  </TitleBar>
+
+  <!-- 左侧主侧边栏：Collapse 折叠分组导航与快捷测试入口 -->
+  <PrimarySideBar>
+    <SideBarHost id="primary-sidebar-host" selected-key="navigator">
+      <SideBarPage key="navigator" title="导航与测试 · NAVIGATOR">
+        <ScrollView id="nav-scroll" class="sidebar-scroll">
+          <Collapse id="nav-collapse" class="nav-collapse" accordion="false" bordered="false" size="small">
+            <CollapseItem key="labs" label="核心实验室 · Labs" extra="3" expanded="true">
+              <VBox class="nav-group">
+                <Button id="nav-wire-lab" class="nav-item-btn" type="text" size="small" text="Wire Lab · 连线实验室" on-click="scene:wire-lab"/>
+                <Button id="nav-theme-contrast" class="nav-item-btn" type="text" size="small" text="Theme Contrast · 深浅对比" on-click="scene:theme-contrast"/>
+                <Button id="nav-text-zoom" class="nav-item-btn" type="text" size="small" text="Text Zoom Lab · 文字缩放" on-click="scene:text-zoom"/>
+              </VBox>
+            </CollapseItem>
+
+            <CollapseItem key="domains" label="多领域示例 · Domains" extra="3" expanded="true">
+              <VBox class="nav-group">
+                <Button id="nav-domain-blueprint" class="nav-item-btn" type="text" size="small" text="Blueprint Flow · 蓝图流" on-click="scene:domain-blueprint"/>
+                <Button id="nav-domain-shader" class="nav-item-btn" type="text" size="small" text="Shader Material · 材质图" on-click="scene:domain-shader"/>
+                <Button id="nav-domain-geometry" class="nav-item-btn" type="text" size="small" text="Geometry Nodes · 几何节点" on-click="scene:domain-geometry"/>
+              </VBox>
+            </CollapseItem>
+
+            <CollapseItem key="stress" label="规模压测 · Stress Tiers" extra="6" expanded="true">
+              <VBox class="nav-group">
+                <Button id="nav-stress-200" class="nav-item-btn" type="text" size="small" text="200 节点 · 500 线" on-click="scene:stress-200"/>
+                <Button id="nav-stress-500" class="nav-item-btn" type="text" size="small" text="500 节点 · 1,250 线" on-click="scene:stress-500"/>
+                <Button id="nav-stress-1000" class="nav-item-btn" type="text" size="small" text="1,000 节点 · 2,500 线" on-click="scene:stress-1000"/>
+                <Button id="nav-stress-2000" class="nav-item-btn" type="text" size="small" text="2,000 节点 · 5,000 线" on-click="scene:stress-2000"/>
+                <Button id="nav-stress-5000" class="nav-item-btn" type="text" size="small" text="5,000 节点 · 12,500 线" on-click="scene:stress-5000"/>
+                <Button id="nav-stress-10000" class="nav-item-btn" type="text" size="small" text="10,000 节点 · 25,000 线" on-click="scene:stress-10000"/>
+              </VBox>
+            </CollapseItem>
+
+            <CollapseItem key="quick-tests" label="快捷测试 · Quick Tests" extra="6" expanded="false">
+              <VBox class="nav-group">
+                <Button id="btn-test-bounce" class="nav-item-btn" type="text" size="small" text="越界弹簧回弹 (Bounce)" on-click="test:bounce"/>
+                <Button id="btn-test-error" class="nav-item-btn" type="text" size="small" text="报错红线通道 (Error)" on-click="test:error"/>
+                <Button id="btn-test-reset" class="nav-item-btn" type="text" size="small" text="重置相机视角 (Reset)" on-click="test:reset-view"/>
+                <Button id="btn-test-tablet" class="nav-item-btn" type="text" size="small" text="平板防遮挡: OFF" on-click="test:tablet"/>
+                <Button id="btn-test-obb" class="nav-item-btn" type="text" size="small" text="OBB 线框透视" on-click="test:obb"/>
+                <Button id="btn-test-grid-classic" class="nav-item-btn" type="text" size="small" text="切换原版 / 弱化网格" on-click="test:grid-classic"/>
+              </VBox>
+            </CollapseItem>
+          </Collapse>
+        </ScrollView>
+      </SideBarPage>
+    </SideBarHost>
+  </PrimarySideBar>
+
+  <!-- 中央编辑区：WorkbenchViewGrid 多标签测试场景视口 -->
+  <EditorArea>
+    <WorkbenchViewGrid id="scene-view-grid">
+      <ViewGroup key="main" selected-key="wire-lab">
+        <View key="wire-lab" title="Wire Lab" pinned="true">
+          <GraphCanvasViewport id="canvas-wire-lab" scene="wire-lab"/>
+        </View>
+      </ViewGroup>
+    </WorkbenchViewGrid>
+  </EditorArea>
+
+  <!-- 右侧副侧边栏：属性检视与操作面板（与左栏/中栏实时联动） -->
+  <SecondarySideBar>
+    <SideBarHost id="secondary-sidebar-host" selected-key="appearance">
+      <!-- 属性页 1：外观（节点/连线、光球、网格） -->
+      <SideBarPage key="appearance" title="外观">
+        <TabView id="appearance-tabs" class="inspector-tabs" selected="0">
+          <Tab key="node-wire" title="节点/线">
+            <ScrollView class="sidebar-scroll">
+              <VBox class="inspector-body">
+                <Label class="section-title" text="节点壳体 (96B Surface)"/>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="圆角 px"/>
+                  <Slider id="sld-node-radius" class="inspector-slider" min="0" max="24" value="10" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="曲率"/>
+                  <Slider id="sld-node-squircle" class="inspector-slider" min="0" max="1" value="0.30" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="阴影深"/>
+                  <Slider id="sld-node-shadow" class="inspector-slider" min="0" max="2.5" value="1.0" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="边框宽"/>
+                  <Slider id="sld-node-border" class="inspector-slider" min="0.5" max="4.0" value="1.15" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="内高光"/>
+                  <Slider id="sld-node-highlight" class="inspector-slider" min="0" max="1.0" value="0.22" slot-grow="1"/>
+                </HBox>
+                <HBox class="btn-row">
+                  <Button id="btn-node-header-style" type="default" size="small" text="标题栏: 色条 (ColorBar)" on-click="act:header-style"/>
+                </HBox>
+
+                <Divider orientation="horizontal"/>
+                <Label class="section-title" text="连线几何 (OBB sdSegment)"/>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="基础宽"/>
+                  <Slider id="sld-wire-base-w" class="inspector-slider" min="0.8" max="4.0" value="1.65" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="宽倍率"/>
+                  <Slider id="sld-wire-scale" class="inspector-slider" min="0.5" max="2.5" value="1.0" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="Exec倍"/>
+                  <Slider id="sld-wire-exec-mult" class="inspector-slider" min="1.0" max="2.5" value="1.55" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="张力"/>
+                  <Slider id="sld-wire-tension" class="inspector-slider" min="0.15" max="1.0" value="0.45" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="羽化 σ"/>
+                  <Slider id="sld-wire-feather" class="inspector-slider" min="0.3" max="3.5" value="1.15" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="误差 px"/>
+                  <Slider id="sld-wire-flatness" class="inspector-slider" min="0.25" max="3.5" value="0.75" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="最大深度"/>
+                  <Slider id="sld-wire-max-depth" class="inspector-slider" min="1" max="8" step="1" value="6" slot-grow="1"/>
+                </HBox>
+                <Checkbox id="chk-wire-obb" text="OBB 线框透视 (Wireframe)" checked="false"/>
+                <Checkbox id="chk-wire-dual-depth" text="双阶段深度去重 (vs 单Pass混合)" checked="true"/>
+                <Label id="lbl-wire-readout" class="muted-readout" bind="readout.wire"/>
+              </VBox>
+            </ScrollView>
+          </Tab>
+
+          <Tab key="orb" title="光球">
+            <ScrollView class="sidebar-scroll">
+              <VBox class="inspector-body">
+                <Label class="section-title" text="流光 / 脉冲光球 (Teardrop Orb)"/>
+                <Checkbox id="chk-orb-enabled" text="启用脉冲光球 (Orb Enabled)" checked="true"/>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="半径 px"/>
+                  <Slider id="sld-orb-radius" class="inspector-slider" min="1" max="28" value="7.5" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="拖尾长"/>
+                  <Slider id="sld-orb-tail" class="inspector-slider" min="0.02" max="0.85" value="0.18" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="流速倍"/>
+                  <Slider id="sld-orb-speed" class="inspector-slider" min="0" max="4.0" value="1.0" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="光强倍"/>
+                  <Slider id="sld-orb-glow" class="inspector-slider" min="0" max="2.5" value="1.0" slot-grow="1"/>
+                </HBox>
+                <Checkbox id="chk-orb-split-app" text="芯线 / 光球分层解耦 (Orb Split)" checked="true"/>
+                <Label id="lbl-orb-readout" class="muted-readout" bind="readout.orb"/>
+              </VBox>
+            </ScrollView>
+          </Tab>
+
+          <Tab key="grid" title="网格">
+            <ScrollView class="sidebar-scroll">
+              <VBox class="inspector-body">
+                <Label class="section-title" text="背景网格 (默认低干扰弱化)"/>
+                <HBox class="btn-row">
+                  <Button id="btn-grid-muted-classic" type="default" size="small" text="对比原版高对比" on-click="test:grid-classic"/>
+                  <Button id="btn-grid-pattern" type="default" size="small" text="样式: Dots" on-click="act:grid-pattern"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="次透明"/>
+                  <Slider id="sld-grid-minor" class="inspector-slider" min="0" max="0.6" value="0.11" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="主透明"/>
+                  <Slider id="sld-grid-major" class="inspector-slider" min="0" max="0.9" value="0.21" slot-grow="1"/>
+                </HBox>
+                <Checkbox id="chk-grid-axes" text="显示原点坐标轴 (0,0)" checked="true"/>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="轴透明"/>
+                  <Slider id="sld-grid-axis-alpha" class="inspector-slider" min="0" max="0.6" value="0.20" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="暗角"/>
+                  <Slider id="sld-grid-vignette" class="inspector-slider" min="0" max="0.4" value="0.14" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="基础间距"/>
+                  <Slider id="sld-grid-spacing" class="inspector-slider" min="12" max="64" value="24" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="主次细分"/>
+                  <Slider id="sld-grid-subdiv" class="inspector-slider" min="2" max="10" step="1" value="5" slot-grow="1"/>
+                </HBox>
+                <HBox class="slider-row" cross-align="center">
+                  <Label class="slider-label" text="跨档平滑"/>
+                  <Slider id="sld-grid-lod-span" class="inspector-slider" min="0.5" max="2.0" value="1.0" slot-grow="1"/>
+                </HBox>
+                <Label id="lbl-grid-readout" class="muted-readout" bind="readout.grid"/>
+              </VBox>
+            </ScrollView>
+          </Tab>
+        </TabView>
+      </SideBarPage>
+
+      <!-- 属性页 2：交互（相机物理、平板四件套、距离场微交互） -->
+      <SideBarPage key="interaction" title="交互">
+        <ScrollView class="sidebar-scroll">
+          <VBox class="inspector-body">
+            <Label class="section-title" text="画布阻尼与临界阻尼弹簧"/>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="边界留白"/>
+              <Slider id="sld-cam-padding" class="inspector-slider" min="60" max="480" value="220" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="阻尼刚度"/>
+              <Slider id="sld-cam-stiffness" class="inspector-slider" min="32" max="220" value="96" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="越界上限"/>
+              <Slider id="sld-cam-overscroll" class="inspector-slider" min="40" max="260" value="140" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="回弹 ω"/>
+              <Slider id="sld-cam-omega" class="inspector-slider" min="6" max="32" value="16" slot-grow="1"/>
+            </HBox>
+            <Checkbox id="chk-cam-stretch" text="越界微缩放 (±1.8%)" checked="true"/>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="微缩幅"/>
+              <Slider id="sld-cam-stretch-max" class="inspector-slider" min="0" max="0.04" value="0.018" slot-grow="1"/>
+            </HBox>
+            <Checkbox id="chk-trackpad-momentum" text="触控板惯性 ScrollPhase" checked="true"/>
+            <Checkbox id="chk-edge-auto-pan" text="拖节点边缘自动平移" checked="true"/>
+            <Checkbox id="chk-marquee-select" text="Shift+拖 框选 (Marquee)" checked="true"/>
+
+            <Divider orientation="horizontal"/>
+            <Label class="section-title" text="平板防遮挡四件套"/>
+            <Checkbox id="chk-tablet-mode" text="启用平板防遮挡模式" checked="false"/>
+            <Checkbox id="chk-tablet-tap" text="Tap-to-Connect 点选连线" checked="true"/>
+            <Checkbox id="chk-tablet-picker" text="拖到节点弹出端口列表" checked="true"/>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="准星偏移"/>
+              <Slider id="sld-tablet-reticle" class="inspector-slider" min="20" max="100" value="56" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="磁吸半径"/>
+              <Slider id="sld-tablet-snap" class="inspector-slider" min="18" max="72" value="42" slot-grow="1"/>
+            </HBox>
+
+            <Divider orientation="horizontal"/>
+            <Label class="section-title" text="端口距离场微交互 (PinField)"/>
+            <Checkbox id="chk-field-attract" text="兼容端口磁吸融合" checked="true"/>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="数据半径"/>
+              <Slider id="sld-field-data-r" class="inspector-slider" min="6" max="40" value="18.5" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="流半径"/>
+              <Slider id="sld-field-exec-r" class="inspector-slider" min="16" max="80" value="48" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="磁吸力度"/>
+              <Slider id="sld-field-pull" class="inspector-slider" min="0" max="1.0" value="0.20" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="目标混色"/>
+              <Slider id="sld-field-color-mix" class="inspector-slider" min="0" max="1.0" value="0.65" slot-grow="1"/>
+            </HBox>
+            <Checkbox id="chk-field-repel" text="不兼容端口排斥警告" checked="true"/>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="排斥半径"/>
+              <Slider id="sld-field-repel-r" class="inspector-slider" min="6" max="48" value="20" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="弹开上限"/>
+              <Slider id="sld-field-brush-limit" class="inspector-slider" min="2" max="30" value="15.08" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="排斥压力"/>
+              <Slider id="sld-field-pressure" class="inspector-slider" min="0" max="1.0" value="0.67" slot-grow="1"/>
+            </HBox>
+
+            <Divider orientation="horizontal"/>
+            <Label class="section-title" text="选择与状态"/>
+            <HBox class="btn-row">
+              <Button id="btn-select-all" type="default" size="small" text="全选可见" on-click="act:select-all"/>
+              <Button id="btn-clear-sel" type="default" size="small" text="清除选择" on-click="act:clear-sel"/>
+            </HBox>
+            <Checkbox id="chk-dim-unselected" text="压暗未选中项 (Dimmed)" checked="false"/>
+            <Label id="lbl-interaction-readout" class="muted-readout" bind="readout.interaction"/>
+          </VBox>
+        </ScrollView>
+      </SideBarPage>
+
+      <!-- 属性页 3：性能 A/B 开关与 Preset JSON -->
+      <SideBarPage key="perf" title="性能">
+        <ScrollView class="sidebar-scroll">
+          <VBox class="inspector-body">
+            <Label class="section-title" text="当前场景规模与连线密度"/>
+            <Label id="lbl-scene-stats" class="muted-readout" bind="readout.scene_stats"/>
+            <HBox class="btn-row">
+              <Button id="btn-cycle-density" type="default" size="small" text="连线密度: 2.5x" on-click="act:cycle-density"/>
+              <Button id="btn-cycle-quality" type="default" size="small" text="质量档: High" on-click="act:cycle-quality"/>
+            </HBox>
+
+            <Divider orientation="horizontal"/>
+            <Label class="section-title" text="8 项 A/B 性能优化开关"/>
+            <Checkbox id="chk-perf-culling" text="1. 视口 AABB 剔除" checked="true"/>
+            <Checkbox id="chk-perf-early-z" text="2. Early-Z 深度预通道" checked="true"/>
+            <Checkbox id="chk-perf-orb-split" text="3. 芯线 / 光球分层解耦" checked="true"/>
+            <Checkbox id="chk-perf-adaptive" text="4. 自适应细分 (vs 固定段数)" checked="true"/>
+            <Checkbox id="chk-perf-incremental" text="5. 增量脏上传 k/N (vs 全量)" checked="true"/>
+            <Checkbox id="chk-perf-text-fade" text="6. 文字 &lt;8-9px LOD 淡出" checked="true"/>
+            <HBox class="btn-row">
+              <Button id="btn-perf-text-track" type="default" size="small" text="7. 文字轨: MSDF" on-click="act:text-track"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="8. 控件LOD"/>
+              <Slider id="sld-perf-lod-zoom" class="inspector-slider" min="0.15" max="1.20" value="0.45" slot-grow="1"/>
+            </HBox>
+            <Label id="lbl-perf-readout" class="muted-readout" bind="readout.perf"/>
+
+            <Divider orientation="horizontal"/>
+            <Label class="section-title" text="预设导入 / 导出 (StudioPreset JSON)"/>
+            <HBox class="btn-row">
+              <Button id="btn-preset-export" type="primary" size="small" text="导出 JSON" on-click="preset:export"/>
+              <Button id="btn-preset-import" type="default" size="small" text="导入 JSON" on-click="preset:import"/>
+            </HBox>
+            <HBox class="btn-row">
+              <Button id="btn-preset-dark" type="default" size="small" text="默认暗色" on-click="preset:dark"/>
+              <Button id="btn-preset-light" type="default" size="small" text="默认亮色" on-click="preset:light"/>
+            </HBox>
+            <Label id="lbl-preset-status" class="muted-readout" bind="preset.status"/>
+          </VBox>
+        </ScrollView>
+      </SideBarPage>
+    </SideBarHost>
+  </SecondarySideBar>
+
+  <!-- 底部可展开抽屉：Telemetry 实时拆分与 Preset JSON 预览 -->
+  <PanelRegion>
+    <SideBarHost id="bottom-panel-host" selected-key="telemetry">
+      <SideBarPage key="telemetry" title="Telemetry">
+        <VBox class="panel-body">
+          <Label id="panel-telemetry-label" class="mono-readout" bind="telemetry.detail"/>
+        </VBox>
+      </SideBarPage>
+      <SideBarPage key="preset" title="Preset JSON">
+        <ScrollView class="sidebar-scroll">
+          <VBox class="panel-body">
+            <Label id="panel-preset-json" class="mono-readout" bind="preset.json"/>
+          </VBox>
+        </ScrollView>
+      </SideBarPage>
+    </SideBarHost>
+  </PanelRegion>
+
+  <!-- 底部工作台状态栏：左栏活跃场景/主题/动效/FPS，右栏 DrawCalls/段数/VRAM -->
+  <BottomBar>
+    <LeftSlot>
+      <Label id="status-left-label" class="status-text" bind="status.left"/>
+    </LeftSlot>
+    <RightSlot>
+      <Label id="status-right-label" class="status-text" bind="status.right"/>
+    </RightSlot>
+  </BottomBar>
+</Workbench>

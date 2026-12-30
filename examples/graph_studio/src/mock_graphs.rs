@@ -143,9 +143,39 @@ impl MockGraph {
             is_reroute: false,
             inputs: vec![],
             outputs: vec![
-                make_pin(11, 1, PinDirection::Output, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow, true, false),
-                make_pin(12, 1, PinDirection::Output, "DeltaSec", "float", Color32::from_rgb(76, 209, 132), PinShape::Circle, true, false),
-                make_pin(13, 1, PinDirection::Output, "Position", "vec3", Color32::from_rgb(245, 194, 66), PinShape::Diamond, true, false),
+                make_pin(
+                    11,
+                    1,
+                    PinDirection::Output,
+                    "Exec",
+                    "exec",
+                    Color32::from_rgb(238, 244, 255),
+                    PinShape::ExecArrow,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    12,
+                    1,
+                    PinDirection::Output,
+                    "DeltaSec",
+                    "float",
+                    Color32::from_rgb(76, 209, 132),
+                    PinShape::Circle,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    13,
+                    1,
+                    PinDirection::Output,
+                    "Position",
+                    "vec3",
+                    Color32::from_rgb(245, 194, 66),
+                    PinShape::Diamond,
+                    true,
+                    false,
+                ),
             ],
         });
 
@@ -163,14 +193,74 @@ impl MockGraph {
             has_error: false,
             is_reroute: false,
             inputs: vec![
-                make_pin(21, 2, PinDirection::Input, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow, true, false),
-                make_pin(22, 2, PinDirection::Input, "Delta 0.016", "float", Color32::from_rgb(76, 209, 132), PinShape::Circle, true, true),
-                make_pin(23, 2, PinDirection::Input, "Origin", "vec3", Color32::from_rgb(245, 194, 66), PinShape::Diamond, true, false),
+                make_pin(
+                    21,
+                    2,
+                    PinDirection::Input,
+                    "Exec",
+                    "exec",
+                    Color32::from_rgb(238, 244, 255),
+                    PinShape::ExecArrow,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    22,
+                    2,
+                    PinDirection::Input,
+                    "Delta 0.016",
+                    "float",
+                    Color32::from_rgb(76, 209, 132),
+                    PinShape::Circle,
+                    true,
+                    true,
+                ),
+                make_pin(
+                    23,
+                    2,
+                    PinDirection::Input,
+                    "Origin",
+                    "vec3",
+                    Color32::from_rgb(245, 194, 66),
+                    PinShape::Diamond,
+                    true,
+                    false,
+                ),
             ],
             outputs: vec![
-                make_pin(24, 2, PinDirection::Output, "Next", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow, true, false),
-                make_pin(25, 2, PinDirection::Output, "Samples", "stream", Color32::from_rgb(92, 184, 255), PinShape::Square, true, false),
-                make_pin(26, 2, PinDirection::Output, "Fault", "error", Color32::from_rgb(246, 68, 76), PinShape::Circle, true, false),
+                make_pin(
+                    24,
+                    2,
+                    PinDirection::Output,
+                    "Next",
+                    "exec",
+                    Color32::from_rgb(238, 244, 255),
+                    PinShape::ExecArrow,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    25,
+                    2,
+                    PinDirection::Output,
+                    "Samples",
+                    "stream",
+                    Color32::from_rgb(92, 184, 255),
+                    PinShape::Square,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    26,
+                    2,
+                    PinDirection::Output,
+                    "Fault",
+                    "error",
+                    Color32::from_rgb(246, 68, 76),
+                    PinShape::Circle,
+                    true,
+                    false,
+                ),
             ],
         });
 
@@ -188,9 +278,39 @@ impl MockGraph {
             has_error: false,
             is_reroute: false,
             inputs: vec![
-                make_pin(31, 3, PinDirection::Input, "Exec", "exec", Color32::from_rgb(238, 244, 255), PinShape::ExecArrow, true, false),
-                make_pin(32, 3, PinDirection::Input, "Stream", "stream", Color32::from_rgb(92, 184, 255), PinShape::Square, true, false),
-                make_pin(33, 3, PinDirection::Input, "Diagnostic", "error", Color32::from_rgb(246, 68, 76), PinShape::Circle, true, false),
+                make_pin(
+                    31,
+                    3,
+                    PinDirection::Input,
+                    "Exec",
+                    "exec",
+                    Color32::from_rgb(238, 244, 255),
+                    PinShape::ExecArrow,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    32,
+                    3,
+                    PinDirection::Input,
+                    "Stream",
+                    "stream",
+                    Color32::from_rgb(92, 184, 255),
+                    PinShape::Square,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    33,
+                    3,
+                    PinDirection::Input,
+                    "Diagnostic",
+                    "error",
+                    Color32::from_rgb(246, 68, 76),
+                    PinShape::Circle,
+                    true,
+                    false,
+                ),
             ],
             outputs: vec![],
         });
@@ -384,8 +504,28 @@ impl MockGraph {
             is_reroute: false,
             inputs: vec![],
             outputs: vec![
-                make_pin(1011, 101, PinDirection::Output, "UV", "vec3", col_vec, PinShape::Circle, true, false),
-                make_pin(1012, 101, PinDirection::Output, "Normal", "vec3", col_vec, PinShape::Circle, false, false),
+                make_pin(
+                    1011,
+                    101,
+                    PinDirection::Output,
+                    "UV",
+                    "vec3",
+                    col_vec,
+                    PinShape::Circle,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    1012,
+                    101,
+                    PinDirection::Output,
+                    "Normal",
+                    "vec3",
+                    col_vec,
+                    PinShape::Circle,
+                    false,
+                    false,
+                ),
             ],
         });
 
@@ -403,13 +543,63 @@ impl MockGraph {
             has_error: false,
             is_reroute: false,
             inputs: vec![
-                make_pin(1021, 102, PinDirection::Input, "Vector", "vec3", col_vec, PinShape::Circle, true, false),
-                make_pin(1022, 102, PinDirection::Input, "Scale 8.50", "float", col_float, PinShape::Circle, false, true),
-                make_pin(1023, 102, PinDirection::Input, "Roughness 0.55", "float", col_float, PinShape::Circle, false, true),
+                make_pin(
+                    1021,
+                    102,
+                    PinDirection::Input,
+                    "Vector",
+                    "vec3",
+                    col_vec,
+                    PinShape::Circle,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    1022,
+                    102,
+                    PinDirection::Input,
+                    "Scale 8.50",
+                    "float",
+                    col_float,
+                    PinShape::Circle,
+                    false,
+                    true,
+                ),
+                make_pin(
+                    1023,
+                    102,
+                    PinDirection::Input,
+                    "Roughness 0.55",
+                    "float",
+                    col_float,
+                    PinShape::Circle,
+                    false,
+                    true,
+                ),
             ],
             outputs: vec![
-                make_pin(1024, 102, PinDirection::Output, "Fac", "float", col_float, PinShape::Circle, true, false),
-                make_pin(1025, 102, PinDirection::Output, "Color", "rgba", col_rgba, PinShape::Circle, true, false),
+                make_pin(
+                    1024,
+                    102,
+                    PinDirection::Output,
+                    "Fac",
+                    "float",
+                    col_float,
+                    PinShape::Circle,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    1025,
+                    102,
+                    PinDirection::Output,
+                    "Color",
+                    "rgba",
+                    col_rgba,
+                    PinShape::Circle,
+                    true,
+                    false,
+                ),
             ],
         });
 
@@ -427,9 +617,39 @@ impl MockGraph {
             has_error: false,
             is_reroute: false,
             inputs: vec![
-                make_pin(1031, 103, PinDirection::Input, "Base Color", "rgba", col_rgba, PinShape::Circle, true, false),
-                make_pin(1032, 103, PinDirection::Input, "Roughness", "float", col_float, PinShape::Circle, true, true),
-                make_pin(1033, 103, PinDirection::Input, "Coat 0.20", "float", col_float, PinShape::Circle, false, true),
+                make_pin(
+                    1031,
+                    103,
+                    PinDirection::Input,
+                    "Base Color",
+                    "rgba",
+                    col_rgba,
+                    PinShape::Circle,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    1032,
+                    103,
+                    PinDirection::Input,
+                    "Roughness",
+                    "float",
+                    col_float,
+                    PinShape::Circle,
+                    true,
+                    true,
+                ),
+                make_pin(
+                    1033,
+                    103,
+                    PinDirection::Input,
+                    "Coat 0.20",
+                    "float",
+                    col_float,
+                    PinShape::Circle,
+                    false,
+                    true,
+                ),
             ],
             outputs: vec![make_pin(
                 1034,
@@ -566,9 +786,17 @@ impl MockGraph {
             dimmed: false,
             has_error: false,
             is_reroute: false,
-            inputs: vec![
-                make_pin(2011, 201, PinDirection::Input, "Size X 10.0", "float", col_field, PinShape::Diamond, false, true),
-            ],
+            inputs: vec![make_pin(
+                2011,
+                201,
+                PinDirection::Input,
+                "Size X 10.0",
+                "float",
+                col_field,
+                PinShape::Diamond,
+                false,
+                true,
+            )],
             outputs: vec![make_pin(
                 2012,
                 201,
@@ -596,12 +824,52 @@ impl MockGraph {
             has_error: false,
             is_reroute: false,
             inputs: vec![
-                make_pin(2021, 202, PinDirection::Input, "Mesh", "geometry", col_geo, PinShape::Square, true, false),
-                make_pin(2022, 202, PinDirection::Input, "Density 12.0", "float", col_field, PinShape::Diamond, false, true),
+                make_pin(
+                    2021,
+                    202,
+                    PinDirection::Input,
+                    "Mesh",
+                    "geometry",
+                    col_geo,
+                    PinShape::Square,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    2022,
+                    202,
+                    PinDirection::Input,
+                    "Density 12.0",
+                    "float",
+                    col_field,
+                    PinShape::Diamond,
+                    false,
+                    true,
+                ),
             ],
             outputs: vec![
-                make_pin(2023, 202, PinDirection::Output, "Points", "geometry", col_geo, PinShape::Square, true, false),
-                make_pin(2024, 202, PinDirection::Output, "Rotation", "field_vec3", col_field, PinShape::Diamond, true, false),
+                make_pin(
+                    2023,
+                    202,
+                    PinDirection::Output,
+                    "Points",
+                    "geometry",
+                    col_geo,
+                    PinShape::Square,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    2024,
+                    202,
+                    PinDirection::Output,
+                    "Rotation",
+                    "field_vec3",
+                    col_field,
+                    PinShape::Diamond,
+                    true,
+                    false,
+                ),
             ],
         });
 
@@ -619,8 +887,28 @@ impl MockGraph {
             has_error: false,
             is_reroute: false,
             inputs: vec![
-                make_pin(2031, 203, PinDirection::Input, "Points", "geometry", col_geo, PinShape::Square, true, false),
-                make_pin(2032, 203, PinDirection::Input, "Rotation", "field_vec3", col_field, PinShape::Diamond, true, false),
+                make_pin(
+                    2031,
+                    203,
+                    PinDirection::Input,
+                    "Points",
+                    "geometry",
+                    col_geo,
+                    PinShape::Square,
+                    true,
+                    false,
+                ),
+                make_pin(
+                    2032,
+                    203,
+                    PinDirection::Input,
+                    "Rotation",
+                    "field_vec3",
+                    col_field,
+                    PinShape::Diamond,
+                    true,
+                    false,
+                ),
             ],
             outputs: vec![make_pin(
                 2033,
@@ -778,12 +1066,52 @@ impl MockGraph {
                 has_error: i % 97 == 13,
                 is_reroute: false,
                 inputs: vec![
-                    make_pin(base_pin + 1, n_id, PinDirection::Input, "In A", "data", color, PinShape::Circle, true, false),
-                    make_pin(base_pin + 2, n_id, PinDirection::Input, "In B", "float", palette[(i + 1) % palette.len()], PinShape::Diamond, true, true),
+                    make_pin(
+                        base_pin + 1,
+                        n_id,
+                        PinDirection::Input,
+                        "In A",
+                        "data",
+                        color,
+                        PinShape::Circle,
+                        true,
+                        false,
+                    ),
+                    make_pin(
+                        base_pin + 2,
+                        n_id,
+                        PinDirection::Input,
+                        "In B",
+                        "float",
+                        palette[(i + 1) % palette.len()],
+                        PinShape::Diamond,
+                        true,
+                        true,
+                    ),
                 ],
                 outputs: vec![
-                    make_pin(base_pin + 3, n_id, PinDirection::Output, "Out A", "data", color, PinShape::Circle, true, false),
-                    make_pin(base_pin + 4, n_id, PinDirection::Output, "Out B", "float", palette[(i + 1) % palette.len()], PinShape::Diamond, true, false),
+                    make_pin(
+                        base_pin + 3,
+                        n_id,
+                        PinDirection::Output,
+                        "Out A",
+                        "data",
+                        color,
+                        PinShape::Circle,
+                        true,
+                        false,
+                    ),
+                    make_pin(
+                        base_pin + 4,
+                        n_id,
+                        PinDirection::Output,
+                        "Out B",
+                        "float",
+                        palette[(i + 1) % palette.len()],
+                        PinShape::Diamond,
+                        true,
+                        false,
+                    ),
                 ],
             });
         }
@@ -911,7 +1239,8 @@ impl MockGraph {
 
     /// Toggles dimmed state on unselected nodes and wires for state contrast testing.
     pub fn set_dim_unselected(&mut self, enabled: bool) {
-        let any_selected = self.nodes.iter().any(|n| n.selected) || self.wires.iter().any(|w| w.selected);
+        let any_selected =
+            self.nodes.iter().any(|n| n.selected) || self.wires.iter().any(|w| w.selected);
         let dim_active = enabled && any_selected;
         let mut changed = false;
         for n in &mut self.nodes {
@@ -940,21 +1269,27 @@ impl MockGraph {
             let header_h = 34.0;
             let row_gap = 26.0;
             for (idx, pin) in node.inputs.iter().enumerate() {
-                let pos = pin.local_offset.map(|o| node.position + o).unwrap_or_else(|| {
-                    Vec2::new(
-                        node.position.x + 8.0,
-                        node.position.y + header_h + 18.0 + idx as f32 * row_gap,
-                    )
-                });
+                let pos = pin
+                    .local_offset
+                    .map(|o| node.position + o)
+                    .unwrap_or_else(|| {
+                        Vec2::new(
+                            node.position.x + 8.0,
+                            node.position.y + header_h + 18.0 + idx as f32 * row_gap,
+                        )
+                    });
                 map.insert(pin.key, pos);
             }
             for (idx, pin) in node.outputs.iter().enumerate() {
-                let pos = pin.local_offset.map(|o| node.position + o).unwrap_or_else(|| {
-                    Vec2::new(
-                        node.position.x + node.size.x - 8.0,
-                        node.position.y + header_h + 18.0 + idx as f32 * row_gap,
-                    )
-                });
+                let pos = pin
+                    .local_offset
+                    .map(|o| node.position + o)
+                    .unwrap_or_else(|| {
+                        Vec2::new(
+                            node.position.x + node.size.x - 8.0,
+                            node.position.y + header_h + 18.0 + idx as f32 * row_gap,
+                        )
+                    });
                 map.insert(pin.key, pos);
             }
         }
@@ -1038,7 +1373,12 @@ impl MockGraph {
 
     fn find_pin(&self, key: PinKey) -> Option<&GraphPinView> {
         for n in &self.nodes {
-            if let Some(p) = n.inputs.iter().chain(n.outputs.iter()).find(|p| p.key == key) {
+            if let Some(p) = n
+                .inputs
+                .iter()
+                .chain(n.outputs.iter())
+                .find(|p| p.key == key)
+            {
                 return Some(p);
             }
         }

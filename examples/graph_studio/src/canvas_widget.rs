@@ -137,8 +137,14 @@ impl StudioCanvasOverlay {
         let header_h = 28.0_f32;
         let total_h = header_h + popup.templates.len() as f32 * (row_h + 5.0) + 10.0;
         let origin = Vec2::new(
-            popup.screen_pos.x.clamp(12.0, (viewport_size.x - popup_w - 12.0).max(12.0)),
-            popup.screen_pos.y.clamp(12.0, (viewport_size.y - total_h - 12.0).max(12.0)),
+            popup
+                .screen_pos
+                .x
+                .clamp(12.0, (viewport_size.x - popup_w - 12.0).max(12.0)),
+            popup
+                .screen_pos
+                .y
+                .clamp(12.0, (viewport_size.y - total_h - 12.0).max(12.0)),
         );
         popup
             .templates
@@ -166,8 +172,14 @@ impl StudioCanvasOverlay {
         let header_h = 30.0_f32;
         let total_h = header_h + popup.candidates.len() as f32 * (row_h + 6.0) + 10.0;
         let origin = Vec2::new(
-            popup.screen_pos.x.clamp(12.0, (viewport_size.x - popup_w - 12.0).max(12.0)),
-            popup.screen_pos.y.clamp(12.0, (viewport_size.y - total_h - 12.0).max(12.0)),
+            popup
+                .screen_pos
+                .x
+                .clamp(12.0, (viewport_size.x - popup_w - 12.0).max(12.0)),
+            popup
+                .screen_pos
+                .y
+                .clamp(12.0, (viewport_size.y - total_h - 12.0).max(12.0)),
         );
         popup
             .candidates
@@ -230,7 +242,12 @@ impl StudioCanvasWidget {
         Color32::from_rgba_unmultiplied(r, g, b, next_a)
     }
 
-    fn paint_label(&self, renderer: &mut Renderer, origin_offset: Vec2, label: &ProjectedGraphLabel) {
+    fn paint_label(
+        &self,
+        renderer: &mut Renderer,
+        origin_offset: Vec2,
+        label: &ProjectedGraphLabel,
+    ) {
         if label.opacity <= 0.01 || label.lines.is_empty() {
             return;
         }
@@ -246,7 +263,10 @@ impl StudioCanvasWidget {
         let raster_px = if is_alpha8 {
             eff_px.round().clamp(8.0, 48.0)
         } else {
-            let lod = renderer.zoom_text_lod(base_px, label.scale_factor.log2().round().exp2().clamp(0.5, 4.0));
+            let lod = renderer.zoom_text_lod(
+                base_px,
+                label.scale_factor.log2().round().exp2().clamp(0.5, 4.0),
+            );
             (base_px * lod).clamp(10.0, 48.0)
         };
 
@@ -254,7 +274,9 @@ impl StudioCanvasWidget {
             if line.is_empty() {
                 continue;
             }
-            let approx_w = line.chars().count() as f32 * eff_px * if label.opentype_tnum { 0.60 } else { 0.54 };
+            let approx_w = line.chars().count() as f32
+                * eff_px
+                * if label.opentype_tnum { 0.60 } else { 0.54 };
             let x = if label.right_aligned {
                 origin_offset.x + label.screen_origin.x - approx_w
             } else {
@@ -305,15 +327,28 @@ impl StudioCanvasWidget {
             "Text Zoom Compare · Zoom {:.2}x · Active {:?}{} · Shapes:{} Hits:{}",
             cmp.zoom,
             cmp.active_mode,
-            if cmp.settled_alpha8 { " (Settled ALPHA8)" } else { "" },
+            if cmp.settled_alpha8 {
+                " (Settled ALPHA8)"
+            } else {
+                ""
+            },
             cmp.shape_invocations,
             cmp.cache_hits
         );
-        renderer.draw_text(min + Vec2::new(14.0, 10.0), &header, title_col, 12.5, Some(card_w - 28.0));
+        renderer.draw_text(
+            min + Vec2::new(14.0, 10.0),
+            &header,
+            title_col,
+            12.5,
+            Some(card_w - 28.0),
+        );
 
         let mid_x = min.x + card_w * 0.5;
         renderer.draw_polyline(
-            &[Vec2::new(mid_x, min.y + 34.0), Vec2::new(mid_x, rect.max.y - 12.0)],
+            &[
+                Vec2::new(mid_x, min.y + 34.0),
+                Vec2::new(mid_x, rect.max.y - 12.0),
+            ],
             StrokeStyle::new(divider_col, 1.0),
             false,
         );
@@ -428,12 +463,8 @@ impl StudioCanvasWidget {
                 self.bounds.min + btn.rect_local.min,
                 self.bounds.min + btn.rect_local.max,
             );
-            let fill = Color32::from_rgba_unmultiplied(
-                cand.color.r(),
-                cand.color.g(),
-                cand.color.b(),
-                48,
-            );
+            let fill =
+                Color32::from_rgba_unmultiplied(cand.color.r(), cand.color.g(), cand.color.b(), 48);
             renderer.draw_rounded_rect(
                 r,
                 CornerRadii::uniform(7.0),
@@ -463,8 +494,16 @@ impl Widget for StudioCanvasWidget {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let size = LayoutConstraints::loose(Vec2::new(
-            if max_size.x.is_finite() { max_size.x.max(0.0) } else { 320.0 },
-            if max_size.y.is_finite() { max_size.y.max(0.0) } else { 240.0 },
+            if max_size.x.is_finite() {
+                max_size.x.max(0.0)
+            } else {
+                320.0
+            },
+            if max_size.y.is_finite() {
+                max_size.y.max(0.0)
+            } else {
+                240.0
+            },
         ))
         .constrain(max_size);
         self.arrange(Rect::from_min_max(origin, origin + size));
@@ -487,7 +526,8 @@ impl Widget for StudioCanvasWidget {
 
         // 2. Crisp node header color bars (aligned to GPU node top edges & NodeHeaderStyle).
         for hdr in &self.overlay.node_headers {
-            let rect = Rect::from_min_max(origin + hdr.screen_rect.min, origin + hdr.screen_rect.max);
+            let rect =
+                Rect::from_min_max(origin + hdr.screen_rect.min, origin + hdr.screen_rect.max);
             let r = hdr.corner_radius;
             match hdr.style {
                 NodeHeaderStyle::ColorBar => {
@@ -520,7 +560,10 @@ impl Widget for StudioCanvasWidget {
                     let line_y = rect.max.y;
                     let line_col = Self::color_with_opacity(hdr.color, hdr.opacity * 0.9);
                     renderer.draw_polyline(
-                        &[Vec2::new(rect.min.x + 6.0, line_y), Vec2::new(rect.max.x - 6.0, line_y)],
+                        &[
+                            Vec2::new(rect.min.x + 6.0, line_y),
+                            Vec2::new(rect.max.x - 6.0, line_y),
+                        ],
                         StrokeStyle::new(line_col, 2.0),
                         false,
                     );
@@ -567,12 +610,7 @@ impl Widget for StudioCanvasWidget {
             let pos = origin + badge.screen_pos;
             let w = (badge.label.len() as f32 * 7.2 + 16.0).max(58.0);
             let pill = Rect::from_min_max(pos, pos + Vec2::new(w, 20.0));
-            renderer.draw_rounded_rect(
-                pill,
-                CornerRadii::uniform(6.0),
-                Some(badge.color),
-                None,
-            );
+            renderer.draw_rounded_rect(pill, CornerRadii::uniform(6.0), Some(badge.color), None);
             renderer.draw_text(
                 pos + Vec2::new(8.0, 4.0),
                 &badge.label,
@@ -584,11 +622,8 @@ impl Widget for StudioCanvasWidget {
 
         // 5. Interactive wire drag preview curve.
         if let Some(preview) = &self.overlay.wire_preview {
-            let [p0, p1, p2, p3] = wire_span_control_points(
-                preview.start_screen,
-                preview.end_screen,
-                preview.tension,
-            );
+            let [p0, p1, p2, p3] =
+                wire_span_control_points(preview.start_screen, preview.end_screen, preview.tension);
             let pts: Vec<Vec2> = (0..=24)
                 .map(|i| {
                     let t = i as f32 / 24.0;
@@ -608,12 +643,16 @@ impl Widget for StudioCanvasWidget {
         if let Some(pf) = &self.overlay.pin_field {
             let c = origin + pf.screen_pos;
             let fill = Self::color_with_opacity(pf.color, (pf.intensity * 0.28).clamp(0.06, 0.35));
-            let stroke = Self::color_with_opacity(pf.color, (0.45 + pf.intensity * 0.55).clamp(0.4, 1.0));
+            let stroke =
+                Self::color_with_opacity(pf.color, (0.45 + pf.intensity * 0.55).clamp(0.4, 1.0));
             renderer.draw_circle(
                 c,
                 pf.radius_px.max(8.0),
                 Some(fill),
-                Some(StrokeStyle::new(stroke, if pf.is_repulsion { 2.0 } else { 1.6 })),
+                Some(StrokeStyle::new(
+                    stroke,
+                    if pf.is_repulsion { 2.0 } else { 1.6 },
+                )),
             );
         }
 
@@ -624,7 +663,10 @@ impl Widget for StudioCanvasWidget {
                 mr,
                 CornerRadii::uniform(4.0),
                 Some(Color32::from_rgba_unmultiplied(64, 152, 255, 36)),
-                Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(92, 184, 255, 220), 1.3)),
+                Some(StrokeStyle::new(
+                    Color32::from_rgba_unmultiplied(92, 184, 255, 220),
+                    1.3,
+                )),
             );
         }
 
@@ -696,7 +738,10 @@ impl Widget for StudioCanvasWidget {
                 origin + center_local,
                 radius,
                 Some(Color32::from_rgba_unmultiplied(92, 184, 255, 28)),
-                Some(StrokeStyle::new(Color32::from_rgba_unmultiplied(92, 184, 255, 160), 1.4)),
+                Some(StrokeStyle::new(
+                    Color32::from_rgba_unmultiplied(92, 184, 255, 160),
+                    1.4,
+                )),
             );
         }
         if let Some((finger, reticle)) = self.overlay.tablet_finger_and_reticle {
@@ -738,7 +783,13 @@ impl Widget for StudioCanvasWidget {
                 Some(Color32::from_rgba_unmultiplied(18, 22, 30, 238)),
                 Some(StrokeStyle::new(border_col, 1.3)),
             );
-            renderer.draw_text(b_min + Vec2::new(10.0, 5.0), &text, Color32::white(), 11.5, None);
+            renderer.draw_text(
+                b_min + Vec2::new(10.0, 5.0),
+                &text,
+                Color32::white(),
+                11.5,
+                None,
+            );
         }
 
         // 7. Tablet Port Picker Popup (large clickable buttons).
@@ -751,9 +802,13 @@ impl Widget for StudioCanvasWidget {
             self.paint_text_compare_card(renderer, cmp);
         }
 
-        // 9. Subtle scene banner (top-left of canvas).
+        // 9. 顶部场景提示条（按中英文宽度分别估算，确保单行不换行）。
         if let Some(banner) = &self.overlay.page_banner {
-            let bw = (banner.chars().count() as f32 * 6.8 + 24.0).min(self.bounds.size().x - 32.0);
+            let text_w: f32 = banner
+                .chars()
+                .map(|ch| if ch.is_ascii() { 6.6 } else { 12.2 })
+                .sum();
+            let bw = (text_w + 24.0).min((self.bounds.size().x - 28.0).max(160.0));
             let b_min = origin + Vec2::new(14.0, 12.0);
             let rect = Rect::from_min_max(b_min, b_min + Vec2::new(bw, 26.0));
             let (bg, fg) = if self.overlay.dark_theme {
@@ -768,7 +823,13 @@ impl Widget for StudioCanvasWidget {
                 )
             };
             renderer.draw_rounded_rect(rect, CornerRadii::uniform(6.0), Some(bg), None);
-            renderer.draw_text(b_min + Vec2::new(12.0, 6.0), banner, fg, 11.5, Some(bw - 20.0));
+            renderer.draw_text(
+                b_min + Vec2::new(12.0, 6.0),
+                banner,
+                fg,
+                11.5,
+                Some(bw - 20.0),
+            );
         }
 
         // 9b. Compact corner HUD badge (bottom-right of canvas: FPS, Zoom, Segs, VRAM, Dirty).

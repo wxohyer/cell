@@ -4259,3 +4259,74 @@ fn exclusive_navigation_and_inspector_share_space_and_retire_together() {
     workbench.set_exclusive_body(None);
     assert_eq!(workbench.visible_exclusive_regions().count(), 0);
 }
+
+#[test]
+fn scene_routes_command_center_hover_and_click_to_workbench_action() {
+    let workbench = workbench();
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let position = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            (workbench.title_bar.command_bounds().min + workbench.title_bar.command_bounds().max)
+                * 0.5
+        })
+        .unwrap();
+
+    let hover = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(hover.cursor_icon, Some(CursorIcon::Pointer));
+    assert!(
+        scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Workbench>()
+                    .unwrap()
+                    .title_bar
+                    .has_hovered_command_center()
+            })
+            .unwrap()
+    );
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let frame = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(frame.actions.iter().any(|action| {
+        action.source == id
+            && action.kind == UiActionKind::Activated
+            && action.value == UiActionValue::Text("command-center".to_owned())
+    }));
+}

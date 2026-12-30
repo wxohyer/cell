@@ -83,7 +83,7 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
     .into_iter()
     .map(str::to_owned)
     .collect();
-    workbench_descriptor.actions = [UiActionKind::Resized, UiActionKind::ViewChanged].to_vec();
+    workbench_descriptor.actions = [UiActionKind::Activated, UiActionKind::Resized, UiActionKind::ViewChanged].to_vec();
     workbench_descriptor.style_properties = [
         "title-bar-height",
         "title-bar-leading-inset",
@@ -129,6 +129,7 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
     registry.register_composite_descriptor(workbench_descriptor, |context, element, style| {
         let mut activity = None;
         let mut title_bar = None;
+        let mut command_center_text = None;
         let mut bottom_bar = None;
         let mut primary = None;
         let mut editor = None;
@@ -199,6 +200,12 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
                 bar.set_trailing(trailing);
                 if !controls.is_empty() {
                     bar.set_control_placements(controls);
+                }
+                if let Some(text) = child.attribute("command-center") {
+                    command_center_text = Some(text.to_owned());
+                }
+                if let Some(shortcut) = child.attribute("command-shortcut") {
+                    bar.set_command_shortcut((!shortcut.is_empty()).then(|| shortcut.to_owned()));
                 }
                 title_bar = Some(bar);
                 continue;
@@ -285,6 +292,9 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         );
         if let Some(title_bar) = title_bar {
             workbench.set_title_bar(title_bar);
+        }
+        if let Some(text) = command_center_text {
+            workbench.chrome_mut().command_center_text = text;
         }
         if let Some(bottom_bar) = bottom_bar {
             workbench.set_bottom_bar(bottom_bar);

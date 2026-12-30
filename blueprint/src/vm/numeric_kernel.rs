@@ -8,7 +8,7 @@
 //! - 严格遵守每切片 `slice_steps` 公平抢占（支持在单样本内部任意基本块挂起续跑）与累计总步数预算。
 
 use super::chunk::{BytecodeModule, CompiledChunk, EffectBitset};
-use super::exec_fast::{cast_value_in, checked_f64, eval_math_binary, eval_math_unary, read_f64};
+use super::exec_fast::{cast_value_in, cast_vm_val_to_i64, checked_f64, eval_math_binary, eval_math_unary, read_f64};
 use super::opcode::{MathBinaryOp, MathUnaryOp, Opcode, decode_compare_mode};
 use super::value::VmVal;
 use crate::{
@@ -79,6 +79,7 @@ enum F64OpKind {
     Clamp,
     Lerp,
     NearlyEq,
+    EnsureFinite,
     Cmp(CompareMode),
     NotBool,
     XorBool,
@@ -275,15 +276,18 @@ impl UnboxedF64Plan {
                 }
                 Opcode::EnsureFiniteF64 => {
                     let src = alias[instr.b as usize];
-                    // 固定参数与每次样本入口已校验有限的 x 直接别名消除；其余结果亦已由算子保证有限。
-                    if single_write && (is_const[src as usize] || src == x_slot) {
+                    let src_is_local = (src as usize) >= local_base
+                        && (src as usize) < local_base + chunk.local_defaults.len();
+                    let src_immutable =
+                        !src_is_local && (is_const[src as usize] || src == x_slot);
+                    // 仅当源寄存器为不可变常量或每次样本入口已校验有限的 x 时才能别名消除，
+                    // 否则保留 EnsureFinite 运行时校验，避免可变局部变量覆写或非有限值泄漏。
+                    if single_write && src_immutable {
                         alias[dst as usize] = src;
                         is_const[dst as usize] = is_const[src as usize];
-                    } else if single_write {
-                        alias[dst as usize] = src;
                     } else {
                         ops.push(F64Op {
-                            kind: F64OpKind::Move,
+                            kind: F64OpKind::EnsureFinite,
                             dst,
                             a: src,
                             b: 0,
@@ -294,7 +298,13 @@ impl UnboxedF64Plan {
                 }
                 Opcode::Move => {
                     let src = alias[instr.b as usize];
-                    if single_write {
+                    let src_is_local = (src as usize) >= local_base
+                        && (src as usize) < local_base + chunk.local_defaults.len();
+                    let src_immutable = !src_is_local
+                        && (is_const[src as usize]
+                            || src == x_slot
+                            || write_counts[src as usize] <= 1);
+                    if single_write && src_immutable {
                         alias[dst as usize] = src;
                         is_const[dst as usize] = is_const[src as usize];
                     } else {
@@ -532,14 +542,14 @@ impl UnboxedF64Plan {
                         }
                         let v = regs[op.a as usize] / r;
                         if !v.is_finite() {
-                            return Err((op.src_pc, "runtime number is not finite".into()));
+                            return Err((op.src_pc, "nonfinite division".into()));
                         }
                         v
                     }
                     F64OpKind::Rem => {
                         let r = regs[op.b as usize];
                         if r == 0.0 {
-                            return Err((op.src_pc, "数学表达式取模除数不能为 0".into()));
+                            return Err((op.src_pc, "数学表达式取模除数为 0".into()));
                         }
                         checked_f64(regs[op.a as usize] % r).map_err(|e| (op.src_pc, e))?
                     }
@@ -598,6 +608,16 @@ impl UnboxedF64Plan {
                         } else {
                             0.0
                         }
+                    }
+                    F64OpKind::EnsureFinite => {
+                        let v = regs[op.a as usize];
+                        if !v.is_finite() {
+                            return Err((
+                                op.src_pc,
+                                "数学表达式输入包含非有限数值（NaN 或无穷大）".into(),
+                            ));
+                        }
+                        v
                     }
                     F64OpKind::Cmp(mode) => {
                         let l = regs[op.a as usize];
@@ -1103,14 +1123,8 @@ impl NumericKernel {
                     self.value_stack[base + instr.a as usize] = VmVal::Float(v);
                 }
                 Opcode::CastF64ToI64 => {
-                    let v = match &self.value_stack[base + instr.b as usize] {
-                        VmVal::Float(f) if f.is_finite() => *f as i64,
-                        VmVal::Int(i) => *i,
-                        _ => {
-                            self.frames[frame_idx].pc = cur_pc;
-                            return Err("runtime value conversion is incompatible".into());
-                        }
-                    };
+                    let v = cast_vm_val_to_i64(&self.value_stack[base + instr.b as usize])
+                        .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
                     self.value_stack[base + instr.a as usize] = VmVal::Int(v);
                 }
                 Opcode::CastToBool => {
@@ -1280,7 +1294,7 @@ impl NumericKernel {
                     let v = l / r;
                     if !v.is_finite() {
                         self.frames[frame_idx].pc = cur_pc;
-                        return Err("runtime number is not finite".into());
+                        return Err("nonfinite division".into());
                     }
                     self.value_stack[base + instr.a as usize] = VmVal::Float(v);
                 }
@@ -1291,7 +1305,7 @@ impl NumericKernel {
                         .inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
                     if r == 0.0 {
                         self.frames[frame_idx].pc = cur_pc;
-                        return Err("数学表达式取模除数不能为 0".into());
+                        return Err("数学表达式取模除数为 0".into());
                     }
                     let v =
                         checked_f64(l % r).inspect_err(|_| self.frames[frame_idx].pc = cur_pc)?;
@@ -1898,5 +1912,125 @@ impl NumericKernel {
             self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::chunk::{CompiledChunk, DebugTable};
+    use crate::vm::opcode::Instr;
+    use blueprint_definition::{ExportId, GraphId, PortId};
+
+    fn make_chunk(
+        code: Vec<Instr>,
+        reg_count: u16,
+        local_base: u16,
+        local_count: usize,
+        consts: Vec<VmVal>,
+    ) -> CompiledChunk {
+        let x_port = PortId::from_bytes([1; 16]).unwrap();
+        let y_port = PortId::from_bytes([2; 16]).unwrap();
+        let graph_id = GraphId::from_bytes([3; 16]).unwrap();
+        CompiledChunk {
+            graph_id,
+            entry_key: EntryKey::Function(ExportId::from_bytes([4; 16]).unwrap()),
+            code: code.into_boxed_slice(),
+            consts: consts.into_boxed_slice(),
+            types: Box::new([]),
+            ternary_descs: Box::new([]),
+            switch_ints: Box::new([]),
+            switch_strs: Box::new([]),
+            seq_conts: Box::new([]),
+            for_conts: Box::new([]),
+            fn_calls: Box::new([]),
+            vars: Box::new([]),
+            format_texts: Box::new([]),
+            math_exprs: Box::new([]),
+            stateful_flows: Box::new([]),
+            delays: Box::new([]),
+            timelines: Box::new([]),
+            bindings: Box::new([]),
+            host_ops: Box::new([]),
+            events: Box::new([]),
+            messages: Box::new([]),
+            collections: Box::new([]),
+            for_eaches: Box::new([]),
+            public_props: Box::new([]),
+            public_subs: Box::new([]),
+            public_calls: Box::new([]),
+            lib_calls: Box::new([]),
+            traps: Box::new([]),
+            inputs: vec![(x_port, ValueType::Float)].into_boxed_slice(),
+            outputs: vec![(y_port, ValueType::Float)].into_boxed_slice(),
+            local_base,
+            local_defaults: vec![VmVal::Float(0.0); local_count].into_boxed_slice(),
+            reg_count,
+            effect_slot_count: 0,
+            pure_context: true,
+            is_function: true,
+            frame_retained_bytes: 0,
+            demand_regions: Box::new([]),
+            pc_to_node: Box::new([]),
+            debug: DebugTable::default(),
+        }
+    }
+
+    #[test]
+    fn unboxed_plan_does_not_alias_mutable_local() {
+        // r0 = x, r1 = const 1.0, r2 = temp (single write), r3 = temp (single write),
+        // r4 = result (single write), r5 = local L0 (written twice)
+        let code = vec![
+            Instr::charge_block(5),
+            Instr::ab(Opcode::LoadConst, 1, 0),
+            Instr::ab(Opcode::SetLocal, 5, 0),      // L0 = x
+            Instr::ab(Opcode::Move, 2, 5),          // t2 = L0 (MUST snapshot, not alias r5)
+            Instr::abc(Opcode::AddF64, 3, 0, 1),    // t3 = x + 1
+            Instr::ab(Opcode::SetLocal, 5, 3),      // L0 = x + 1
+            Instr::abc(Opcode::AddF64, 4, 2, 5),    // out = t2 + L0 == 2*x + 1
+            Instr::ab(Opcode::Return, 4, 1),
+        ];
+        let chunk = make_chunk(code, 6, 5, 1, vec![VmVal::Float(1.0)]);
+        let init_stack = vec![VmVal::None; 6];
+        let mut plan = UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None)
+            .expect("plan should build");
+        let mut rem = 100u32;
+        let mut cons = 0u32;
+        let mut tot = 0u64;
+        let mut out = Vec::new();
+        plan.eval_batch(&[3.0, 10.0], 0, &mut rem, &mut cons, &mut tot, &mut |s| out.push(s.y))
+            .expect("eval_batch should succeed");
+        assert_eq!(out, vec![7.0, 21.0]);
+    }
+
+    #[test]
+    fn unboxed_plan_preserves_ensure_finite_for_computed_value() {
+        // r0 = x, r1 = x + x (flags=0 allows Inf), r2 = EnsureFiniteF64(r1)
+        let code = vec![
+            Instr::charge_block(3),
+            Instr::abc(Opcode::AddF64, 1, 0, 0),
+            Instr::ab(Opcode::EnsureFiniteF64, 2, 1),
+            Instr::ab(Opcode::Return, 2, 1),
+        ];
+        let chunk = make_chunk(code, 3, 3, 0, vec![]);
+        let init_stack = vec![VmVal::None; 3];
+        let mut plan = UnboxedF64Plan::try_build(&chunk, &init_stack, 0, 0, None)
+            .expect("plan should build");
+        let mut rem = 100u32;
+        let mut cons = 0u32;
+        let mut tot = 0u64;
+        let err = plan
+            .eval_batch(&[1e308], 0, &mut rem, &mut cons, &mut tot, &mut |_| {})
+            .expect_err("Inf must be rejected by EnsureFiniteF64");
+        assert!(err.1.contains("非有限"), "unexpected error: {}", err.1);
+    }
+
+    #[test]
+    fn cast_vm_val_to_i64_aligns_bool_and_rejects_nonfinite() {
+        assert_eq!(cast_vm_val_to_i64(&VmVal::Bool(true)).unwrap(), 1);
+        assert_eq!(cast_vm_val_to_i64(&VmVal::Bool(false)).unwrap(), 0);
+        assert_eq!(cast_vm_val_to_i64(&VmVal::Float(3.9)).unwrap(), 3);
+        assert!(cast_vm_val_to_i64(&VmVal::Float(f64::NAN)).is_err());
+        assert!(cast_vm_val_to_i64(&VmVal::Float(f64::INFINITY)).is_err());
     }
 }

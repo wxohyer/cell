@@ -1102,11 +1102,9 @@ impl<'a> ChunkCompiler<'a> {
                     // 不纯 CallFunction 仅保护 CallFn 之前的前置纯序言，避免提交后 epoch 变更误重放；
                     // 纯 CallFunction 保护到 CallFn 之后一格，支持子帧内 epoch 变更回退重算。
                     let tail_trim = if *purity == FunctionPurity::Pure {
-                        if self.effect_slots.contains_key(&node.id) {
-                            1
-                        } else {
-                            0
-                        }
+                        // demand_region 为闭区间 `pc <= end_pc`，不得越界覆盖下一节点首指令。
+                        // 有 effect_slot 时 `cur_pc - 1` 正好落在 MarkEffectReady 上；无槽位时停在 CallFn 本身。
+                        1
                     } else if self.effect_slots.contains_key(&node.id) {
                         2
                     } else {

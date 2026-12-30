@@ -697,12 +697,7 @@ impl FastVm {
                 }
 
                 Opcode::CastF64ToI64 => {
-                    let v = match self.value_stack[base + instr.b as usize] {
-                        VmVal::Int(i) => i,
-                        VmVal::Float(f) => f as i64,
-                        VmVal::Bool(b) => i64::from(b),
-                        _ => return Err("runtime value conversion is incompatible".into()),
-                    };
+                    let v = cast_vm_val_to_i64(&self.value_stack[base + instr.b as usize])?;
                     self.value_stack[base + instr.a as usize] = VmVal::Int(v);
                 }
 
@@ -1967,6 +1962,16 @@ pub(super) fn read_f64(val: &VmVal) -> Result<f64, String> {
         VmVal::Float(f) => Ok(*f),
         VmVal::Int(i) => Ok(*i as f64),
         _ => Err("expected numeric operand".into()),
+    }
+}
+
+#[inline]
+pub(super) fn cast_vm_val_to_i64(val: &VmVal) -> Result<i64, String> {
+    match val {
+        VmVal::Int(i) => Ok(*i),
+        VmVal::Float(f) if f.is_finite() => Ok(*f as i64),
+        VmVal::Bool(b) => Ok(i64::from(*b)),
+        _ => Err("runtime value conversion is incompatible".into()),
     }
 }
 

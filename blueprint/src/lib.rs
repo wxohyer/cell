@@ -39,6 +39,7 @@ pub use prepared_program::MAX_PREPARED_SCRATCH_BYTES;
 mod run_support;
 pub use run_support::{MAX_BYTES_PROCESSING, MAX_SYNC_INITIALIZATION_WORK};
 mod value_compute;
+pub(crate) mod vm;
 pub use prepared_program::{MAX_PREPARED_INDEX_BYTES, PreparedProgram, PreparedProgramCost};
 
 #[cfg(test)]

@@ -17,7 +17,6 @@ pub struct ScreenMessage {
     pub key: Option<String>,
 }
 
-
 /// Cumulative logical reservation with capacity/allocator slack, not exact RSS.
 pub(crate) fn private_rows_bytes<T>(count: usize, text: usize) -> Result<usize, String> {
     std::mem::size_of::<T>()
@@ -151,6 +150,40 @@ impl RunBudget {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .map(|_| ())
             .map_err(|_| "execution step budget exhausted".into())
+    }
+    /// 从全局步数预算中一次性租借最多 `max` 步供热循环本地扣减，消灭每步原子 CAS。
+    /// 若已取消则返回取消错误；若 `max > 0` 且剩余步数为 0 则返回步数耗尽错误。
+    #[allow(dead_code)]
+    pub(crate) fn lease_steps(&self, max: u32) -> Result<u32, String> {
+        if self.inner.cancelled.load(Ordering::Relaxed) {
+            return Err("execution cancelled".into());
+        }
+        if max == 0 {
+            return Ok(0);
+        }
+        let max_usize = max as usize;
+        let mut leased = 0usize;
+        self.inner
+            .steps
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |avail| {
+                if avail == 0 {
+                    return None;
+                }
+                let take = avail.min(max_usize);
+                leased = take;
+                Some(avail - take)
+            })
+            .map_err(|_| "execution step budget exhausted".to_owned())?;
+        Ok(leased as u32)
+    }
+    /// 将热循环退出/挂起时未消耗完的本地步数归还给全局步数预算。
+    #[allow(dead_code)]
+    pub(crate) fn refund_steps(&self, unused: u32) {
+        if unused > 0 {
+            self.inner
+                .steps
+                .fetch_add(unused as usize, Ordering::Relaxed);
+        }
     }
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), String> {
         self.inner

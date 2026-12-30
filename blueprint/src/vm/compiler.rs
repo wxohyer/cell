@@ -573,7 +573,7 @@ impl<'a> ChunkCompiler<'a> {
             {
                 // 保留 `u16::MAX` 作为“无 Effect 槽位”哨兵，禁止与真实槽位号碰撞。
                 if self.effect_slots.len() >= u16::MAX as usize {
-                    return Err(Bail::unsupported("compiler"));
+                    return Err(Bail::overflow("effect_slots_u16"));
                 }
                 let slot = self.effect_slots.len() as u16;
                 self.effect_slots.insert((*id).clone(), slot);

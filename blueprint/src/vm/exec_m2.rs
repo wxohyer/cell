@@ -504,16 +504,16 @@ impl FastVm {
         self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
 
         if let Some(generation) = push_wait {
-            self.cont_stack.push(VmCont::TimelineWait {
+            self.push_cont_checked(VmCont::TimelineWait {
                 desc_idx,
                 generation,
                 sample_at,
                 phase: 0,
-            });
+            })?;
             // 逆序压入事件轨道触发 PC，使 Update 完成后按正序逐一触发事件引脚。
             for pin in crossed_pins.iter().rev() {
                 if let Some((_, ev_pc)) = desc.event_pcs.iter().find(|(p, _)| p == pin) {
-                    self.cont_stack.push(VmCont::Jump(*ev_pc));
+                    self.push_cont_checked(VmCont::Jump(*ev_pc))?;
                 }
             }
         }
@@ -567,12 +567,12 @@ impl FastVm {
         drop(host_state);
 
         if at_end {
-            self.cont_stack.push(VmCont::TimelineAdvance {
+            self.push_cont_checked(VmCont::TimelineAdvance {
                 desc_idx,
                 generation,
                 sample_at,
                 step: None,
-            });
+            })?;
             return Ok(None);
         }
 
@@ -681,15 +681,15 @@ impl FastVm {
         self.write_timeline_samples(desc, base, next_time, forward);
         self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
 
-        self.cont_stack.push(VmCont::TimelineWait {
+        self.push_cont_checked(VmCont::TimelineWait {
             desc_idx,
             generation,
             sample_at,
             phase: step.map_or(0, |s| s.next_phase),
-        });
+        })?;
         for pin in crossed.iter().rev() {
             if let Some((_, ev_pc)) = desc.event_pcs.iter().find(|(p, _)| p == pin) {
-                self.cont_stack.push(VmCont::Jump(*ev_pc));
+                self.push_cont_checked(VmCont::Jump(*ev_pc))?;
             }
         }
         Ok(Some(desc.update_pc as usize))
@@ -735,12 +735,12 @@ impl FastVm {
                 if !alive {
                     return Ok(Some(M2Flow::EndBranch));
                 }
-                self.cont_stack.push(VmCont::TimelineAdvance {
+                self.push_cont_checked(VmCont::TimelineAdvance {
                     desc_idx,
                     generation,
                     sample_at: path.deadline,
                     step: Some(step),
-                });
+                })?;
                 desc.fallthrough_pc
             }
         };
@@ -1462,7 +1462,7 @@ impl FastVm {
         }
 
         // 将遍历状态压入续体栈，并立即调度第 0 号元素的子帧。
-        self.cont_stack.push(VmCont::ForEach {
+        self.push_cont_checked(VmCont::ForEach {
             array,
             body_entry: desc.body_entry,
             body_chunk: desc.body_chunk,
@@ -1470,7 +1470,7 @@ impl FastVm {
             count_reg: desc.count_reg,
             effect_slot: desc.effect_slot,
             completed_pc: desc.completed_pc,
-        });
+        })?;
         // 返回父帧后应落在 common_end_pc（触发 EndBranch 继续弹出 ForEach 续体推进下个元素）。
         let parent_resume_pc = self.module.chunk(chunk_idx).code.len().saturating_sub(1) as u32;
         self.frames[frame_idx].pc = parent_resume_pc;

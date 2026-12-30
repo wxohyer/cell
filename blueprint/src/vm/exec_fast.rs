@@ -553,6 +553,12 @@ impl FastVm {
         }
     }
 
+    /// 在 `limits.retained_bytes` 上限内安全压入续体栈（避免深嵌套续体绕过内存预算）。
+    #[inline]
+    pub(super) fn push_cont_checked(&mut self, cont: VmCont) -> Result<(), String> {
+        push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, cont)
+    }
+
     /// 仅在报错时查冷表还原 `SourceLocation`。
     pub(super) fn populate_fault_source(&mut self) {
         if let Some(frame) = self.frames.last() {
@@ -609,7 +615,8 @@ impl FastVm {
                 Opcode::ChargeBlock => {
                     // 在基本块与循环回边周期性响应取消与宿主安全点，避免大 slice_steps 下迟迟无法中断。
                     if self.budget.is_cancelled() {
-                        pc -= 1;
+                        // populate_fault_source() 会执行 `frame.pc.saturating_sub(1)`，
+                        // 此处保留已自增后的 `pc` 才能准确命中当前 ChargeBlock 所属节点。
                         return Err("execution cancelled".into());
                     }
                     if host.safe_point_required() {
@@ -1224,7 +1231,7 @@ impl FastVm {
                 Opcode::PushSeqCont => {
                     let desc = &chunk.seq_conts[instr.a as usize];
                     for &next_pc in desc.remaining_pcs.iter().rev() {
-                        self.cont_stack.push(VmCont::Jump(next_pc));
+                        push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, VmCont::Jump(next_pc))?;
                     }
                 }
 
@@ -1241,7 +1248,7 @@ impl FastVm {
                     if first > last {
                         pc = desc.completed_pc as usize;
                     } else {
-                        self.cont_stack.push(VmCont::For {
+                        push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, VmCont::For {
                             loop_id: desc.loop_id,
                             idx_reg: desc.first_reg,
                             last_reg: desc.last_reg,
@@ -1249,7 +1256,7 @@ impl FastVm {
                             body_pc: desc.body_pc,
                             completed_pc: desc.completed_pc,
                             broken: false,
-                        });
+                        })?;
                         pc = desc.body_pc as usize;
                     }
                 }
@@ -1275,7 +1282,7 @@ impl FastVm {
                         .unwrap_or(false);
                     if cond {
                         let head_pc = instr.jump_target();
-                        self.cont_stack.push(VmCont::While { head_pc });
+                        push_cont_with_limit(&mut self.cont_stack, self.limits.retained_bytes, VmCont::While { head_pc })?;
                     }
                 }
 
@@ -1966,6 +1973,23 @@ pub(super) fn read_f64(val: &VmVal) -> Result<f64, String> {
 }
 
 #[inline]
+#[inline]
+pub(super) fn push_cont_with_limit(
+    cont_stack: &mut Vec<VmCont>,
+    retained_limit: usize,
+    cont: VmCont,
+) -> Result<(), String> {
+    let cont_bytes = cont_stack
+        .len()
+        .saturating_add(1)
+        .saturating_mul(std::mem::size_of::<VmCont>());
+    if cont_bytes > retained_limit {
+        return Err("execution retained memory budget exhausted".into());
+    }
+    cont_stack.push(cont);
+    Ok(())
+}
+
 pub(super) fn cast_vm_val_to_i64(val: &VmVal) -> Result<i64, String> {
     match val {
         VmVal::Int(i) => Ok(*i),

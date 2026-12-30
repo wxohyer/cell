@@ -2351,7 +2351,7 @@ impl GraphStudioApp {
                             self.sync_all_inspector_controls();
                         }
                         "cam-preset-default" => {
-                            self.interaction_tokens.camera = graph_canvas::CameraPhysicsConfig::default();
+                            self.interaction_tokens.camera = InteractionTokens::default().camera;
                             self.last_drag_test_note = "预设: 默认手感".into();
                             self.sync_subsystems_from_tokens();
                             self.sync_all_inspector_controls();

@@ -1,5 +1,7 @@
-use eui::{EventState, WidgetExt, WidgetUpdate};
+use eui::{EventState, Renderer, WidgetExt, WidgetUpdate};
+use math::Color32;
 
+use super::types::splitter_handle_centers;
 use super::*;
 
 impl Workbench {
@@ -56,13 +58,13 @@ impl Workbench {
         // An independently selected panel has no active activity yet. Clear only the
         // stale highlight before the real activity handles input, so choosing the same
         // old item selects its page instead of emitting a misleading collapse intent.
-        self.activity_bar
+        if let Some(activity) = self
+            .activity_bar
             .as_mut()
-            .unwrap()
-            .as_any_mut()
-            .downcast_mut::<ActivityBar>()
-            .unwrap()
-            .set_active_key(None);
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<ActivityBar>())
+        {
+            activity.set_active_key(None);
+        }
         self.remember_activity_selection();
     }
 
@@ -308,7 +310,7 @@ impl Workbench {
                 let key = match index {
                     1 => "exclusive-panel",
                     2 => "exclusive-secondary-side-bar",
-                    _ => unreachable!("exclusive layout control index"),
+                    _ => return output,
                 };
                 output.actions.push(
                     UiAction::new(self.id, UiActionKind::ViewChanged)
@@ -336,7 +338,7 @@ impl Workbench {
                         self.layout_state.secondary_side_bar_visible,
                     )
                 }
-                _ => unreachable!("layout control index"),
+                _ => return output,
             };
             output.layout_requested = true;
             output.actions.push(
@@ -347,5 +349,20 @@ impl Workbench {
             self.layout_dirty = true;
         }
         output
+    }
+
+    pub(super) fn render_splitter_handle(
+        &self,
+        renderer: &mut Renderer,
+        splitter: &WorkbenchSplitter,
+        color: Color32,
+    ) {
+        for center in splitter_handle_centers(splitter.visual, splitter.cursor) {
+            renderer.draw_rect(
+                Rect::from_center_size(center, Vec2::splat(2.0)),
+                Some(color),
+                None,
+            );
+        }
     }
 }

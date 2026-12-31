@@ -466,11 +466,13 @@ impl Workbench {
         else {
             return false;
         };
-        let page_identity = self
+        let Some(page_identity) = self
             .side_bar_host(source)
             .and_then(|host| host.pages().get(source_index))
             .cloned()
-            .expect("source page index was resolved from this host");
+        else {
+            return false;
+        };
         if !page_identity.movable {
             return false;
         }

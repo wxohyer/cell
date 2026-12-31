@@ -107,11 +107,13 @@ pub use view_navigation::{
 pub use view_switcher::{ViewSwitcher, ViewSwitcherLayer};
 pub use viewport_tools::ViewportTools;
 pub use workbench::{
-    Workbench, WorkbenchChrome, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchRegion,
-    WorkbenchSide, WorkbenchStyle, WorkbenchStylePatch,
+    Workbench, WorkbenchChrome, WorkbenchKeyChord, WorkbenchKeymap, WorkbenchLayoutState,
+    WorkbenchPanelPosition, WorkbenchRegion, WorkbenchShortcut, WorkbenchSide,
+    WorkbenchSplitterStyle, WorkbenchStyle, WorkbenchStylePatch,
 };
 pub use workbench_bar::{
-    WorkbenchBottomBar, WorkbenchBottomBarStyle, WorkbenchTitleBar, WorkbenchTitleBarStyle,
+    StatusBarAlignment, StatusBarItem, WorkbenchBottomBar, WorkbenchBottomBarStyle,
+    WorkbenchTitleBar, WorkbenchTitleBarStyle,
 };
 
 pub use plot::{

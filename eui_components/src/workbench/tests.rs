@@ -1849,6 +1849,7 @@ fn side_bar_drag_ghost_is_painted_after_splitter_chrome() {
         .visual;
     let center = (splitter.min + splitter.max) * 0.5;
     workbench.hovered_splitter = Some(SplitterKind::Secondary);
+    workbench.splitter_hover_highlighted = Some(SplitterKind::Secondary);
     workbench.side_bar_drag = Some(SideBarPageDrag {
         source: SideBarSlot::Secondary,
         source_container: None,
@@ -1958,10 +1959,32 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         }
     }
 
-    // Idle sashes stay clean (no grip dots), matching VS Code.
+    // 默认 Dots 样式绘制三点手柄。
     let handle_color = workbench.style().text;
-    let hover_color = workbench.style().splitter_hover;
+    let expected_centers: Vec<_> = workbench
+        .splitters
+        .iter()
+        .flat_map(|splitter| splitter_handle_centers(splitter.visual, splitter.cursor))
+        .collect();
     let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    let dots_mesh = renderer.into_mesh();
+    assert!(expected_centers.iter().all(|center| {
+        dots_mesh.vertices.iter().any(|vertex| {
+            vertex.color == handle_color
+                && (vertex.pos.x - center.x).abs() <= 1.0
+                && (vertex.pos.y - center.y).abs() <= 1.0
+                && vertex.clip_min.x <= center.x
+                && vertex.clip_min.y <= center.y
+                && vertex.clip_max.x >= center.x
+                && vertex.clip_max.y >= center.y
+        })
+    }));
+
+    // Line 样式下 idle 无圆点，悬停高亮时绘制居中的 1px 高亮线。
+    workbench.style.splitter_style = WorkbenchSplitterStyle::Line;
+    let hover_color = workbench.style().splitter_hover;
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
     let idle_mesh = renderer.into_mesh();
@@ -1975,8 +1998,7 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         vertex.color == handle_color && rect_contains(primary_sash, vertex.pos)
     }));
 
-    // Hovering a sash draws a crisp centered 2px accent indicator inside the 4px gutter.
-    workbench.hovered_splitter = Some(SplitterKind::Primary);
+    workbench.splitter_hover_highlighted = Some(SplitterKind::Primary);
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
     let hover_mesh = renderer.into_mesh();
@@ -1989,7 +2011,7 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
     assert!(!accent_xs.is_empty());
     let min_x = accent_xs.iter().copied().fold(f32::INFINITY, f32::min);
     let max_x = accent_xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    assert!((max_x - min_x - 2.0).abs() <= 0.1);
+    assert!((max_x - min_x - 1.0).abs() <= 0.1);
 }
 
 #[test]
@@ -4632,4 +4654,88 @@ fn secondary_side_bar_tab_drag_shows_caret_dims_source_suppresses_noop_and_cance
             );
         })
         .unwrap();
+}
+
+#[test]
+fn splitter_hover_delay_and_double_click_reset() {
+    let mut wb = workbench();
+    wb.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+    let default_primary = WorkbenchLayoutState::default().primary_side_bar_size;
+    wb.set_splitter_size(SplitterKind::Primary, default_primary + 80.0);
+    wb.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+    let sash = wb
+        .splitters
+        .iter()
+        .find(|s| s.kind == SplitterKind::Primary)
+        .unwrap()
+        .visual;
+    let center = (sash.min + sash.max) * 0.5;
+    let mut ptr = PointerEvent {
+        kind: PointerEventKind::Move,
+        position: center,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    };
+    wb.update_splitters(ptr);
+    assert_eq!(wb.hovered_splitter, Some(SplitterKind::Primary));
+    assert_eq!(wb.splitter_hover_highlighted, None);
+    let after = web_time::Instant::now() + web_time::Duration::from_millis(300);
+    assert!(wb.advance_splitter_hover(after));
+    assert_eq!(wb.splitter_hover_highlighted, Some(SplitterKind::Primary));
+
+    // Double-click resets the primary side bar back to its default size.
+    ptr.kind = PointerEventKind::Down;
+    ptr.pressed = true;
+    wb.update_splitters(ptr);
+    let reset_update = wb.update_splitters(ptr);
+    assert!(reset_update.layout_requested);
+    assert_eq!(wb.layout_state().primary_side_bar_size, default_primary);
+}
+
+#[test]
+fn workbench_shortcuts_toggle_regions_and_escape_restores_maximized() {
+    let mut wb = workbench();
+    let initial_primary = wb.layout_state().primary_side_bar_visible;
+    let initial_panel = wb.layout_state().panel_visible;
+    let initial_secondary = wb.layout_state().secondary_side_bar_visible;
+
+    wb.handle_key_chord(WorkbenchKeyChord::primary('b'));
+    assert_eq!(wb.layout_state().primary_side_bar_visible, !initial_primary);
+
+    wb.handle_key_chord(WorkbenchKeyChord::primary('j'));
+    assert_eq!(wb.layout_state().panel_visible, !initial_panel);
+
+    wb.handle_key_chord(WorkbenchKeyChord::primary_alt('b'));
+    assert_eq!(wb.layout_state().secondary_side_bar_visible, !initial_secondary);
+
+    wb.set_secondary_side_bar_maximized(true);
+    assert!(wb.layout_state().secondary_side_bar_maximized);
+    wb.handle_shortcut(WorkbenchShortcut::Escape);
+    assert!(!wb.layout_state().secondary_side_bar_maximized);
+
+    wb.set_keymap(WorkbenchKeymap::disabled());
+    let before = wb.layout_state().primary_side_bar_visible;
+    wb.handle_key_chord(WorkbenchKeyChord::primary('b'));
+    assert_eq!(wb.layout_state().primary_side_bar_visible, before);
+}
+
+#[test]
+fn status_bar_structured_items_collapse_lowest_priority_when_narrow() {
+    let mut bar = WorkbenchBottomBar::new();
+    bar.set_items(vec![
+        crate::StatusBarItem::new("branch", "main", crate::StatusBarAlignment::Left).with_priority(100),
+        crate::StatusBarItem::new("warnings", "0 warnings", crate::StatusBarAlignment::Left).with_priority(10),
+        crate::StatusBarItem::new("encoding", "UTF-8", crate::StatusBarAlignment::Right)
+            .with_priority(80)
+            .with_tooltip("Select Encoding")
+            .with_action("encoding.pick"),
+    ]);
+    let wide = bar.layout_items(Vec2::ZERO, 600.0, 22.0);
+    assert_eq!(wide.len(), 3);
+    let narrow = bar.layout_items(Vec2::ZERO, 120.0, 22.0);
+    let ids: Vec<_> = narrow.iter().map(|(id, _)| id.as_str()).collect();
+    assert!(ids.contains(&"branch"));
+    assert!(!ids.contains(&"warnings"));
 }

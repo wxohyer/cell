@@ -1,6 +1,10 @@
 use eui::{PointerEvent, PointerEventKind, WidgetUpdate};
 
+use web_time::{Duration, Instant};
+
 use super::*;
+
+const SPLITTER_DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(400);
 
 impl Workbench {
     pub(super) fn normalize_layout_state(&mut self) {
@@ -387,14 +391,56 @@ impl Workbench {
     }
 
     pub(super) fn refresh_splitter_hover(&mut self) {
+        let now = Instant::now();
         let hovered = self
             .splitter_pointer
             .and_then(|position| self.splitter_at(position))
             .map(|splitter| splitter.kind);
         if self.hovered_splitter != hovered {
             self.hovered_splitter = hovered;
+            match hovered {
+                Some(kind) if self.splitter_hover_delay.is_zero() => {
+                    self.splitter_hover_started = None;
+                    self.splitter_hover_highlighted = Some(kind);
+                }
+                Some(kind) => {
+                    self.splitter_hover_started = Some((kind, now));
+                    self.splitter_hover_highlighted = None;
+                }
+                None => {
+                    self.splitter_hover_started = None;
+                    self.splitter_hover_highlighted = None;
+                }
+            }
             self.dirty = true;
+        } else if hovered.is_some() {
+            self.advance_splitter_hover(now);
         }
+    }
+
+    /// Promotes a pending hovered splitter to highlighted once `splitter_hover_delay` elapses.
+    pub fn advance_splitter_hover(&mut self, now: Instant) -> bool {
+        let Some((kind, started)) = self.splitter_hover_started else {
+            return false;
+        };
+        if now.duration_since(started) >= self.splitter_hover_delay {
+            self.splitter_hover_started = None;
+            self.splitter_hover_highlighted = Some(kind);
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    /// Resets a splitter's region to its default size from `WorkbenchLayoutState::default()`.
+    pub(super) fn reset_splitter_size(&mut self, kind: SplitterKind) -> bool {
+        let defaults = WorkbenchLayoutState::default();
+        let target = match kind {
+            SplitterKind::Primary => defaults.primary_side_bar_size,
+            SplitterKind::Secondary => defaults.secondary_side_bar_size,
+            SplitterKind::Panel => defaults.panel_size,
+        };
+        self.set_splitter_size(kind, target)
     }
 
     pub(super) fn clear_splitter_hover(&mut self) {
@@ -417,6 +463,32 @@ impl Workbench {
             Down => {
                 if let Some(splitter) = self.splitter_at(pointer.position) {
                     let kind = splitter.kind;
+                    let now = Instant::now();
+                    if self
+                        .last_splitter_click
+                        .is_some_and(|(prev, at)| {
+                            prev == kind
+                                && now.duration_since(at) <= SPLITTER_DOUBLE_CLICK_WINDOW
+                        })
+                    {
+                        self.last_splitter_click = None;
+                        self.dragging_splitter = None;
+                        self.reset_splitter_size(kind);
+                        self.layout_dirty = true;
+                        self.dirty = true;
+                        output.layout_requested = true;
+                        let key = match kind {
+                            SplitterKind::Primary => "primary-side-bar",
+                            SplitterKind::Secondary => "secondary-side-bar",
+                            SplitterKind::Panel => "panel",
+                        };
+                        output.actions.push(
+                            UiAction::new(self.id, UiActionKind::Resized)
+                                .with_value(UiActionValue::Text(format!("{key}:reset"))),
+                        );
+                        return output;
+                    }
+                    self.last_splitter_click = Some((kind, now));
                     let effective = match kind {
                         SplitterKind::Primary => self.geometry.primary_side_bar.width(),
                         SplitterKind::Secondary => self.geometry.secondary_side_bar.width(),
@@ -445,6 +517,9 @@ impl Workbench {
                 } else if let Some(drag) = self.dragging_splitter {
                     let released = pointer.kind == Up;
                     let next = self.dragged_size(drag, pointer.position - drag.pointer_start);
+                    if pointer.position != drag.pointer_start {
+                        self.last_splitter_click = None;
+                    }
                     if pointer.position != drag.pointer_start
                         || drag.was_collapsed
                         || !self.splitter_region_visible(drag.kind)

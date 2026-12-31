@@ -418,6 +418,28 @@ fn registered_factory_builds_a_configurable_workbench() {
 }
 
 #[test]
+fn declarative_workbench_parses_secondary_side_bar_maximized() {
+    let mut registry = WidgetFactoryRegistry::new();
+    register_declarative_factories(&mut registry).unwrap();
+    let document = UiDocument::parse(
+        r#"
+        <Workbench id="workbench" secondary-side-bar-maximized="true">
+          <PrimarySideBar><Label text="Primary"/></PrimarySideBar>
+          <EditorArea><Label text="Editor"/></EditorArea>
+          <SecondarySideBar><Label text="Secondary"/></SecondarySideBar>
+          <PanelRegion><Label text="Panel"/></PanelRegion>
+        </Workbench>
+        "#,
+    )
+    .unwrap();
+    let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+    let root = output.take_root();
+    let workbench = root.as_any().downcast_ref::<Workbench>().unwrap();
+    assert!(workbench.layout_state().secondary_side_bar_maximized);
+    assert!(workbench.layout_state().secondary_side_bar_visible);
+}
+
+#[test]
 fn declared_title_bar_controls_follow_placement_and_omit_unlisted_targets() {
     use math::Vec2;
 

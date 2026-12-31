@@ -1,3 +1,4 @@
+use super::WorkbenchSplitterStyle;
 use eui::OverlayWidget;
 use eui::widgets::widget::text_measure::active_font_measurement_stamp;
 use eui::{
@@ -91,10 +92,9 @@ impl Widget for Workbench {
             let content =
                 Rect::from_min_max(origin + Vec2::new(0., title_height), origin + max_size);
             let runtime = self.arrange_exclusive_content(content);
-            self.exclusive_body
-                .as_mut()
-                .unwrap()
-                .layout(runtime.min, runtime.size());
+            if let Some(body) = self.exclusive_body.as_mut() {
+                body.layout(runtime.min, runtime.size());
+            }
             return;
         }
         let font = active_font_measurement_stamp();
@@ -231,7 +231,9 @@ impl Widget for Workbench {
                         self.style.side_bar_background
                     };
                     renderer.draw_rect(bounds, Some(color), None);
-                    renderer.render_widget(self.exclusive_auxiliary_widget(region));
+                    if let Some(widget) = self.exclusive_auxiliary_widget(region) {
+                        renderer.render_widget(widget);
+                    }
                 }
             }
             renderer.render_widget(&self.title_bar);
@@ -344,46 +346,58 @@ impl Widget for Workbench {
                 );
             }
         }
-        // VS Code-style sashes: clean invisible gutter when idle (no dots),
-        // crisp centered 2px accent bar on hover or active drag.
+        // 按 splitter_style 绘制分割条：Line 为极简悬停/拖拽 1px 高亮线，Dots 为默认三点手柄。
         for splitter in &self.splitters {
             let active = self
                 .dragging_splitter
                 .is_some_and(|drag| drag.kind == splitter.kind);
-            let hovered = self.hovered_splitter == Some(splitter.kind);
+            let hovered = self.splitter_hover_highlighted == Some(splitter.kind);
             if splitter.collapsed && !active && !hovered {
                 continue;
             }
-            if active || hovered {
-                let color = if active {
-                    self.style.splitter_active
-                } else {
-                    self.style.splitter_hover
-                };
-                if !splitter.collapsed {
-                    renderer.draw_rect(splitter.visual, Some(self.style.background), None);
+            match self.style.splitter_style {
+                WorkbenchSplitterStyle::Line => {
+                    if !splitter.collapsed {
+                        renderer.draw_rect(splitter.visual, Some(self.style.background), None);
+                    }
+                    if active || hovered {
+                        let color = if active {
+                            self.style.splitter_active
+                        } else {
+                            self.style.splitter_hover
+                        };
+                        let bar = match splitter.cursor {
+                            CursorIcon::NsResize => {
+                                let cy = (splitter.visual.min.y + splitter.visual.max.y) * 0.5;
+                                Rect::from_min_max(
+                                    Vec2::new(splitter.visual.min.x, cy - 0.5),
+                                    Vec2::new(splitter.visual.max.x, cy + 0.5),
+                                )
+                            }
+                            _ => {
+                                let cx = (splitter.visual.min.x + splitter.visual.max.x) * 0.5;
+                                Rect::from_min_max(
+                                    Vec2::new(cx - 0.5, splitter.visual.min.y),
+                                    Vec2::new(cx + 0.5, splitter.visual.max.y),
+                                )
+                            }
+                        };
+                        renderer.draw_rect(bar, Some(color), None);
+                    }
                 }
-                let bar = match splitter.cursor {
-                    CursorIcon::NsResize => {
-                        let thickness = 2.0_f32.min(splitter.visual.height()).max(1.0);
-                        let cy = (splitter.visual.min.y + splitter.visual.max.y) * 0.5;
-                        Rect::from_min_max(
-                            Vec2::new(splitter.visual.min.x, cy - thickness * 0.5),
-                            Vec2::new(splitter.visual.max.x, cy + thickness * 0.5),
-                        )
+                WorkbenchSplitterStyle::Dots => {
+                    let color = if active {
+                        self.style.splitter_active
+                    } else if hovered {
+                        self.style.splitter_hover
+                    } else {
+                        self.style.background
+                    };
+                    renderer.draw_rect(splitter.visual, Some(color), None);
+                    if !splitter.collapsed {
+                        self.render_splitter_handle(renderer, splitter, self.style.text);
                     }
-                    _ => {
-                        let thickness = 2.0_f32.min(splitter.visual.width()).max(1.0);
-                        let cx = (splitter.visual.min.x + splitter.visual.max.x) * 0.5;
-                        Rect::from_min_max(
-                            Vec2::new(cx - thickness * 0.5, splitter.visual.min.y),
-                            Vec2::new(cx + thickness * 0.5, splitter.visual.max.y),
-                        )
-                    }
-                };
-                renderer.draw_rect(bar, Some(color), None);
-            } else {
-                renderer.draw_rect(splitter.visual, Some(self.style.background), None);
+                }
             }
         }
         if let Some(child) = &self.overlay {
@@ -406,9 +420,11 @@ impl Widget for Workbench {
         }
         if let UiEventKind::Key(key) = &event.kind
             && key.key == UiKey::Escape
-            && self.cancel_side_bar_drag()
+            && self.keymap.escape_enabled
+            && self.handle_escape_cascade()
         {
             ctx.release_pointer();
+            ctx.request_layout();
             ctx.request_paint();
             ctx.stop_propagation();
             return;
@@ -865,7 +881,7 @@ impl eui::BoundedSemanticsWidget for Workbench {
         Some(match self.bounded_child_slot(index)? {
             Title => &self.title_bar,
             Exclusive => self.exclusive_body.as_deref()?,
-            Auxiliary(region) => self.exclusive_auxiliary_widget(region),
+            Auxiliary(region) => self.exclusive_auxiliary_widget(region)?,
             Activity => self.activity_bar.as_deref()?,
             Primary => self.primary_side_bar.as_ref(),
             Editor => self.editor.as_ref(),
@@ -881,7 +897,7 @@ impl eui::BoundedSemanticsWidget for Workbench {
         Some(match self.bounded_child_slot(index)? {
             Title => &mut self.title_bar,
             Exclusive => self.exclusive_body.as_mut()?.as_mut(),
-            Auxiliary(region) => self.exclusive_auxiliary_widget_mut(region),
+            Auxiliary(region) => self.exclusive_auxiliary_widget_mut(region)?,
             Activity => self.activity_bar.as_mut()?.as_mut(),
             Primary => self.primary_side_bar.as_mut(),
             Editor => self.editor.as_mut(),

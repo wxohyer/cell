@@ -54,9 +54,12 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
                 context.build_widget(&pane.children[0])?,
             ));
         }
-        let right = panes.pop().unwrap();
-        let center = panes.pop().unwrap();
-        let left = panes.pop().unwrap();
+        let Ok([left, center, right]) = <[WorkspacePane; 3]>::try_from(panes) else {
+            return Err(build_error(
+                element,
+                "EditorWorkspaceShell requires LeftPane, CenterPane, and RightPane",
+            ));
+        };
         let mut shell = EditorWorkspaceShell::new(left, center, right);
         shell.apply_style_patch(editor_workspace_patch(element, style)?);
         Ok(Box::new(shell))
@@ -72,6 +75,7 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         "secondary-visible",
         "panel-visible",
         "panel-maximized",
+        "secondary-side-bar-maximized",
         "status-bar-visible",
         "layout-controls-visible",
         "centered-layout",
@@ -357,6 +361,12 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
             state.panel_maximized,
             element,
             "panel-maximized",
+        )?;
+        state.secondary_side_bar_maximized = boolean(
+            element.attribute("secondary-side-bar-maximized"),
+            state.secondary_side_bar_maximized,
+            element,
+            "secondary-side-bar-maximized",
         )?;
         state.status_bar_visible = boolean(
             element.attribute("status-bar-visible"),

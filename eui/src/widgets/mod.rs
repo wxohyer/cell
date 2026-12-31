@@ -90,6 +90,7 @@ pub mod menu;
 pub mod message;
 pub mod modal;
 pub mod overlay;
+pub mod pagination;
 pub mod popconfirm;
 pub mod popover;
 mod pressable;
@@ -213,6 +214,7 @@ pub use overlay::{
     OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason, OverlayEntry, OverlayKind,
     OverlayLayer, OverlayManager, OverlayPointerPolicy,
 };
+pub use pagination::{Pagination, PaginationStyle};
 pub use popconfirm::{Popconfirm, PopconfirmStyle};
 pub use popover::{Popover, PopoverStyle};
 pub use progress_bar::{

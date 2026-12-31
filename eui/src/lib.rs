@@ -86,6 +86,10 @@ pub mod widgets;
 pub use widgets::gesture::{
     GestureConfig, LongPressTracker, current_gesture_config, with_gesture_config,
 };
+pub use widgets::drag_drop::{
+    DragEvent, DragSession, DragSessionState, DropZoneVisualState, FileDropZone, FileDropZoneStyle,
+};
+pub use widgets::pagination::{Pagination, PaginationStyle};
 
 pub use cell_graphics::paint_image::ExternalImageId;
 pub use cell_graphics::post_process::{

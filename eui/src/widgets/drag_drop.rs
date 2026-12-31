@@ -559,7 +559,12 @@ impl Widget for FileDropZone {
 
     fn widget_policy(&self) -> WidgetPolicy {
         WidgetPolicy {
-            focus_policy: FocusPolicy::Strong,
+            focus_policy: if self.enabled {
+                FocusPolicy::Strong
+            } else {
+                FocusPolicy::None
+            },
+            enabled: self.enabled,
             layout_support: LayoutSupport::Slot,
             ..WidgetPolicy::DEFAULT
         }

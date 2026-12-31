@@ -3,7 +3,7 @@
 //! Covers three distinct domains (Blueprint Flow, Shader Material Graph, Geometry Nodes)
 //! plus scalable stress-test graphs (`200` / `1000` / `5000` wires).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use graph_canvas::{
     ConnectDecision, GraphCommand, GraphCommentView, GraphDiagnosticBadge, GraphHostDelegate,
@@ -105,6 +105,22 @@ impl MockGraph {
         for (i, w) in self.wires.iter().enumerate() {
             if w.pulse_u.is_some() {
                 self.pulsing_wire_indices.push(i);
+            }
+        }
+    }
+
+    fn refresh_pin_connected_flags(&mut self) {
+        let mut connected_pins = HashSet::with_capacity(self.wires.len() * 2);
+        for w in &self.wires {
+            connected_pins.insert(w.from_pin);
+            connected_pins.insert(w.to_pin);
+        }
+        for node in &mut self.nodes {
+            for pin in &mut node.inputs {
+                pin.connected = connected_pins.contains(&pin.key);
+            }
+            for pin in &mut node.outputs {
+                pin.connected = connected_pins.contains(&pin.key);
             }
         }
     }
@@ -1854,12 +1870,14 @@ impl GraphHostDelegate for MockGraph {
                         reroutes: Vec::new(),
                     });
                     self.pulsing_wire_indices.push(new_idx);
+                    self.refresh_pin_connected_flags();
                     self.revision += 1;
                 }
             }
             GraphCommand::DisconnectWire(wire) => {
                 self.wires.retain(|w| w.key != wire);
                 self.rebuild_pulsing_index();
+                self.refresh_pin_connected_flags();
                 self.revision += 1;
             }
             GraphCommand::DeleteSelection { nodes, wires } => {
@@ -1870,6 +1888,7 @@ impl GraphHostDelegate for MockGraph {
                 });
                 self.nodes.retain(|n| !nodes.contains(&n.key));
                 self.rebuild_pulsing_index();
+                self.refresh_pin_connected_flags();
                 self.revision += 1;
             }
             GraphCommand::Select { nodes, wires } => {

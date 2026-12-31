@@ -1003,9 +1003,164 @@ impl WireGeometryCache {
         best.map(|(hit, _)| hit)
     }
 
+    /// Extracts the tessellated world-space polyline vertices of a cached wire.
+    pub fn wire_polyline_world(&self, wire: WireKey) -> Option<Vec<Vec2>> {
+        let &entry_idx = self.index_by_wire.get(&wire)?;
+        let entry = self.entries.get(entry_idx)?;
+        if entry.active_seg_count == 0 {
+            return None;
+        }
+        let p_start = entry.pool_range.start;
+        let segs = &self.pool_segments[p_start..p_start + entry.active_seg_count];
+        let mut pts = Vec::with_capacity(segs.len() + 1);
+        pts.push(Vec2::new(segs[0].a_pos[0], segs[0].a_pos[1]));
+        for seg in segs {
+            pts.push(Vec2::new(seg.b_pos[0], seg.b_pos[1]));
+        }
+        Some(pts)
+    }
+
     #[inline]
     pub fn stats(&self) -> WireCacheStats {
         self.stats
+    }
+}
+
+/// Duration (seconds) of the wire retraction animation after disconnection.
+pub const RETRACT_WIRE_DURATION_SECS: f32 = 0.5;
+/// Tail fade-out duration (seconds) at the end of a wire retraction animation.
+pub const RETRACT_WIRE_FADE_SECS: f32 = 0.2;
+/// Maximum number of simultaneous retracting wire animations kept alive.
+pub const MAX_RETRACTING_WIRES: usize = 16;
+
+/// Screen-space double-click endpoint deletion radius in pixels (scaled by camera zoom).
+///
+/// Mirrors Blueprint's endpoint hit zone: `38.5 * zoom` for data wires, `43.0 * zoom` for exec wires.
+#[inline]
+pub fn endpoint_delete_radius_px(is_exec: bool, zoom: f32) -> f32 {
+    let base = if is_exec { 43.0 } else { 38.5 };
+    base * zoom.max(0.05)
+}
+
+/// Trims `progress ∈ [0, 1]` of a polyline's cumulative arc length from either the start
+/// (`from_start == true`) or the end (`from_start == false`).
+pub fn trim_polyline_by_fraction(points: &[Vec2], progress: f32, from_start: bool) -> Vec<Vec2> {
+    if points.len() < 2 {
+        return Vec::new();
+    }
+    let p = progress.clamp(0.0, 1.0);
+    if p <= 1.0e-5 {
+        return points.to_vec();
+    }
+    if p >= 1.0 - 1.0e-5 {
+        return Vec::new();
+    }
+
+    let mut cum_len = Vec::with_capacity(points.len());
+    cum_len.push(0.0_f32);
+    let mut total_len = 0.0_f32;
+    for w in points.windows(2) {
+        total_len += (w[1] - w[0]).length();
+        cum_len.push(total_len);
+    }
+    if total_len <= 1.0e-5 {
+        return Vec::new();
+    }
+
+    if from_start {
+        let cut_dist = total_len * p;
+        let mut out = Vec::with_capacity(points.len());
+        for i in 0..(points.len() - 1) {
+            let d0 = cum_len[i];
+            let d1 = cum_len[i + 1];
+            if d1 < cut_dist {
+                continue;
+            }
+            if out.is_empty() {
+                let seg_len = (d1 - d0).max(1.0e-6);
+                let t = ((cut_dist - d0) / seg_len).clamp(0.0, 1.0);
+                out.push(points[i] + (points[i + 1] - points[i]) * t);
+            }
+            out.push(points[i + 1]);
+        }
+        out
+    } else {
+        let keep_dist = total_len * (1.0 - p);
+        let mut out = Vec::with_capacity(points.len());
+        out.push(points[0]);
+        for i in 0..(points.len() - 1) {
+            let d0 = cum_len[i];
+            let d1 = cum_len[i + 1];
+            if d1 <= keep_dist {
+                out.push(points[i + 1]);
+            } else {
+                let seg_len = (d1 - d0).max(1.0e-6);
+                let t = ((keep_dist - d0) / seg_len).clamp(0.0, 1.0);
+                out.push(points[i] + (points[i + 1] - points[i]) * t);
+                break;
+            }
+        }
+        out
+    }
+}
+
+/// Visual retraction animation state for a freshly disconnected wire.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RetractingWire {
+    pub points_world: Vec<Vec2>,
+    pub color: Color32,
+    pub is_exec: bool,
+    pub retract_from_start: bool,
+    pub elapsed: f32,
+    pub duration: f32,
+}
+
+impl RetractingWire {
+    pub fn new(
+        points_world: Vec<Vec2>,
+        color: Color32,
+        is_exec: bool,
+        retract_from_start: bool,
+    ) -> Self {
+        Self {
+            points_world,
+            color,
+            is_exec,
+            retract_from_start,
+            elapsed: 0.0,
+            duration: RETRACT_WIRE_DURATION_SECS,
+        }
+    }
+
+    /// Advances the animation by `dt` seconds and returns `true` once completed.
+    #[inline]
+    pub fn advance(&mut self, dt: f32) -> bool {
+        self.elapsed = (self.elapsed + dt.max(0.0)).min(self.duration);
+        self.elapsed >= self.duration
+    }
+
+    /// Normalized progress `∈ [0, 1]` with cubic ease-out feel.
+    #[inline]
+    pub fn progress(&self) -> f32 {
+        if self.duration <= 1.0e-5 {
+            return 1.0;
+        }
+        let t = (self.elapsed / self.duration).clamp(0.0, 1.0);
+        // Smooth ease-out curve for crisp wire snap-back.
+        1.0 - (1.0 - t).powi(2)
+    }
+
+    /// Opacity `∈ [0, 1]`, fading smoothly over the final [`RETRACT_WIRE_FADE_SECS`].
+    #[inline]
+    pub fn opacity(&self) -> f32 {
+        let remaining = (self.duration - self.elapsed).max(0.0);
+        let fade = RETRACT_WIRE_FADE_SECS.min(self.duration).max(1.0e-5);
+        (remaining / fade).clamp(0.0, 1.0)
+    }
+
+    /// Returns the currently remaining trimmed world-space polyline.
+    pub fn trimmed_points_world(&self) -> Vec<Vec2> {
+        trim_polyline_by_fraction(&self.points_world, self.progress(), self.retract_from_start)
     }
 }
 
@@ -1170,5 +1325,76 @@ mod tests {
                 .all(|s| (s.pulse_params[0] - 0.75).abs() < 1.0e-5),
             "orb_segments must carry updated pulse_u"
         );
+    }
+
+    #[test]
+    fn endpoint_delete_radius_scales_with_zoom_and_kind() {
+        assert!((endpoint_delete_radius_px(false, 1.0) - 38.5).abs() < 1.0e-4);
+        assert!((endpoint_delete_radius_px(true, 1.0) - 43.0).abs() < 1.0e-4);
+        assert!((endpoint_delete_radius_px(false, 2.0) - 77.0).abs() < 1.0e-4);
+        assert!((endpoint_delete_radius_px(true, 0.5) - 21.5).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn trim_polyline_and_retracting_wire_behave_as_expected() {
+        let pts = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(50.0, 0.0),
+            Vec2::new(100.0, 0.0),
+        ];
+
+        let from_start = trim_polyline_by_fraction(&pts, 0.25, true);
+        assert_eq!(from_start.len(), 3);
+        assert!((from_start[0].x - 25.0).abs() < 1.0e-3);
+        assert!((from_start[2].x - 100.0).abs() < 1.0e-3);
+
+        let from_end = trim_polyline_by_fraction(&pts, 0.25, false);
+        assert_eq!(from_end.len(), 3);
+        assert!((from_end[0].x - 0.0).abs() < 1.0e-3);
+        assert!((from_end[2].x - 75.0).abs() < 1.0e-3);
+
+        assert!(trim_polyline_by_fraction(&pts, 1.0, true).is_empty());
+
+        let mut rw = RetractingWire::new(pts.clone(), Color32::white(), false, true);
+        assert!((rw.opacity() - 1.0).abs() < 1.0e-4);
+        assert!(!rw.advance(0.25));
+        assert!(rw.progress() > 0.5);
+        assert!((rw.opacity() - 1.0).abs() < 1.0e-4);
+        let mid_pts = rw.trimmed_points_world();
+        assert!(mid_pts.len() >= 2 && mid_pts[0].x > 50.0);
+
+        // Advance into the final fade window (0.4s elapsed -> 0.1s remaining of 0.2s fade).
+        assert!(!rw.advance(0.15));
+        assert!((rw.opacity() - 0.5).abs() < 1.0e-3);
+        assert!(rw.advance(0.15));
+        assert!((rw.opacity() - 0.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn wire_polyline_world_returns_tessellated_vertices() {
+        let mut cache = WireGeometryCache::new();
+        let style = WireStyleTokens::dark();
+        let quality = WireQualityConfig::high();
+        let visible = Rect::from_min_max(Vec2::new(-50.0, -50.0), Vec2::new(600.0, 400.0));
+        let wires = vec![make_wire(7, 1, 2, None)];
+        let mut pins = HashMap::new();
+        pins.insert(PinKey(14), Vec2::new(10.0, 20.0));
+        pins.insert(PinKey(15), Vec2::new(260.0, 80.0));
+        let params = WireSyncParams {
+            visible_world: visible,
+            zoom: 1.0,
+            style: &style,
+            quality: &quality,
+            pointer_up_now: false,
+            now: Instant::now(),
+        };
+        cache.sync(&wires, &pins, &params);
+        let poly = cache
+            .wire_polyline_world(WireKey(7))
+            .expect("must extract world polyline");
+        assert!(poly.len() >= 3);
+        assert!((poly.first().unwrap().x - 10.0).abs() < 1.0e-3);
+        assert!((poly.last().unwrap().x - 260.0).abs() < 1.0e-3);
+        assert!(cache.wire_polyline_world(WireKey(999)).is_none());
     }
 }

@@ -52,6 +52,7 @@ pub use touch::{
     PortPickerCandidate, PortPickerPopup, TabletTouchConfig, TabletWireInteraction,
 };
 pub use wire_cache::{
+    MAX_RETRACTING_WIRES, RETRACT_WIRE_DURATION_SECS, RETRACT_WIRE_FADE_SECS, RetractingWire,
     WireCacheStats, WireGeometryCache, WireHit, WireRebuildTrigger, WireSyncParams,
-    wire_span_control_points,
+    endpoint_delete_radius_px, trim_polyline_by_fraction, wire_span_control_points,
 };

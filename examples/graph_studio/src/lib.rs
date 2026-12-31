@@ -24,12 +24,13 @@ use eui_components::{SideBarHost, Workbench, WorkbenchRegion, WorkbenchView, Wor
 use eui_winit::{EuiApplication, FrameOutput, FramePolicy, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
     ConnectDecision, GraphCamera, GraphCommand, GraphFrameTelemetry, GraphHostDelegate,
-    GraphViewModel, GridPattern, GridStyleTokens, InteractionTokens, NodeBatchParams,
-    NodeHeaderStyle, NodeKey, NodeLayoutCache, NodePinGpuBatch, NodePinInteractionState,
-    NodeStyleTokens, NullSlotWidgetBuilder, PerfToggleConfig, PinFieldCandidate, PinFieldFeedback,
-    PinFieldOutcome, PinKey, RerouteKey, ScrollPhase, StudioPreset, TabletWireInteraction,
-    TextProjectParams, WireGeometryCache, WireKey, WireQualityConfig, WireStyleTokens,
-    WireSyncParams, ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
+    GraphViewModel, GridPattern, GridStyleTokens, InteractionTokens, MAX_RETRACTING_WIRES,
+    NodeBatchParams, NodeHeaderStyle, NodeKey, NodeLayoutCache, NodePinGpuBatch,
+    NodePinInteractionState, NodeStyleTokens, NullSlotWidgetBuilder, PerfToggleConfig,
+    PinFieldCandidate, PinFieldFeedback, PinFieldOutcome, PinKey, RerouteKey, RetractingWire,
+    ScrollPhase, StudioPreset, TabletWireInteraction, TextProjectParams, WireGeometryCache,
+    WireKey, WireKind, WireQualityConfig, WireStyleTokens, WireSyncParams, ZoomDecoupledTextCache,
+    ZoomTextConfig, ZoomTextTrackMode, endpoint_delete_radius_px,
 };
 use input::{
     UiGesture, UiGesturePhase, UiInputCommand, UiInputEventKind, UiInputFrame, UiInputKey,
@@ -41,7 +42,8 @@ use web_time::{Duration, Instant};
 
 use crate::canvas_widget::{
     DiagnosticBadgeOverlay, NodeCreatePopup, NodeCreateTemplate, PinFieldOverlay,
-    StudioCanvasOverlay, StudioCanvasWidget, TextCompareOverlay, WirePreviewOverlay,
+    RetractingWireOverlay, StudioCanvasOverlay, StudioCanvasWidget, TextCompareOverlay,
+    WirePreviewOverlay,
 };
 use crate::declarative_shell::{
     MotionChoice, SCENES, ThemeChoice, build_declarative_workbench, resolve_theme, scene_by_key,
@@ -51,7 +53,7 @@ use crate::mock_graphs::{MockDomain, MockGraph};
 use crate::preset_io::{export_preset_json, import_preset_json, snapshot_preset};
 
 const TELEMETRY_REFRESH_INTERVAL: Duration = Duration::from_millis(250); // 4 Hz 状态栏节流
-const DOUBLE_CLICK_MAX_INTERVAL: Duration = Duration::from_millis(350);
+const DOUBLE_CLICK_MAX_INTERVAL: Duration = Duration::from_millis(450);
 const DOUBLE_CLICK_MAX_DIST_PX: f32 = 8.0;
 
 /// 画布测试场景类型。
@@ -118,6 +120,13 @@ enum ActiveCanvasGesture {
         source_pin: PinKey,
         source_color: Color32,
         current_local: Vec2,
+    },
+    DisconnectPin {
+        pin: PinKey,
+    },
+    DisconnectWire {
+        wire: WireKey,
+        press_local: Vec2,
     },
 }
 
@@ -261,6 +270,8 @@ pub struct GraphStudioApp {
     last_overlay_key: Option<OverlayCacheKey>,
     last_wire_click: Option<(WireKey, Vec2, Instant)>,
     last_pointer_local: Option<Vec2>,
+    retracting_wires: Vec<RetractingWire>,
+    disconnect_cursor: Option<Vec2>,
     /// 是否正处于显式 `UiGesture::Scroll` 手指滑动阶段。
     touchpad_scrolling: bool,
     /// 是否正处于显式 `UiGesture::ScrollMomentum` 系统惯性阶段（无 Started 默认走 Discrete）。
@@ -386,6 +397,8 @@ impl GraphStudioApp {
         self.active_pin_field = None;
         self.node_create_popup = None;
         self.hovered_wire = None;
+        self.retracting_wires.clear();
+        self.disconnect_cursor = None;
         self.interaction_rev = self.interaction_rev.wrapping_add(1);
         self.last_batch_key = None;
         self.last_overlay_key = None;
@@ -1458,6 +1471,105 @@ impl GraphStudioApp {
         ]
     }
 
+    /// 若非减弱动态模式，为即将断开的连线生成一段回缩淡出动画。
+    fn spawn_retracting_wire_for(&mut self, wire_key: WireKey, retract_from_start: bool) {
+        if self.motion_choice.resolved_preset(self.system_reduced_motion)
+            == eui::MotionPreset::Reduced
+        {
+            return;
+        }
+        let Some(wire) = self.graph.wires.iter().find(|w| w.key == wire_key) else {
+            return;
+        };
+        let points_world = self
+            .wire_cache
+            .wire_polyline_world(wire_key)
+            .unwrap_or_else(|| {
+                let pins = self.node_layout.world_pin_positions();
+                match (pins.get(&wire.from_pin), pins.get(&wire.to_pin)) {
+                    (Some(&a), Some(&b)) => vec![a, b],
+                    _ => Vec::new(),
+                }
+            });
+        if points_world.len() < 2 {
+            return;
+        }
+        if self.retracting_wires.len() >= MAX_RETRACTING_WIRES {
+            self.retracting_wires.remove(0);
+        }
+        self.retracting_wires.push(RetractingWire::new(
+            points_world,
+            wire.color,
+            wire.kind == WireKind::Exec,
+            retract_from_start,
+        ));
+        self.last_overlay_key = None;
+    }
+
+    /// 断开单条连线并触发回缩动画，同时清理悬停与 Reroute 选中状态。
+    fn disconnect_wire_with_animation(&mut self, wire_key: WireKey, retract_from_start: bool) {
+        self.spawn_retracting_wire_for(wire_key, retract_from_start);
+        self.graph.on_command(GraphCommand::DisconnectWire(wire_key));
+        if self.hovered_wire == Some(wire_key) {
+            self.hovered_wire = None;
+        }
+        if self.selected_reroute.is_some_and(|(w, _)| w == wire_key) {
+            self.selected_reroute = None;
+            self.interaction.active_reroute = None;
+        }
+        self.interaction_rev = self.interaction_rev.wrapping_add(1);
+    }
+
+    /// 断开挂接在指定引脚上的全部连线，并分别从该引脚一侧触发回缩动画。
+    fn disconnect_pin_wires_with_animation(&mut self, pin: PinKey) -> usize {
+        let targets: Vec<(WireKey, bool)> = self
+            .graph
+            .wires
+            .iter()
+            .filter(|w| w.from_pin == pin || w.to_pin == pin)
+            .map(|w| (w.key, w.from_pin == pin))
+            .collect();
+        let count = targets.len();
+        for (wire_key, retract_from_start) in targets {
+            self.disconnect_wire_with_animation(wire_key, retract_from_start);
+        }
+        count
+    }
+
+    /// 判断画布局部坐标 `local` 是否落在指定连线任一端点删除半径内；
+    /// 若命中返回 `Some(retract_from_start)`，否则返回 `None`。
+    fn is_near_wire_endpoint_local(&self, wire_key: WireKey, local: Vec2) -> Option<bool> {
+        let wire = self.graph.wires.iter().find(|w| w.key == wire_key)?;
+        let pins = self.node_layout.world_pin_positions();
+        let from_world = *pins.get(&wire.from_pin)?;
+        let to_world = *pins.get(&wire.to_pin)?;
+        let from_screen = self.camera.world_to_screen(from_world);
+        let to_screen = self.camera.world_to_screen(to_world);
+        let radius = endpoint_delete_radius_px(wire.kind == WireKind::Exec, self.camera.zoom);
+        let d_start = (local - from_screen).length();
+        let d_end = (local - to_screen).length();
+        if d_start <= radius || d_end <= radius {
+            Some(d_start <= d_end)
+        } else {
+            None
+        }
+    }
+
+    /// 根据指针距离连线两端点的远近，决定回缩动画从起点还是终点缩回。
+    fn wire_retract_from_start_for_local(&self, wire_key: WireKey, local: Vec2) -> bool {
+        let Some(wire) = self.graph.wires.iter().find(|w| w.key == wire_key) else {
+            return true;
+        };
+        let pins = self.node_layout.world_pin_positions();
+        let (Some(&from_world), Some(&to_world)) = (pins.get(&wire.from_pin), pins.get(&wire.to_pin))
+        else {
+            return true;
+        };
+        let d_start_sq = (local - self.camera.world_to_screen(from_world)).length_squared();
+        let d_end_sq = (local - self.camera.world_to_screen(to_world)).length_squared();
+        d_start_sq <= d_end_sq
+    }
+
     /// 处理中央画布视口内的全部指针、滚轮、捏合、触控板与键盘交互。
     fn handle_canvas_input(&mut self, input: &UiInputFrame) {
         let bounds = self.viewport_bounds;
@@ -1476,6 +1588,25 @@ impl GraphStudioApp {
                 && pt.y >= bounds.min.y
                 && pt.y <= bounds.max.y
         };
+        let mods_frame = input.modifiers();
+        let alt_disconnect_frame = mods_frame.alt && !mods_frame.command;
+        let next_disconnect_cursor = if alt_disconnect_frame {
+            input
+                .pointer_position
+                .filter(|&p| contains_abs(p))
+                .map(|p| p - bounds.min)
+                .or_else(|| {
+                    self.last_pointer_local.filter(|&lp| {
+                        lp.x >= 0.0 && lp.x <= vp_size.x && lp.y >= 0.0 && lp.y <= vp_size.y
+                    })
+                })
+        } else {
+            None
+        };
+        if self.disconnect_cursor != next_disconnect_cursor {
+            self.disconnect_cursor = next_disconnect_cursor;
+            self.interaction_rev = self.interaction_rev.wrapping_add(1);
+        }
 
         for event in input.events() {
             let abs_pos = event.pointer_position.or(input.pointer_position);
@@ -1486,6 +1617,15 @@ impl GraphStudioApp {
                 UiInputEventKind::PointerMove => {
                     let Some(local) = local_pos else { continue };
                     self.last_pointer_local = Some(local);
+                    let next_dc = if alt_disconnect_frame && in_canvas {
+                        Some(local)
+                    } else {
+                        None
+                    };
+                    if self.disconnect_cursor != next_dc {
+                        self.disconnect_cursor = next_dc;
+                        self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                    }
                     match self.active_gesture {
                         Some(ActiveCanvasGesture::Panning { last_local }) => {
                             let delta = local - last_local;
@@ -1575,6 +1715,10 @@ impl GraphStudioApp {
                                 self.update_hover_state(local);
                             }
                         }
+                        Some(
+                            ActiveCanvasGesture::DisconnectPin { .. }
+                            | ActiveCanvasGesture::DisconnectWire { .. },
+                        ) => {}
                         None => {
                             if in_canvas {
                                 self.update_hover_state(local);
@@ -1661,8 +1805,60 @@ impl GraphStudioApp {
                         }
                     }
 
-                    // 3. 引脚命中检测（拉线或平板 Tap-to-Connect）。
+                    // 2.5 Alt/Option+左键断开（按下武装、松开确认仍在目标上才断开）。
+                    let mods = input.modifiers();
+                    let alt_disconnect = mods.alt && !mods.command;
                     let pin_radius = if self.tablet_mode { 20.0 } else { 14.0 };
+                    if alt_disconnect {
+                        if let Some((pin_key, _)) = self.hit_test_pin_local(local, pin_radius) {
+                            self.active_gesture =
+                                Some(ActiveCanvasGesture::DisconnectPin { pin: pin_key });
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                            continue;
+                        }
+                        let world_pt = self.camera.screen_to_world(local);
+                        if let Some(hit) = self
+                            .wire_cache
+                            .hit_test(world_pt, 10.0 / self.camera.zoom.max(0.1))
+                        {
+                            self.active_gesture = Some(ActiveCanvasGesture::DisconnectWire {
+                                wire: hit.wire,
+                                press_local: local,
+                            });
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                            continue;
+                        }
+                    }
+
+                    // 2.8 双击连线端点删线优先于引脚拉线（避免贴近引脚双击误触发拉线）。
+                    if !self.tablet_mode {
+                        let world_pt = self.camera.screen_to_world(local);
+                        if let Some(hit) = self
+                            .wire_cache
+                            .hit_test(world_pt, 10.0 / self.camera.zoom.max(0.1))
+                        {
+                            let now = Instant::now();
+                            let is_double_click =
+                                self.last_wire_click.is_some_and(|(w, prev_pos, t)| {
+                                    w == hit.wire
+                                        && now.saturating_duration_since(t)
+                                            <= DOUBLE_CLICK_MAX_INTERVAL
+                                        && (local - prev_pos).length() <= DOUBLE_CLICK_MAX_DIST_PX
+                                });
+                            if is_double_click
+                                && let Some(retract_from_start) =
+                                    self.is_near_wire_endpoint_local(hit.wire, local)
+                            {
+                                self.disconnect_wire_with_animation(hit.wire, retract_from_start);
+                                self.last_wire_click = None;
+                                self.sync_ui_readouts();
+                                self.telemetry_dirty = true;
+                                continue;
+                            }
+                        }
+                    }
+
+                    // 3. 引脚命中检测（拉线或平板 Tap-to-Connect）。
                     if let Some((pin_key, pin_color)) = self.hit_test_pin_local(local, pin_radius) {
                         if self.tablet_mode && self.touch_kit.tap_armed_source.is_some() {
                             let decision = self.touch_kit.on_tap_pin(pin_key, &mut self.graph);
@@ -1794,11 +1990,17 @@ impl GraphStudioApp {
                                     && (local - prev_pos).length() <= DOUBLE_CLICK_MAX_DIST_PX
                             });
                         if is_double_click {
-                            self.graph.on_command(GraphCommand::InsertReroute {
-                                wire: hit.wire,
-                                segment_index: hit.span_index,
-                                world_pos: hit.world_pos,
-                            });
+                            if let Some(retract_from_start) =
+                                self.is_near_wire_endpoint_local(hit.wire, local)
+                            {
+                                self.disconnect_wire_with_animation(hit.wire, retract_from_start);
+                            } else {
+                                self.graph.on_command(GraphCommand::InsertReroute {
+                                    wire: hit.wire,
+                                    segment_index: hit.span_index,
+                                    world_pos: hit.world_pos,
+                                });
+                            }
                             self.last_wire_click = None;
                         } else if toggle_mod {
                             let next_nodes: Vec<NodeKey> = self
@@ -2055,6 +2257,37 @@ impl GraphStudioApp {
                             self.interaction_rev = self.interaction_rev.wrapping_add(1);
                             self.telemetry_dirty = true;
                         }
+                        Some(ActiveCanvasGesture::DisconnectPin { pin }) => {
+                            let pin_radius = if self.tablet_mode { 20.0 } else { 14.0 };
+                            let confirmed = local_pos.or(self.last_pointer_local).is_some_and(
+                                |rel_local| {
+                                    self.hit_test_pin_local(rel_local, pin_radius)
+                                        .is_some_and(|(p, _)| p == pin)
+                                },
+                            );
+                            if confirmed && self.disconnect_pin_wires_with_animation(pin) > 0 {
+                                self.sync_ui_readouts();
+                                self.telemetry_dirty = true;
+                            }
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                        }
+                        Some(ActiveCanvasGesture::DisconnectWire { wire, press_local }) => {
+                            let rel_local =
+                                local_pos.or(self.last_pointer_local).unwrap_or(press_local);
+                            let world_pt = self.camera.screen_to_world(rel_local);
+                            let confirmed = self
+                                .wire_cache
+                                .hit_test(world_pt, 10.0 / self.camera.zoom.max(0.1))
+                                .is_some_and(|h| h.wire == wire);
+                            if confirmed {
+                                let retract_from_start =
+                                    self.wire_retract_from_start_for_local(wire, rel_local);
+                                self.disconnect_wire_with_animation(wire, retract_from_start);
+                                self.sync_ui_readouts();
+                                self.telemetry_dirty = true;
+                            }
+                            self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                        }
                         None => {}
                     }
                 }
@@ -2204,6 +2437,29 @@ impl GraphStudioApp {
                         .map(|w| w.key)
                         .collect();
                     if !sel_nodes.is_empty() || !sel_wires.is_empty() {
+                        let retract_targets: Vec<(WireKey, bool)> = self
+                            .graph
+                            .wires
+                            .iter()
+                            .filter(|w| {
+                                sel_wires.contains(&w.key)
+                                    || sel_nodes.contains(&w.from_node)
+                                    || sel_nodes.contains(&w.to_node)
+                            })
+                            .map(|w| {
+                                let from_start = if sel_nodes.contains(&w.from_node) {
+                                    true
+                                } else if sel_nodes.contains(&w.to_node) {
+                                    false
+                                } else {
+                                    true
+                                };
+                                (w.key, from_start)
+                            })
+                            .collect();
+                        for (w_key, from_start) in retract_targets {
+                            self.spawn_retracting_wire_for(w_key, from_start);
+                        }
                         self.graph.on_command(GraphCommand::DeleteSelection {
                             nodes: sel_nodes,
                             wires: sel_wires,
@@ -2221,6 +2477,7 @@ impl GraphStudioApp {
                     self.active_pin_field = None;
                     self.node_create_popup = None;
                     self.selected_reroute = None;
+                    self.disconnect_cursor = None;
                     self.interaction.active_reroute = None;
                     self.touch_kit.cancel();
                     self.clear_compatibility_highlights();
@@ -3032,7 +3289,7 @@ impl GraphStudioApp {
         } else {
             match self.page {
                 StudioPage::WireLab => {
-                    "Wire Lab · 拖引脚体验距离场磁吸/排斥（释放在空白处建节点）· Shift 框选 · 双击连线插 Reroute".into()
+                    "Wire Lab · 拖引脚磁吸/排斥 · Shift 框选 · 双击中段插 Reroute · Alt+点击/双击端点删线".into()
                 }
                 StudioPage::ThemeContrast => format!(
                     "Theme Contrast ({}) · 顶部切主题仅更新 WireThemeUniform（全量重建={}）",
@@ -3064,6 +3321,34 @@ impl GraphStudioApp {
             self.telemetry.dirty_wires_uploaded,
         ));
 
+        let base_wire_w = self.wire_style.base_half_width_px * 2.0 * self.wire_style.width_scale;
+        let retracting_wires: Vec<RetractingWireOverlay> = self
+            .retracting_wires
+            .iter()
+            .filter_map(|rw| {
+                let pts_world = rw.trimmed_points_world();
+                if pts_world.len() < 2 {
+                    return None;
+                }
+                let points_screen: Vec<Vec2> = pts_world
+                    .into_iter()
+                    .map(|p| self.camera.world_to_screen(p))
+                    .collect();
+                let width_px = base_wire_w
+                    * if rw.is_exec {
+                        self.wire_style.exec_width_multiplier
+                    } else {
+                        1.0
+                    };
+                Some(RetractingWireOverlay {
+                    points_screen,
+                    color: rw.color,
+                    width_px,
+                    opacity: rw.opacity(),
+                })
+            })
+            .collect();
+
         StudioCanvasOverlay {
             dark_theme: self.dark_theme,
             node_headers,
@@ -3071,6 +3356,8 @@ impl GraphStudioApp {
             diagnostics,
             obb_wireframes,
             wire_preview,
+            retracting_wires,
+            disconnect_cursor: self.disconnect_cursor,
             marquee_rect,
             pin_field: pin_field_overlay,
             node_create_popup: self.node_create_popup.clone(),
@@ -3328,6 +3615,8 @@ impl EuiApplication for GraphStudioApp {
             last_overlay_key: None,
             last_wire_click: None,
             last_pointer_local: None,
+            retracting_wires: Vec::new(),
+            disconnect_cursor: None,
             touchpad_scrolling: false,
             touchpad_momentum: false,
             pending_pointer_up: false,
@@ -3469,6 +3758,11 @@ impl EuiApplication for GraphStudioApp {
             .camera
             .compute_pan_bounds(vp_size, self.graph.content_bounds());
         let _ = self.camera.step_bounce_back(dt, vp_size, bounds);
+        let had_retracting = !self.retracting_wires.is_empty();
+        self.retracting_wires.retain_mut(|rw| !rw.advance(dt));
+        if had_retracting || !self.retracting_wires.is_empty() {
+            self.last_overlay_key = None;
+        }
 
         let rev = self.graph.revision();
         let layout_t0 = Instant::now();
@@ -4128,6 +4422,225 @@ mod tests {
         assert!(
             app.node_batch_revision > rev_before,
             "stretch 变更必须触发 NodeBatchCacheKey 失效并重建节点/引脚批次"
+        );
+    }
+
+    fn make_pointer_event(
+        kind: UiInputEventKind,
+        abs_pos: Vec2,
+        alt: bool,
+    ) -> UiInputFrame {
+        let mut collector = input::UiInputCollector::default();
+        collector.pointer_moved(abs_pos);
+        let mut mods = input::UiModifiers::default();
+        mods.alt = alt;
+        collector.modifiers_input(mods);
+        if let UiInputEventKind::PointerButton {
+            button,
+            pressed,
+        } = kind
+        {
+            collector.pointer_button(button, pressed, false);
+        }
+        collector.next_frame_with_delta(Some(abs_pos), 1.0 / 60.0)
+    }
+
+    fn sync_app_for_wire_tests(app: &mut GraphStudioApp, size: Vec2) {
+        let f = app.update(&UiInputFrame::default(), size);
+        let _ = app.process_frame(f, size);
+    }
+
+    #[test]
+    fn alt_click_pin_disconnects_all_wires_and_drag_away_cancels() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1280.0, 820.0);
+        sync_app_for_wire_tests(&mut app, size);
+        let bounds_min = app.viewport_bounds.min;
+        // PinKey(12) on Node 1 has 2 outgoing wires (WireKey(2) and WireKey(7)).
+        let pin = PinKey(12);
+        let pin_world = *app.node_layout.world_pin_positions().get(&pin).unwrap();
+        let pin_abs = bounds_min + app.camera.world_to_screen(pin_world);
+        let initial_wires = app.graph.wires.len();
+
+        // 1. Alt+press on pin, drag far away, release -> must cancel without deleting.
+        let press = make_pointer_event(
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Primary,
+                pressed: true,
+            },
+            pin_abs,
+            true,
+        );
+        app.handle_canvas_input(&press);
+        let far_abs = pin_abs + Vec2::new(160.0, 120.0);
+        let release_far = make_pointer_event(
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Primary,
+                pressed: false,
+            },
+            far_abs,
+            true,
+        );
+        app.handle_canvas_input(&release_far);
+        assert_eq!(app.graph.wires.len(), initial_wires);
+        assert!(app.retracting_wires.is_empty());
+
+        // 2. Alt+press and release on pin -> disconnects both wires & spawns 2 retracting anims.
+        app.handle_canvas_input(&press);
+        let release_same = make_pointer_event(
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Primary,
+                pressed: false,
+            },
+            pin_abs,
+            true,
+        );
+        app.handle_canvas_input(&release_same);
+        assert_eq!(app.graph.wires.len(), initial_wires - 2);
+        assert_eq!(app.retracting_wires.len(), 2);
+        assert!(app.retracting_wires.iter().all(|rw| rw.retract_from_start));
+        let pin_connected = app
+            .graph
+            .nodes
+            .iter()
+            .flat_map(|n| n.outputs.iter())
+            .find(|p| p.key == pin)
+            .unwrap()
+            .connected;
+        assert!(!pin_connected, "断开引脚后 connected 标志必须刷新为 false");
+    }
+
+    #[test]
+    fn alt_click_wire_disconnects_and_drag_away_cancels() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1280.0, 820.0);
+        sync_app_for_wire_tests(&mut app, size);
+        let bounds_min = app.viewport_bounds.min;
+        let wire = WireKey(2);
+        let poly = app.wire_cache.wire_polyline_world(wire).unwrap();
+        let mid_world = poly[poly.len() / 2];
+        let mid_abs = bounds_min + app.camera.world_to_screen(mid_world);
+        let initial_wires = app.graph.wires.len();
+
+        // Alt+press on wire, release far away -> canceled.
+        let press = make_pointer_event(
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Primary,
+                pressed: true,
+            },
+            mid_abs,
+            true,
+        );
+        app.handle_canvas_input(&press);
+        let release_far = make_pointer_event(
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Primary,
+                pressed: false,
+            },
+            mid_abs + Vec2::new(0.0, 140.0),
+            true,
+        );
+        app.handle_canvas_input(&release_far);
+        assert_eq!(app.graph.wires.len(), initial_wires);
+
+        // Alt+press and release on same wire -> disconnected + retracting animation spawned.
+        app.handle_canvas_input(&press);
+        let release_same = make_pointer_event(
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Primary,
+                pressed: false,
+            },
+            mid_abs,
+            true,
+        );
+        app.handle_canvas_input(&release_same);
+        assert_eq!(app.graph.wires.len(), initial_wires - 1);
+        assert!(!app.graph.wires.iter().any(|w| w.key == wire));
+        assert_eq!(app.retracting_wires.len(), 1);
+    }
+
+    #[test]
+    fn double_click_near_endpoint_deletes_wire_while_middle_inserts_reroute() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1280.0, 820.0);
+        sync_app_for_wire_tests(&mut app, size);
+        let bounds_min = app.viewport_bounds.min;
+
+        // 1. Double-click near middle of WireKey(2) -> inserts a Reroute anchor.
+        let poly2 = app.wire_cache.wire_polyline_world(WireKey(2)).unwrap();
+        let mid_world = poly2[poly2.len() / 2];
+        let mid_abs = bounds_min + app.camera.world_to_screen(mid_world);
+        let click_mid = make_pointer_event(
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Primary,
+                pressed: true,
+            },
+            mid_abs,
+            false,
+        );
+        app.handle_canvas_input(&click_mid);
+        app.handle_canvas_input(&click_mid);
+        let reroutes_after = app
+            .graph
+            .wires
+            .iter()
+            .find(|w| w.key == WireKey(2))
+            .map(|w| w.reroutes.len())
+            .unwrap_or(0);
+        assert_eq!(reroutes_after, 1, "双击连线中段必须插入 Reroute 锚点");
+
+        // 2. Double-click near start endpoint of WireKey(3) -> deletes wire & spawns retracting anim.
+        let poly3 = app.wire_cache.wire_polyline_world(WireKey(3)).unwrap();
+        let near_start_world = poly3[1]; // right next to start pin, within 38.5*zoom px
+        let near_start_abs = bounds_min + app.camera.world_to_screen(near_start_world);
+        let click_end = make_pointer_event(
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Primary,
+                pressed: true,
+            },
+            near_start_abs,
+            false,
+        );
+        app.handle_canvas_input(&click_end);
+        app.handle_canvas_input(&click_end);
+        assert!(
+            !app.graph.wires.iter().any(|w| w.key == WireKey(3)),
+            "双击连线端点附近必须断开该连线"
+        );
+        assert_eq!(app.retracting_wires.len(), 1);
+        assert!(app.retracting_wires[0].retract_from_start);
+    }
+
+    #[test]
+    fn delete_key_and_reduced_motion_respect_retracting_wire_rules() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1280.0, 820.0);
+        sync_app_for_wire_tests(&mut app, size);
+
+        // Select WireKey(2) only and press Delete -> deletes wire + spawns retracting anim.
+        app.graph.on_command(GraphCommand::Select {
+            nodes: Vec::new(),
+            wires: vec![WireKey(2)],
+        });
+        let mut collector = input::UiInputCollector::default();
+        collector.key_input(UiInputKey::Delete, true, false);
+        let del_frame = collector.next_frame_with_delta(None, 1.0 / 60.0);
+        app.handle_canvas_input(&del_frame);
+        assert!(!app.graph.wires.iter().any(|w| w.key == WireKey(2)));
+        assert_eq!(app.retracting_wires.len(), 1);
+
+        // Switch to Reduced motion and delete WireKey(3) -> deletes wire with 0 new anims.
+        app.retracting_wires.clear();
+        app.motion_choice = MotionChoice::Reduced;
+        app.graph.on_command(GraphCommand::Select {
+            nodes: Vec::new(),
+            wires: vec![WireKey(3)],
+        });
+        app.handle_canvas_input(&del_frame);
+        assert!(!app.graph.wires.iter().any(|w| w.key == WireKey(3)));
+        assert!(
+            app.retracting_wires.is_empty(),
+            "Reduced 动态模式下断线不应生成回缩动画"
         );
     }
 }

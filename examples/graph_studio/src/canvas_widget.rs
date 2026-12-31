@@ -79,6 +79,15 @@ pub struct WirePreviewOverlay {
     pub tension: f32,
 }
 
+/// Active retracting wire animation projected into viewport-local screen coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RetractingWireOverlay {
+    pub points_screen: Vec<Vec2>,
+    pub color: Color32,
+    pub width_px: f32,
+    pub opacity: f32,
+}
+
 /// Side-by-side `ALPHA8` vs `MSDF` text comparison card rendered on the `TextZoomCompare` page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextCompareOverlay {
@@ -107,6 +116,10 @@ pub struct StudioCanvasOverlay {
     /// Optional rotated OBB wireframe hulls for visible wire segments (screen-local).
     pub obb_wireframes: Vec<[Vec2; 4]>,
     pub wire_preview: Option<WirePreviewOverlay>,
+    /// Active retracting wire animations after disconnection.
+    pub retracting_wires: Vec<RetractingWireOverlay>,
+    /// Alt/Option disconnect cursor reticle position (viewport-local screen px).
+    pub disconnect_cursor: Option<Vec2>,
     /// Active Shift-drag marquee box selection rect (viewport-local screen px).
     pub marquee_rect: Option<Rect>,
     /// Active pin distance-field attraction / repulsion visual cue.
@@ -633,6 +646,20 @@ impl Widget for StudioCanvasWidget {
             );
         }
 
+        // 4.5. Retracting wire animations after disconnection.
+        for rw in &self.overlay.retracting_wires {
+            if rw.points_screen.len() >= 2 && rw.opacity > 0.01 {
+                let pts: Vec<Vec2> = rw.points_screen.iter().map(|&p| origin + p).collect();
+                renderer.draw_polyline_aa(
+                    &pts,
+                    StrokeStyle::new(
+                        Self::color_with_opacity(rw.color, rw.opacity),
+                        rw.width_px,
+                    ),
+                );
+            }
+        }
+
         // 5. Interactive wire drag preview curve.
         if let Some(preview) = &self.overlay.wire_preview {
             let [p0, p1, p2, p3] =
@@ -813,6 +840,26 @@ impl Widget for StudioCanvasWidget {
         // 8. Dedicated TextZoomCompare side-by-side card.
         if let Some(cmp) = &self.overlay.text_compare {
             self.paint_text_compare_card(renderer, cmp);
+        }
+
+        // 8.5. Alt/Option disconnect cursor indicator (red circle + X).
+        if let Some(dc) = self.overlay.disconnect_cursor {
+            let c = origin + dc;
+            renderer.draw_circle(
+                c,
+                9.5,
+                Some(Color32::from_rgba_unmultiplied(246, 68, 76, 42)),
+                Some(StrokeStyle::new(Color32::from_rgb(246, 68, 76), 1.6)),
+            );
+            let x_stroke = StrokeStyle::new(Color32::from_rgb(246, 68, 76), 1.7);
+            renderer.draw_polyline_aa(
+                &[c + Vec2::new(-4.5, -4.5), c + Vec2::new(4.5, 4.5)],
+                x_stroke,
+            );
+            renderer.draw_polyline_aa(
+                &[c + Vec2::new(4.5, -4.5), c + Vec2::new(-4.5, 4.5)],
+                x_stroke,
+            );
         }
 
         // 9. 顶部场景提示条（按中英文宽度分别估算，确保单行不换行）。

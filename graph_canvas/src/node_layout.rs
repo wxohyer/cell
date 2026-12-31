@@ -318,8 +318,8 @@ impl NodeLayoutCache {
             if !rect_intersects(c.rect, visible_world) {
                 continue;
             }
-            let min = camera.world_to_screen(c.rect.min);
-            let max = camera.world_to_screen(c.rect.max);
+            let min = camera.world_to_screen_unwarped(c.rect.min);
+            let max = camera.world_to_screen_unwarped(c.rect.max);
             let center = (min + max) * 0.5;
             let half = (max - min) * 0.5;
             let mut inst = SurfaceInstance::default();
@@ -361,8 +361,8 @@ impl NodeLayoutCache {
             }
             out.visible_nodes += 1;
 
-            let min = camera.world_to_screen(world_rect.min);
-            let max = camera.world_to_screen(world_rect.max);
+            let min = camera.world_to_screen_unwarped(world_rect.min);
+            let max = camera.world_to_screen_unwarped(world_rect.max);
             let center = (min + max) * 0.5;
             let half = (max - min) * 0.5;
             let is_hovered = interaction.hovered_node == Some(node.key);
@@ -449,8 +449,7 @@ impl NodeLayoutCache {
                     let hdr_min = Vec2::new(min.x + inset, min.y + inset);
                     let hdr_max = Vec2::new(
                         max.x - inset,
-                        (min.y + DEFAULT_NODE_HEADER_HEIGHT * zoom * camera.stretch.scale.y)
-                            .min(max.y - inset),
+                        (min.y + DEFAULT_NODE_HEADER_HEIGHT * zoom).min(max.y - inset),
                     );
                     if hdr_max.x > hdr_min.x + 1.0 && hdr_max.y > hdr_min.y + 1.0 {
                         let hdr_center = (hdr_min + hdr_max) * 0.5;

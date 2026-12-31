@@ -101,6 +101,111 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 }
 "#;
 
+const ELASTIC_STRETCH_WGSL: &str = r#"
+struct ElasticStretchUniform {
+    // (pull_x, pull_y, falloff_exp, poisson_ratio)
+    pull_and_params: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var scene_tex: texture_2d<f32>;
+@group(0) @binding(1)
+var scene_sampler: sampler;
+@group(0) @binding(2)
+var<uniform> params: ElasticStretchUniform;
+
+struct VsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
+    var pos = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 3.0, -1.0),
+        vec2<f32>(-1.0,  3.0),
+    );
+    let p = pos[vid];
+    var out: VsOut;
+    out.clip_pos = vec4<f32>(p, 0.0, 1.0);
+    out.uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return out;
+}
+
+fn safe_pow(base: f32, exp: f32) -> f32 {
+    if (base <= 1e-6) {
+        return 0.0;
+    }
+    return pow(base, exp);
+}
+
+fn elastic_axis_inv(u: f32, pull: f32, p: f32) -> f32 {
+    let a = clamp(pull, -0.45, 0.45);
+    if (abs(a) <= 1e-6) {
+        return u;
+    }
+    let uc = clamp(u, 0.0, 1.0);
+    if (a > 0.0) {
+        return uc - (a / p) * (1.0 - safe_pow(1.0 - uc, p));
+    } else {
+        let s = -a;
+        return uc + (s / p) * (1.0 - safe_pow(uc, p));
+    }
+}
+
+fn elastic_axis_strain(u: f32, pull: f32, p: f32) -> f32 {
+    let a = clamp(pull, -0.45, 0.45);
+    if (abs(a) <= 1e-6) {
+        return 0.0;
+    }
+    let pm1 = max(p - 1.0, 0.1);
+    let uc = clamp(u, 0.0, 1.0);
+    if (a > 0.0) {
+        return a * safe_pow(1.0 - uc, pm1);
+    } else {
+        return (-a) * safe_pow(uc, pm1);
+    }
+}
+
+fn elastic_poisson_offset(t: f32, cross_strain: f32, poisson: f32) -> f32 {
+    if (t <= 0.0 || t >= 1.0 || cross_strain <= 1e-6) {
+        return 0.0;
+    }
+    return poisson * cross_strain * (t - 0.5) * 4.0 * t * (1.0 - t);
+}
+
+@fragment
+fn fs_main(inp: VsOut) -> @location(0) vec4<f32> {
+    let pull = params.pull_and_params.xy;
+    let p = max(params.pull_and_params.z, 1.1);
+    let poisson = params.pull_and_params.w;
+
+    let u_base = elastic_axis_inv(inp.uv.x, pull.x, p);
+    let v_base = elastic_axis_inv(inp.uv.y, pull.y, p);
+    let eps_x = elastic_axis_strain(inp.uv.x, pull.x, p);
+    let eps_y = elastic_axis_strain(inp.uv.y, pull.y, p);
+
+    let src_uv = clamp(
+        vec2<f32>(
+            u_base + elastic_poisson_offset(u_base, eps_y, poisson),
+            v_base + elastic_poisson_offset(v_base, eps_x, poisson),
+        ),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+    );
+    return textureSampleLevel(scene_tex, scene_sampler, src_uv, 0.0);
+}
+"#;
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
+struct ElasticStretchUniform {
+    pull_and_params: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<ElasticStretchUniform>() == 16);
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 struct NodeDepthRect {
@@ -302,6 +407,9 @@ pub struct GraphCanvasDrawData<'a> {
     /// When `Some(rev)` matches the previous frame's revision, viewport, and counts, non-wire
     /// `queue.write_buffer` uploads are skipped (e.g. orb-only animation frames).
     pub static_batch_revision: Option<u64>,
+    /// Signed nonlinear elastic overscroll pull `[pull_x, pull_y]` in `[-0.45, 0.45]`.
+    /// When non-zero, the rendered scene is warped via a fullscreen rubber-membrane pixel-stretch pass.
+    pub elastic_pull: [f32; 2],
 }
 
 struct WireLayerCompositePipeline {
@@ -425,12 +533,185 @@ impl GraphWireLayerAttachment {
     }
 }
 
+struct ElasticStretchPipeline {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    uniform_buf: wgpu::Buffer,
+}
+
+impl ElasticStretchPipeline {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("render.ui.graph.elastic_stretch.shader"),
+            source: wgpu::ShaderSource::Wgsl(ELASTIC_STRETCH_WGSL.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.ui.graph.elastic_stretch.layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<ElasticStretchUniform>() as u64,
+                        ),
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("render.ui.graph.elastic_stretch.pipeline_layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("render.ui.graph.elastic_stretch.pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.ui.graph.elastic_stretch.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+        let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.ui.graph.elastic_stretch.uniform"),
+            size: std::mem::size_of::<ElasticStretchUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            pipeline,
+            layout,
+            sampler,
+            uniform_buf,
+        }
+    }
+
+    fn create_bind_group(
+        &self,
+        device: &wgpu::Device,
+        scene_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.graph.elastic_stretch.bind_group"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(scene_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.uniform_buf.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    fn write_uniform(&self, queue: &wgpu::Queue, uniform: &ElasticStretchUniform) {
+        queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(uniform));
+    }
+}
+
+struct GraphSceneLayerAttachment {
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    stretch_bind_group: wgpu::BindGroup,
+}
+
+impl GraphSceneLayerAttachment {
+    fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        stretch: &ElasticStretchPipeline,
+    ) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render.ui.graph.scene_layer"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let stretch_bind_group = stretch.create_bind_group(device, &view);
+        Self {
+            size: (width, height),
+            format,
+            _texture: texture,
+            view,
+            stretch_bind_group,
+        }
+    }
+}
+
 struct GraphCanvasPipelines {
     device: Arc<wgpu::Device>,
     format: wgpu::TextureFormat,
     grid: GraphGridPipeline,
     wires: GraphWirePipeline,
     wire_composite: WireLayerCompositePipeline,
+    elastic_stretch: ElasticStretchPipeline,
     pins: GraphPinPipeline,
     surfaces: SurfacePipeline,
     node_depth_prepass: NodeDepthPrepass,
@@ -441,6 +722,7 @@ impl GraphCanvasPipelines {
         let grid = GraphGridPipeline::new(&device, format);
         let wires = GraphWirePipeline::new(&device, format);
         let wire_composite = WireLayerCompositePipeline::new(&device, format);
+        let elastic_stretch = ElasticStretchPipeline::new(&device, format);
         let pins = GraphPinPipeline::new(&device, format);
         let surfaces = SurfacePipeline::new(&device, format);
         let node_depth_prepass = NodeDepthPrepass::new(&device, format);
@@ -450,6 +732,7 @@ impl GraphCanvasPipelines {
             grid,
             wires,
             wire_composite,
+            elastic_stretch,
             pins,
             surfaces,
             node_depth_prepass,
@@ -497,6 +780,7 @@ pub struct GraphCanvasGpuTarget {
     pipelines: Option<GraphCanvasPipelines>,
     depth: Option<GraphDepthAttachment>,
     wire_layer: Option<GraphWireLayerAttachment>,
+    scene_layer: Option<GraphSceneLayerAttachment>,
     surface_scratch: Vec<SurfaceInstance>,
     surface_depths_scratch: Vec<f32>,
     surface_clips_scratch: Vec<Option<[f32; 4]>>,
@@ -516,6 +800,7 @@ impl Default for GraphCanvasGpuTarget {
             pipelines: None,
             depth: None,
             wire_layer: None,
+            scene_layer: None,
             surface_scratch: Vec::new(),
             surface_depths_scratch: Vec::new(),
             surface_clips_scratch: Vec::new(),
@@ -552,6 +837,7 @@ impl GraphCanvasGpuTarget {
         self.pipelines = Some(GraphCanvasPipelines::new(device.clone(), format));
         self.depth = None;
         self.wire_layer = None;
+        self.scene_layer = None;
         self.last_static_batch_revision = None;
     }
 
@@ -583,6 +869,28 @@ impl GraphCanvasGpuTarget {
                 height,
                 format,
                 &pipes.wire_composite,
+            ));
+        }
+    }
+
+    fn ensure_scene_layer(
+        &mut self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) {
+        let needs_resize = self
+            .scene_layer
+            .as_ref()
+            .is_none_or(|att| att.size != (width, height) || att.format != format);
+        if needs_resize && let Some(pipes) = self.pipelines.as_ref() {
+            self.scene_layer = Some(GraphSceneLayerAttachment::new(
+                device,
+                width,
+                height,
+                format,
+                &pipes.elastic_stretch,
             ));
         }
     }
@@ -634,9 +942,14 @@ impl GraphCanvasGpuTarget {
                 .create_target_with_encoding(image_id, width, height, format, encoding)
                 .map_err(|e| e.to_string())?,
         };
+        let elastic_active =
+            data.elastic_pull[0].abs() > 1.0e-5 || data.elastic_pull[1].abs() > 1.0e-5;
         self.ensure_depth_view(&device, width, height);
         if self.dual_stage_wire_depth {
             self.ensure_wire_layer(&device, width, height, format);
+        }
+        if elastic_active {
+            self.ensure_scene_layer(&device, width, height, format);
         }
 
         let Some(pipes) = self.pipelines.as_mut() else {
@@ -646,11 +959,21 @@ impl GraphCanvasGpuTarget {
             return Err("GraphCanvasGpuTarget depth attachment not initialized".into());
         };
         let wire_layer_att = self.wire_layer.as_ref();
+        let scene_layer_att = if elastic_active {
+            self.scene_layer.as_ref()
+        } else {
+            None
+        };
+        let scene_color_view = scene_layer_att
+            .map(|att| &att.view)
+            .unwrap_or_else(|| target.view());
 
         let mut camera = data.camera;
         camera.viewport[0] = size.x;
         camera.viewport[1] = size.y;
         camera.viewport[2] = scale;
+        camera.stretch_flags[0] = 1.0;
+        camera.stretch_flags[1] = 1.0;
         camera.stretch_flags[2] = srgb_flag;
 
         let mut grid_uniform = data.grid;
@@ -765,7 +1088,7 @@ impl GraphCanvasGpuTarget {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("render.ui.graph.canvas_pass_bg"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view(),
+                        view: scene_color_view,
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations {
@@ -828,13 +1151,13 @@ impl GraphCanvasGpuTarget {
                 draw_calls += pipes.wires.draw_max_depth(&mut pass);
             }
 
-            // Pass 3: Composite the zero-seam wire layer onto `target` with Premultiplied Alpha,
+            // Pass 3: Composite the zero-seam wire layer onto `scene_color_view` with Premultiplied Alpha,
             // then draw node shells and pins on top.
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("render.ui.graph.canvas_pass_fg"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target.view(),
+                        view: scene_color_view,
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations {
@@ -873,7 +1196,7 @@ impl GraphCanvasGpuTarget {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render.ui.graph.canvas_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view(),
+                    view: scene_color_view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
@@ -915,6 +1238,36 @@ impl GraphCanvasGpuTarget {
                 draw_calls += 1;
             }
             draw_calls += pipes.pins.draw_depth(&mut pass);
+        }
+
+        // Fullscreen nonlinear elastic pixel-stretch post-pass when overscrolled.
+        if let Some(scene_att) = scene_layer_att {
+            pipes.elastic_stretch.write_uniform(
+                queue,
+                &ElasticStretchUniform {
+                    pull_and_params: [data.elastic_pull[0], data.elastic_pull[1], 2.6, 0.14],
+                },
+            );
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render.ui.graph.elastic_stretch_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target.view(),
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&pipes.elastic_stretch.pipeline);
+            pass.set_bind_group(0, &scene_att.stretch_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+            draw_calls += 1;
         }
 
         let allocated_buffer_bytes = pipes.wires.allocated_buffer_bytes()
@@ -962,5 +1315,6 @@ mod tests {
         validate_wgsl("pin.wgsl", GRAPH_PIN_WGSL_SOURCE);
         validate_wgsl("node_depth_prepass.wgsl", NODE_DEPTH_PREPASS_WGSL);
         validate_wgsl("wire_layer_composite.wgsl", WIRE_LAYER_COMPOSITE_WGSL);
+        validate_wgsl("elastic_stretch.wgsl", ELASTIC_STRETCH_WGSL);
     }
 }

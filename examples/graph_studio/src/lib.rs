@@ -80,6 +80,8 @@ struct NodeBatchCacheKey {
     stretch_pivot_y_bits: u32,
     stretch_scale_x_bits: u32,
     stretch_scale_y_bits: u32,
+    stretch_pull_x_bits: u32,
+    stretch_pull_y_bits: u32,
     vp_w_bits: u32,
     vp_h_bits: u32,
     dark_theme: bool,
@@ -606,7 +608,7 @@ impl GraphStudioApp {
                 self.interaction_tokens.camera.rubber_band_coeff = 0.48;
                 self.interaction_tokens.camera.max_overscroll_px = 110.0;
                 self.interaction_tokens.camera.micro_stretch_enabled = true;
-                self.interaction_tokens.camera.micro_stretch_max = 0.014;
+                self.interaction_tokens.camera.micro_stretch_max = 0.20;
                 self.interaction_tokens.camera.reduced_motion = false;
             }
             eui::MotionPreset::Expressive => {
@@ -614,7 +616,7 @@ impl GraphStudioApp {
                 self.interaction_tokens.camera.rubber_band_coeff = 0.68;
                 self.interaction_tokens.camera.max_overscroll_px = 180.0;
                 self.interaction_tokens.camera.micro_stretch_enabled = true;
-                self.interaction_tokens.camera.micro_stretch_max = 0.028;
+                self.interaction_tokens.camera.micro_stretch_max = 0.34;
                 self.interaction_tokens.camera.reduced_motion = false;
             }
             eui::MotionPreset::Reduced => {
@@ -3895,6 +3897,8 @@ impl EuiApplication for GraphStudioApp {
             stretch_pivot_y_bits: self.camera.stretch.pivot.y.to_bits(),
             stretch_scale_x_bits: self.camera.stretch.scale.x.to_bits(),
             stretch_scale_y_bits: self.camera.stretch.scale.y.to_bits(),
+            stretch_pull_x_bits: self.camera.stretch.pull.x.to_bits(),
+            stretch_pull_y_bits: self.camera.stretch.pull.y.to_bits(),
             vp_w_bits: vp_size.x.to_bits(),
             vp_h_bits: vp_size.y.to_bits(),
             dark_theme: self.dark_theme,
@@ -4045,6 +4049,7 @@ impl EuiApplication for GraphStudioApp {
             node_depths: &self.node_batch.node_depths,
             pins: &self.node_batch.pins,
             static_batch_revision: Some(self.node_batch_revision),
+            elastic_pull: [self.camera.stretch.pull.x, self.camera.stretch.pull.y],
         };
 
         match self.gpu_target.encode(
@@ -4606,7 +4611,9 @@ mod tests {
         let rev_before = app.node_batch_revision;
         app.camera.stretch = graph_canvas::CanvasStretchTransform {
             pivot: Vec2::new(0.0, 0.0),
-            scale: Vec2::new(1.015, 1.0),
+            scale: Vec2::new(1.18, 1.0),
+            pull: Vec2::new(0.18, 0.0),
+            viewport_size: vp_size,
         };
         let f2b = app.update(&UiInputFrame::default(), size);
         let _ = app.process_frame(f2b, size);
@@ -4994,12 +5001,12 @@ mod tests {
         assert!(!app.camera.config.reduced_motion);
         assert!(app.camera.config.micro_stretch_enabled);
         assert!((app.camera.config.bounce_spring_omega - 16.0).abs() < 1.0e-4);
-        assert!((app.camera.config.micro_stretch_max - 0.028).abs() < 1.0e-4);
+        assert!((app.camera.config.micro_stretch_max - 0.34).abs() < 1.0e-4);
 
         app.set_motion_choice(MotionChoice::Tool);
         assert!(!app.camera.config.reduced_motion);
         assert!((app.camera.config.bounce_spring_omega - 20.0).abs() < 1.0e-4);
-        assert!((app.camera.config.micro_stretch_max - 0.014).abs() < 1.0e-4);
+        assert!((app.camera.config.micro_stretch_max - 0.20).abs() < 1.0e-4);
     }
 
     #[test]

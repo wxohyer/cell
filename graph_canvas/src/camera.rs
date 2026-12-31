@@ -22,28 +22,175 @@ pub const BOUNCE_SPRING_OMEGA_MAX: f32 = 20.0;
 pub const CAMERA_BOUNCE_STOP_PX: f32 = 0.5;
 /// 边缘回弹速度收敛阈值（`< 2.0px/s` 归零停帧）。
 pub const CAMERA_BOUNCE_STOP_VEL: f32 = 2.0;
-/// 越界微拉伸默认上限（±1.8%）。
-pub const CAMERA_MICRO_STRETCH_MAX: f32 = 0.018;
+/// 越界弹性拉伸默认强度（`0.24` 对应贴边处约 `1.32x` 局部像素拉伸，向远端平滑衰减至 `1.0x`）。
+pub const CAMERA_MICRO_STRETCH_MAX: f32 = 0.24;
+/// 越界弹性拉伸强度上限（严格 `< 0.5`，保证弹性逆映射单调可逆无折叠）。
+pub const CAMERA_ELASTIC_STRETCH_LIMIT: f32 = 0.45;
+/// 弹性拉伸空间衰减指数 `p`（越大越集中于被拉扯的边界，远端越平稳）。
+pub const CAMERA_ELASTIC_FALLOFF_EXPONENT: f32 = 2.6;
+/// 弹性材料横向泊松收缩系数 `nu`（拉长轴靠近边界处伴随轻微横向收腰，四条视口边界保持严丝合缝）。
+pub const CAMERA_ELASTIC_POISSON_RATIO: f32 = 0.14;
 /// Apple `UIScrollView` 默认越界双曲阻尼系数 `c`（边界初始斜率，严格 ∈ (0, 1)）。
 pub const CAMERA_RUBBER_BAND_COEFF: f32 = 0.55;
 
-/// Subtle edge-anchored stretch transform when overscrolled past legal pan bounds.
+/// Edge-anchored nonlinear elastic membrane stretch transform when overscrolled past legal pan bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasStretchTransform {
+    /// Edge anchor in logical viewport pixels (`0.0` for min edge, `viewport_size` for max edge).
     pub pivot: Vec2,
+    /// Approximate peak stretch indicator (`1.0 + |pull|`) kept for compatibility and telemetry.
     pub scale: Vec2,
+    /// Signed elastic pull strength per axis in `[-CAMERA_ELASTIC_STRETCH_LIMIT, CAMERA_ELASTIC_STRETCH_LIMIT]`.
+    /// - `pull > 0`: overscrolled past min boundary (left / top, anchored at `u = 0`), strongest stretch at `u = 0`.
+    /// - `pull < 0`: overscrolled past max boundary (right / bottom, anchored at `u = 1`), strongest stretch at `u = 1`.
+    pub pull: Vec2,
+    /// Logical viewport size `(w, h)` used to normalize screen coordinates into `[0, 1]^2` UV space.
+    pub viewport_size: Vec2,
 }
 
 impl CanvasStretchTransform {
     pub const IDENTITY: Self = Self {
         pivot: Vec2::ZERO,
         scale: Vec2::new(1.0, 1.0),
+        pull: Vec2::ZERO,
+        viewport_size: Vec2::ZERO,
     };
 
     #[inline]
     pub fn is_identity(&self) -> bool {
-        (self.scale.x - 1.0).abs() <= 1.0e-6 && (self.scale.y - 1.0).abs() <= 1.0e-6
+        self.pull.x.abs() <= 1.0e-5 && self.pull.y.abs() <= 1.0e-5
     }
+}
+
+/// 1D elastic membrane inverse warp (`out_u -> src_u`) with power-law decay away from the pulled boundary.
+#[inline]
+fn elastic_axis_inv(u: f32, pull: f32) -> f32 {
+    let a = pull.clamp(-CAMERA_ELASTIC_STRETCH_LIMIT, CAMERA_ELASTIC_STRETCH_LIMIT);
+    if a.abs() <= 1.0e-6 {
+        return u;
+    }
+    let p = CAMERA_ELASTIC_FALLOFF_EXPONENT;
+    if a > 0.0 {
+        if u <= 0.0 {
+            u * (1.0 - a)
+        } else if u >= 1.0 {
+            u - a / p
+        } else {
+            u - (a / p) * (1.0 - (1.0 - u).powf(p))
+        }
+    } else {
+        let s = -a;
+        if u <= 0.0 {
+            u + s / p
+        } else if u >= 1.0 {
+            1.0 + (u - 1.0) * (1.0 - s)
+        } else {
+            u + (s / p) * (1.0 - u.powf(p))
+        }
+    }
+}
+
+/// Derivative `d(src_u)/d(out_u)` of [`elastic_axis_inv`], strictly in `[1 - |pull|, 1]`.
+#[inline]
+fn elastic_axis_inv_deriv(u: f32, pull: f32) -> f32 {
+    let a = pull.clamp(-CAMERA_ELASTIC_STRETCH_LIMIT, CAMERA_ELASTIC_STRETCH_LIMIT);
+    if a.abs() <= 1.0e-6 {
+        return 1.0;
+    }
+    let pm1 = CAMERA_ELASTIC_FALLOFF_EXPONENT - 1.0;
+    if a > 0.0 {
+        if u <= 0.0 {
+            1.0 - a
+        } else if u >= 1.0 {
+            1.0
+        } else {
+            1.0 - a * (1.0 - u).powf(pm1)
+        }
+    } else {
+        let s = -a;
+        if u <= 0.0 {
+            1.0
+        } else if u >= 1.0 {
+            1.0 - s
+        } else {
+            1.0 - s * u.powf(pm1)
+        }
+    }
+}
+
+/// Local tensile strain `epsilon(u) in [0, |pull|]`: maximum at the pulled edge, zero at the far edge.
+#[inline]
+fn elastic_axis_strain(u: f32, pull: f32) -> f32 {
+    let a = pull.clamp(-CAMERA_ELASTIC_STRETCH_LIMIT, CAMERA_ELASTIC_STRETCH_LIMIT);
+    if a.abs() <= 1.0e-6 {
+        return 0.0;
+    }
+    let pm1 = CAMERA_ELASTIC_FALLOFF_EXPONENT - 1.0;
+    let uc = u.clamp(0.0, 1.0);
+    if a > 0.0 {
+        a * (1.0 - uc).powf(pm1)
+    } else {
+        (-a) * uc.powf(pm1)
+    }
+}
+
+/// Sealed Poisson transverse offset (`0` at `t <= 0` and `t >= 1` so viewport borders never tear).
+#[inline]
+fn elastic_poisson_offset(t: f32, cross_strain: f32) -> f32 {
+    if t <= 0.0 || t >= 1.0 || cross_strain <= 1.0e-6 {
+        return 0.0;
+    }
+    CAMERA_ELASTIC_POISSON_RATIO * cross_strain * (t - 0.5) * 4.0 * t * (1.0 - t)
+}
+
+/// 1D forward warp (`src_u -> out_u`) inverting [`elastic_axis_inv`] via 5 Newton-Raphson iterations.
+#[inline]
+fn elastic_axis_fwd(src: f32, pull: f32) -> f32 {
+    let a = pull.clamp(-CAMERA_ELASTIC_STRETCH_LIMIT, CAMERA_ELASTIC_STRETCH_LIMIT);
+    if a.abs() <= 1.0e-6 {
+        return src;
+    }
+    let mut u = src;
+    for _ in 0..5 {
+        let f = elastic_axis_inv(u, a) - src;
+        let df = elastic_axis_inv_deriv(u, a).max(0.1);
+        u -= f / df;
+    }
+    u
+}
+
+/// Full 2D inverse elastic warp (`out_uv -> src_uv`), matching `ELASTIC_STRETCH_WGSL` verbatim.
+#[inline]
+pub fn elastic_inverse_uv(out_uv: Vec2, pull: Vec2) -> Vec2 {
+    let u_base = elastic_axis_inv(out_uv.x, pull.x);
+    let v_base = elastic_axis_inv(out_uv.y, pull.y);
+    let eps_x = elastic_axis_strain(out_uv.x, pull.x);
+    let eps_y = elastic_axis_strain(out_uv.y, pull.y);
+    Vec2::new(
+        u_base + elastic_poisson_offset(u_base, eps_y),
+        v_base + elastic_poisson_offset(v_base, eps_x),
+    )
+}
+
+/// Full 2D forward elastic warp (`src_uv -> out_uv`), inverting [`elastic_inverse_uv`].
+#[inline]
+pub fn elastic_forward_uv(src_uv: Vec2, pull: Vec2) -> Vec2 {
+    let mut out = Vec2::new(
+        elastic_axis_fwd(src_uv.x, pull.x),
+        elastic_axis_fwd(src_uv.y, pull.y),
+    );
+    // 3 fixed-point refinements remove the small Poisson cross-coupling (< 1e-5 UV error).
+    for _ in 0..3 {
+        let eps_x = elastic_axis_strain(out.x, pull.x);
+        let eps_y = elastic_axis_strain(out.y, pull.y);
+        let u_base = elastic_axis_inv(out.x, pull.x);
+        let v_base = elastic_axis_inv(out.y, pull.y);
+        let target_u = src_uv.x - elastic_poisson_offset(u_base, eps_y);
+        let target_v = src_uv.y - elastic_poisson_offset(v_base, eps_x);
+        out.x = elastic_axis_fwd(target_u, pull.x);
+        out.y = elastic_axis_fwd(target_v, pull.y);
+    }
+    out
 }
 
 #[inline]
@@ -117,7 +264,7 @@ pub struct GraphCameraConfig {
     pub bounce_spring_omega: f32,
     /// 是否启用越界边缘微缩放拉伸。
     pub micro_stretch_enabled: bool,
-    /// 越界微缩放最大幅度（`0.0..=0.05`，默认 `0.018`，拖拽与回弹严格共用）。
+    /// 越界弹性拉伸最大幅度（`0.0..=0.45`，默认 `0.24`，拖拽与回弹严格共用）。
     pub micro_stretch_max: f32,
     /// 减弱动态模式：禁用越界微拉伸，并在松手后立即贴回合法边界（零回弹动画）。
     #[serde(default)]
@@ -201,32 +348,43 @@ impl GraphCamera {
         -self.render_pan / self.zoom.max(1.0e-4)
     }
 
-    /// Transforms a world point to viewport-local screen logical pixels.
+    /// Transforms a world point to unwarped viewport-local screen logical pixels
+    /// (used for scene-layer GPU rendering before the fullscreen elastic pixel-stretch pass).
+    #[inline]
+    pub fn world_to_screen_unwarped(&self, world: Vec2) -> Vec2 {
+        world * self.zoom + self.render_pan
+    }
+
+    /// Transforms a world point to viewport-local screen logical pixels (including nonlinear elastic stretch).
     #[inline]
     pub fn world_to_screen(&self, world: Vec2) -> Vec2 {
-        let base = world * self.zoom + self.render_pan;
-        if self.stretch.is_identity() {
-            base
+        let base = self.world_to_screen_unwarped(world);
+        if !self.stretch.is_identity()
+            && self.stretch.viewport_size.x > 1.0
+            && self.stretch.viewport_size.y > 1.0
+        {
+            let vp = self.stretch.viewport_size;
+            let src_uv = Vec2::new(base.x / vp.x, base.y / vp.y);
+            let out_uv = elastic_forward_uv(src_uv, self.stretch.pull);
+            Vec2::new(out_uv.x * vp.x, out_uv.y * vp.y)
         } else {
-            Vec2::new(
-                (base.x - self.stretch.pivot.x) * self.stretch.scale.x + self.stretch.pivot.x,
-                (base.y - self.stretch.pivot.y) * self.stretch.scale.y + self.stretch.pivot.y,
-            )
+            base
         }
     }
 
-    /// Transforms a viewport-local screen logical pixel point to world space.
+    /// Transforms a viewport-local screen logical pixel point to world space (inverting nonlinear elastic stretch).
     #[inline]
     pub fn screen_to_world(&self, screen: Vec2) -> Vec2 {
-        let unstretched = if self.stretch.is_identity() {
-            screen
+        let unstretched = if !self.stretch.is_identity()
+            && self.stretch.viewport_size.x > 1.0
+            && self.stretch.viewport_size.y > 1.0
+        {
+            let vp = self.stretch.viewport_size;
+            let out_uv = Vec2::new(screen.x / vp.x, screen.y / vp.y);
+            let src_uv = elastic_inverse_uv(out_uv, self.stretch.pull);
+            Vec2::new(src_uv.x * vp.x, src_uv.y * vp.y)
         } else {
-            Vec2::new(
-                (screen.x - self.stretch.pivot.x) / self.stretch.scale.x.max(1.0e-4)
-                    + self.stretch.pivot.x,
-                (screen.y - self.stretch.pivot.y) / self.stretch.scale.y.max(1.0e-4)
-                    + self.stretch.pivot.y,
-            )
+            screen
         };
         (unstretched - self.render_pan) / self.zoom.max(1.0e-4)
     }
@@ -307,16 +465,18 @@ impl GraphCamera {
         prev_pivot: f32,
         max_over: f32,
         stretch_max: f32,
-    ) -> (f32, f32) {
+    ) -> (f32, f32, f32) {
         let abs_over = over.abs();
         if abs_over <= CAMERA_BOUNCE_STOP_PX {
-            return (prev_pivot, 1.0);
+            return (prev_pivot, 1.0, 0.0);
         }
         let denom = (max_over.max(1.0) - CAMERA_BOUNCE_STOP_PX).max(1.0);
         let frac = ((abs_over - CAMERA_BOUNCE_STOP_PX) / denom).clamp(0.0, 1.0);
         let pivot = if over > 0.0 { 0.0 } else { edge_extent };
-        let amp = stretch_max.clamp(0.0, 0.05);
-        (pivot, 1.0 + amp * frac)
+        let amp = stretch_max.clamp(0.0, CAMERA_ELASTIC_STRETCH_LIMIT);
+        let mag = amp * frac;
+        let pull = if over > 0.0 { mag } else { -mag };
+        (pivot, 1.0 + mag, pull)
     }
 
     /// 根据当前两轴越界量 `over` 刷新 `self.stretch`（拖拽与回弹共用同一入口）。
@@ -325,14 +485,14 @@ impl GraphCamera {
             self.stretch = CanvasStretchTransform::IDENTITY;
             return;
         }
-        let (px, sx) = Self::compute_axis_stretch(
+        let (px, sx, pull_x) = Self::compute_axis_stretch(
             over.x,
             viewport_size.x,
             self.stretch.pivot.x,
             self.config.max_overscroll_px,
             self.config.micro_stretch_max,
         );
-        let (py, sy) = Self::compute_axis_stretch(
+        let (py, sy, pull_y) = Self::compute_axis_stretch(
             over.y,
             viewport_size.y,
             self.stretch.pivot.y,
@@ -342,6 +502,8 @@ impl GraphCamera {
         self.stretch = CanvasStretchTransform {
             pivot: Vec2::new(px, py),
             scale: Vec2::new(sx, sy),
+            pull: Vec2::new(pull_x, pull_y),
+            viewport_size,
         };
     }
 
@@ -928,7 +1090,8 @@ impl GraphCamera {
                 self.stretch.pivot.x,
                 self.stretch.pivot.y,
             ],
-            stretch_flags: [self.stretch.scale.x, self.stretch.scale.y, 0.0, 0.0],
+            // Scene-layer shaders render unwarped; nonlinear pixel stretch runs in the fullscreen post-pass.
+            stretch_flags: [1.0, 1.0, 0.0, 0.0],
         }
     }
 }
@@ -1086,7 +1249,7 @@ mod tests {
     #[test]
     fn single_axis_overscroll_locks_other_axis_shares_stretch_max_and_no_pivot_flip() {
         let mut cfg = GraphCameraConfig::default();
-        cfg.micro_stretch_max = 0.032; // 自定义幅度，检验拖拽与回弹共用 config.micro_stretch_max
+        cfg.micro_stretch_max = 0.42; // 自定义幅度，检验拖拽与回弹共用 config.micro_stretch_max
         let mut cam = GraphCamera::new(cfg);
         let vp = Vec2::new(1000.0, 600.0);
         let content = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(1600.0, 1200.0));
@@ -1102,10 +1265,10 @@ mod tests {
         assert_eq!(cam.render_pan.y, y_expected, "未越界 Y 轴必须 1:1 跟手");
         assert_eq!(cam.pan_velocity.y, 0.0, "未越界 Y 轴速度必须归零");
         assert!((cam.stretch.scale.y - 1.0).abs() < 1.0e-6);
-        // X 轴幅度应反映自定义 0.032（大于默认 0.018）
+        // X 轴幅度应反映自定义 0.42（大于默认 0.24）
         assert!(
             cam.stretch.scale.x > 1.0 + CAMERA_MICRO_STRETCH_MAX,
-            "拖拽应使用 config.micro_stretch_max=0.032，实得 {}",
+            "拖拽应使用 config.micro_stretch_max=0.42，实得 {}",
             cam.stretch.scale.x
         );
         assert_eq!(cam.stretch.pivot.x, 0.0);
@@ -1278,6 +1441,59 @@ mod tests {
             let animating = cam.step_bounce_back(1.0 / 60.0, vp, Some(bounds));
             assert!(!animating);
             assert_eq!(cam.render_pan.x, bounds.1.x);
+        }
+    }
+
+    #[test]
+    fn nonlinear_elastic_stretch_peaks_near_boundary_decays_far_and_roundtrips() {
+        let mut cam = GraphCamera::default();
+        let vp = Vec2::new(1000.0, 600.0);
+        let content = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(1200.0, 800.0));
+        let bounds = cam.compute_pan_bounds(vp, Some(content)).unwrap();
+
+        cam.raw_pan = Vec2::new(bounds.1.x, (bounds.0.y + bounds.1.y) * 0.5);
+        cam.render_pan = cam.raw_pan;
+        cam.begin_pan_drag();
+        cam.apply_pan_drag(Vec2::new(500.0, 0.0), 1.0 / 60.0, vp, Some(bounds));
+
+        assert!(cam.stretch.pull.x > 0.05, "left-edge overscroll must produce positive pull.x");
+        assert_eq!(cam.stretch.pull.y, 0.0);
+
+        // Verify local stretch near pulled left edge (u ~ 0.05) is much stronger than far edge (u ~ 0.90).
+        let near_a = cam.world_to_screen(cam.screen_to_world(Vec2::new(40.0, 300.0)));
+        let near_src_0 = Vec2::new(40.0, 300.0);
+        let near_src_1 = Vec2::new(60.0, 300.0);
+        let far_src_0 = Vec2::new(880.0, 300.0);
+        let far_src_1 = Vec2::new(900.0, 300.0);
+        let near_out_dx = elastic_forward_uv(Vec2::new(near_src_1.x / vp.x, 0.5), cam.stretch.pull).x * vp.x
+            - elastic_forward_uv(Vec2::new(near_src_0.x / vp.x, 0.5), cam.stretch.pull).x * vp.x;
+        let far_out_dx = elastic_forward_uv(Vec2::new(far_src_1.x / vp.x, 0.5), cam.stretch.pull).x * vp.x
+            - elastic_forward_uv(Vec2::new(far_src_0.x / vp.x, 0.5), cam.stretch.pull).x * vp.x;
+        assert!((near_a.x - 40.0).abs() < 1.0e-2);
+        assert!(
+            near_out_dx > far_out_dx + 1.5,
+            "near-edge stretch ({near_out_dx:.2}px) must significantly exceed far-edge ({far_out_dx:.2}px)"
+        );
+
+        // Verify borders remain sealed (no black gaps at u=0, u=1, v=0, v=1).
+        let left_edge = elastic_inverse_uv(Vec2::new(0.0, 0.5), cam.stretch.pull);
+        let top_edge = elastic_inverse_uv(Vec2::new(0.25, 0.0), cam.stretch.pull);
+        let bottom_edge = elastic_inverse_uv(Vec2::new(0.25, 1.0), cam.stretch.pull);
+        assert!(left_edge.x.abs() < 1.0e-5, "pulled left edge must stay sealed at u=0");
+        assert!(top_edge.y.abs() < 1.0e-5, "top border must stay sealed at v=0");
+        assert!((bottom_edge.y - 1.0).abs() < 1.0e-5, "bottom border must stay sealed at v=1");
+
+        // Verify world_to_screen / screen_to_world round-trip accuracy across the viewport.
+        for &sx in &[25.0_f32, 180.0, 500.0, 820.0, 960.0] {
+            for &sy in &[30.0_f32, 180.0, 300.0, 540.0] {
+                let screen = Vec2::new(sx, sy);
+                let world = cam.screen_to_world(screen);
+                let back = cam.world_to_screen(world);
+                assert!(
+                    (back - screen).length() < 0.05,
+                    "roundtrip mismatch at {screen:?}: got {back:?}"
+                );
+            }
         }
     }
 }

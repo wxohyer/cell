@@ -271,10 +271,10 @@
               <Label class="slider-label" text="回弹 ω"/>
               <Slider id="sld-cam-omega" class="inspector-slider" min="16" max="20" value="16" slot-grow="1"/>
             </HBox>
-            <Checkbox id="chk-cam-stretch" text="越界微缩放 (±1.8%)" checked="true"/>
+            <Checkbox id="chk-cam-stretch" text="越界弹性拉伸 (像素形变)" checked="true"/>
             <HBox class="slider-row" cross-align="center">
-              <Label class="slider-label" text="微缩幅"/>
-              <Slider id="sld-cam-stretch-max" class="inspector-slider" min="0" max="0.04" value="0.018" slot-grow="1"/>
+              <Label class="slider-label" text="弹性拉伸"/>
+              <Slider id="sld-cam-stretch-max" class="inspector-slider" min="0" max="0.45" value="0.24" slot-grow="1"/>
             </HBox>
             <Checkbox id="chk-trackpad-momentum" text="触控板惯性 ScrollPhase" checked="true"/>
             <Checkbox id="chk-edge-auto-pan" text="拖节点边缘自动平移" checked="true"/>

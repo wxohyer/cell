@@ -45,8 +45,7 @@ impl Slider {
             last_axis: 0.,
             drag_origin: 0.,
             default_value: None,
-            last_click_at: None,
-            last_click_pos: Vec2::ZERO,
+            click_tracker: crate::widgets::gesture::MultiClickTracker::default(),
             drag_alt_fine: false,
             fine_anchor: None,
             baseline: [min, max],
@@ -279,7 +278,7 @@ impl Slider {
         self.drag_alt_fine = false;
         self.keyboard_key = None;
         self.repeated_key = None;
-        self.last_click_at = None;
+        self.click_tracker.reset();
         self.dirty = true;
     }
     /// 返回当前解析后的样式配置。

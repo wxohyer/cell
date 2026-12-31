@@ -282,19 +282,7 @@ impl TextInput {
                 && decoration.is_none()
                 && self.gesture == GestureState::Idle
             {
-                let now = web_time::Instant::now();
-                let is_multi_click = self.edit.last_click_at.is_some_and(|prev| {
-                    now.saturating_duration_since(prev).as_secs_f32() <= 0.45
-                        && (pointer.position - self.edit.last_click_pos).length() <= 6.0
-                });
-                let click_count = if is_multi_click {
-                    (self.edit.click_count % 3) + 1
-                } else {
-                    1
-                };
-                self.edit.last_click_at = Some(now);
-                self.edit.last_click_pos = pointer.position;
-                self.edit.click_count = click_count;
+                let click_count = self.edit.click_tracker.register(pointer.position, 3);
 
                 let cursor = self.cursor_from_pointer(pointer.position);
                 self.break_undo_coalesce();
@@ -1142,6 +1130,7 @@ impl TextInput {
         {
             self.edit.suppress_blur_once |= ctx.focus_invalidated;
             self.edit.enter_pressed = false;
+            self.edit.click_tracker.reset();
             self.close_context_menu();
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {
@@ -1183,6 +1172,7 @@ impl TextInput {
                     PointerEventKind::Up => ctx.release_pointer(),
                     PointerEventKind::Cancel => {
                         self.gesture = GestureState::Idle;
+                        self.edit.click_tracker.reset();
                         self.edit.hovered = false;
                         self.model.dirty = true;
                         ctx.release_pointer();

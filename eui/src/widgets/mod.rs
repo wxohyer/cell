@@ -72,6 +72,7 @@ pub mod external_image;
 pub mod focus;
 pub mod form;
 pub mod frame_container;
+pub(crate) mod gesture;
 pub mod icon;
 pub mod image;
 pub mod input_number;

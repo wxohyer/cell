@@ -117,6 +117,7 @@ impl Widget for Slider {
                 let update = self.finish();
                 ctx.apply_widget_update(update);
             }
+            self.click_tracker.reset();
             self.focus_visible = false;
             self.dirty = true;
         }
@@ -134,13 +135,7 @@ impl Widget for Slider {
                     let update = self.finish();
                     ctx.apply_widget_update(update);
                 }
-                let now = web_time::Instant::now();
-                let is_double_click = self.last_click_at.is_some_and(|prev| {
-                    now.saturating_duration_since(prev).as_secs_f32() <= 0.45
-                        && (pointer.position - self.last_click_pos).length() <= 6.0
-                });
-                self.last_click_at = Some(now);
-                self.last_click_pos = pointer.position;
+                let is_double_click = self.click_tracker.register_double_click(pointer.position);
                 if is_double_click
                     && let Some(default_val) = self.default_value
                     && self.max > self.min
@@ -155,7 +150,6 @@ impl Widget for Slider {
                     } else {
                         0
                     };
-                    self.last_click_at = None;
                     let output = self.edit_once(handle, default_val);
                     self.dirty = true;
                     ctx.apply_widget_update(output);

@@ -42,14 +42,9 @@ pub(super) enum Press {
     },
 }
 
-const DIVIDER_HIT_HALF_WIDTH: f32 = 4.5;
-const DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(450);
-const DRAG_THRESHOLD: f32 = 4.0;
+use crate::widgets::gesture::{MULTI_CLICK_INTERVAL, within_click_distance};
 
-fn within_click_distance(a: Vec2, b: Vec2) -> bool {
-    let delta = a - b;
-    delta.x * delta.x + delta.y * delta.y <= DRAG_THRESHOLD * DRAG_THRESHOLD
-}
+const DIVIDER_HIT_HALF_WIDTH: f32 = 4.5;
 
 pub(super) struct RowDrag {
     start: Vec2,
@@ -443,7 +438,7 @@ impl TreeGrid {
                                         && col == column
                                         && within_click_distance(at, scene_point)
                                         && now.saturating_duration_since(time)
-                                            <= DOUBLE_CLICK_INTERVAL
+                                            <= MULTI_CLICK_INTERVAL
                                 }) {
                                     let value = self.keyed_row_action(
                                         hit.id,

@@ -950,61 +950,126 @@ impl TabView {
         }
 
         // Continuous 1px anti-aliased contour around the active tab silhouette meeting the bar baseline.
+        // When flush against the tab bar's top/side edges (which already carry the outer region border),
+        // skip the overlapping outer edge and render only the inner divider legs so no double line or
+        // concentric corner arc appears.
         let border = self.style.active_border_color;
         if border.a() > 0 {
-            let mut contour = Vec::with_capacity(ARC_STEPS * 4 + 8);
+            let at_top_edge = bounds.min.y <= self.tab_bar_bounds.min.y + 0.5;
             let base_y = bounds.max.y - 0.5;
-            if r_fillet > 0.5 && !at_left_edge {
-                let cx_l = bounds.min.x - r_fillet;
-                let cy_l = base_y - r_fillet;
-                for step in 0..=ARC_STEPS {
-                    let t = step as f32 / ARC_STEPS as f32;
-                    let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
-                    contour.push(Vec2::new(
-                        cx_l + r_fillet * angle.cos(),
-                        cy_l + r_fillet * angle.sin(),
-                    ));
+            let stroke = StrokeStyle::new(border, 1.0);
+            if at_top_edge {
+                let top_y = bounds.min.y;
+                if !at_left_edge {
+                    let mut left = Vec::with_capacity(ARC_STEPS * 2 + 4);
+                    if r_fillet > 0.5 {
+                        let cx_l = bounds.min.x - r_fillet;
+                        let cy_l = base_y - r_fillet;
+                        for step in 0..=ARC_STEPS {
+                            let t = step as f32 / ARC_STEPS as f32;
+                            let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
+                            left.push(Vec2::new(
+                                cx_l + r_fillet * angle.cos(),
+                                cy_l + r_fillet * angle.sin(),
+                            ));
+                        }
+                    } else {
+                        left.push(Vec2::new(bounds.min.x + 0.5, base_y));
+                    }
+                    let tl_cx = bounds.min.x + 0.5 + r_top_l;
+                    let tl_cy = top_y + r_top_l;
+                    for step in 0..=ARC_STEPS {
+                        let t = step as f32 / ARC_STEPS as f32;
+                        let angle = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
+                        left.push(Vec2::new(
+                            tl_cx + r_top_l * angle.cos(),
+                            tl_cy + r_top_l * angle.sin(),
+                        ));
+                    }
+                    renderer.draw_polyline_aa(&left, stroke);
+                }
+                if !at_right_edge {
+                    let mut right = Vec::with_capacity(ARC_STEPS * 2 + 4);
+                    let tr_cx = bounds.max.x - 0.5 - r_top_r;
+                    let tr_cy = top_y + r_top_r;
+                    for step in 0..=ARC_STEPS {
+                        let t = step as f32 / ARC_STEPS as f32;
+                        let angle = 1.5 * std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
+                        right.push(Vec2::new(
+                            tr_cx + r_top_r * angle.cos(),
+                            tr_cy + r_top_r * angle.sin(),
+                        ));
+                    }
+                    if r_fillet > 0.5 {
+                        let cx_r = bounds.max.x + r_fillet;
+                        let cy_r = base_y - r_fillet;
+                        for step in 0..=ARC_STEPS {
+                            let t = step as f32 / ARC_STEPS as f32;
+                            let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
+                            right.push(Vec2::new(
+                                cx_r + r_fillet * angle.cos(),
+                                cy_r + r_fillet * angle.sin(),
+                            ));
+                        }
+                    } else {
+                        right.push(Vec2::new(bounds.max.x - 0.5, base_y));
+                    }
+                    renderer.draw_polyline_aa(&right, stroke);
                 }
             } else {
-                contour.push(Vec2::new(bounds.min.x + 0.5, base_y));
-            }
-            // Top-left rounded corner (pi -> 3*pi/2)
-            let tl_cx = bounds.min.x + 0.5 + r_top_l;
-            let tl_cy = bounds.min.y + 0.5 + r_top_l;
-            for step in 0..=ARC_STEPS {
-                let t = step as f32 / ARC_STEPS as f32;
-                let angle = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
-                contour.push(Vec2::new(
-                    tl_cx + r_top_l * angle.cos(),
-                    tl_cy + r_top_l * angle.sin(),
-                ));
-            }
-            // Top-right rounded corner (3*pi/2 -> 2*pi)
-            let tr_cx = bounds.max.x - 0.5 - r_top_r;
-            let tr_cy = bounds.min.y + 0.5 + r_top_r;
-            for step in 0..=ARC_STEPS {
-                let t = step as f32 / ARC_STEPS as f32;
-                let angle = 1.5 * std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
-                contour.push(Vec2::new(
-                    tr_cx + r_top_r * angle.cos(),
-                    tr_cy + r_top_r * angle.sin(),
-                ));
-            }
-            if r_fillet > 0.5 && !at_right_edge {
-                let cx_r = bounds.max.x + r_fillet;
-                let cy_r = base_y - r_fillet;
+                let mut contour = Vec::with_capacity(ARC_STEPS * 4 + 8);
+                if r_fillet > 0.5 && !at_left_edge {
+                    let cx_l = bounds.min.x - r_fillet;
+                    let cy_l = base_y - r_fillet;
+                    for step in 0..=ARC_STEPS {
+                        let t = step as f32 / ARC_STEPS as f32;
+                        let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
+                        contour.push(Vec2::new(
+                            cx_l + r_fillet * angle.cos(),
+                            cy_l + r_fillet * angle.sin(),
+                        ));
+                    }
+                } else {
+                    contour.push(Vec2::new(bounds.min.x + 0.5, base_y));
+                }
+                // Top-left rounded corner (pi -> 3*pi/2)
+                let tl_cx = bounds.min.x + 0.5 + r_top_l;
+                let tl_cy = bounds.min.y + 0.5 + r_top_l;
                 for step in 0..=ARC_STEPS {
                     let t = step as f32 / ARC_STEPS as f32;
-                    let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
+                    let angle = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
                     contour.push(Vec2::new(
-                        cx_r + r_fillet * angle.cos(),
-                        cy_r + r_fillet * angle.sin(),
+                        tl_cx + r_top_l * angle.cos(),
+                        tl_cy + r_top_l * angle.sin(),
                     ));
                 }
-            } else {
-                contour.push(Vec2::new(bounds.max.x - 0.5, base_y));
+                // Top-right rounded corner (3*pi/2 -> 2*pi)
+                let tr_cx = bounds.max.x - 0.5 - r_top_r;
+                let tr_cy = bounds.min.y + 0.5 + r_top_r;
+                for step in 0..=ARC_STEPS {
+                    let t = step as f32 / ARC_STEPS as f32;
+                    let angle = 1.5 * std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
+                    contour.push(Vec2::new(
+                        tr_cx + r_top_r * angle.cos(),
+                        tr_cy + r_top_r * angle.sin(),
+                    ));
+                }
+                if r_fillet > 0.5 && !at_right_edge {
+                    let cx_r = bounds.max.x + r_fillet;
+                    let cy_r = base_y - r_fillet;
+                    for step in 0..=ARC_STEPS {
+                        let t = step as f32 / ARC_STEPS as f32;
+                        let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
+                        contour.push(Vec2::new(
+                            cx_r + r_fillet * angle.cos(),
+                            cy_r + r_fillet * angle.sin(),
+                        ));
+                    }
+                } else {
+                    contour.push(Vec2::new(bounds.max.x - 0.5, base_y));
+                }
+                renderer.draw_polyline_aa(&contour, stroke);
             }
-            renderer.draw_polyline_aa(&contour, StrokeStyle::new(border, 1.0));
         }
     }
 

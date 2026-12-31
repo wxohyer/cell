@@ -5,7 +5,10 @@ use blueprint_definition::function_library::{
     CallableDeterminism, CallableEffect, CallableKind, ImplementationRef, QueryEpoch,
 };
 use blueprint_definition::{ExportId, FunctionPurity, PortId};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumericFunctionSelector {
     pub function: ExportId,
@@ -223,22 +226,54 @@ fn validate_closure(
         .graphs
         .get(&entry.graph)
         .ok_or_else(|| fail("numeric graph missing".into(), None))?;
-    if program.locals.get(&entry.graph).is_some_and(|locals| {
-        locals.values().any(|l| {
-            !matches!(
-                l.data_type,
-                ValueType::Float | ValueType::Int | ValueType::Bool
-            )
-        })
-    }) {
-        return Err(fail(
-            "numeric function locals must be scalar numbers or booleans".into(),
-            None,
-        ));
+    // 只校验从 entry 节点可达的节点：多函数共用一张图时，图中其他函数的
+    // 节点（包括调用本函数的节点）不应让本函数被误判递归或不纯。
+    // 可达性沿执行边（execution_outputs）与数据边（inputs 的来源节点）传播：
+    // 纯节点由可达执行节点的数据输入拉入。收集后按节点 id 排序遍历，
+    // 保证校验顺序与 HashMap 迭代顺序无关（确定性）。
+    let reachable = {
+        let mut visited: BTreeSet<&str> = BTreeSet::new();
+        let mut pending: Vec<&str> = vec![entry.node.as_str()];
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let node = graph
+                .nodes
+                .get(id)
+                .ok_or_else(|| fail(format!("numeric reachable node missing: {id}"), None))?;
+            pending.extend(node.execution_outputs.values().map(String::as_str));
+            pending.extend(node.inputs.values().map(|(source, _)| source.as_str()));
+        }
+        visited
+    };
+    // locals 同样只查可达 GetLocal/SetLocal 实际引用的声明，避免共用图里
+    // 其他函数的非标量 local 误拒本函数。
+    if let Some(locals) = program.locals.get(&entry.graph) {
+        let referenced_non_scalar = reachable.iter().any(|id| {
+            let variable = match &graph.nodes[*id].kind {
+                NodeKind::GetLocal { variable, .. } | NodeKind::SetLocal { variable, .. } => {
+                    Some(variable)
+                }
+                _ => None,
+            };
+            variable.and_then(|v| locals.get(v)).is_some_and(|l| {
+                !matches!(
+                    l.data_type,
+                    ValueType::Float | ValueType::Int | ValueType::Bool
+                )
+            })
+        });
+        if referenced_non_scalar {
+            return Err(fail(
+                "numeric function locals must be scalar numbers or booleans".into(),
+                None,
+            ));
+        }
     }
     stack.push(function);
     let mut max_child_height = 0usize;
-    for node in graph.nodes.values() {
+    for node in reachable.iter().map(|id| &graph.nodes[*id]) {
         // Count the expression tree as well as the Blueprint node. Evaluation
         // still charges each operation through the ordinary VM step budget.
         let weight = match &node.kind {
@@ -291,8 +326,7 @@ fn validate_closure(
                 .values()
                 .all(|t| matches!(t, ValueType::Float | ValueType::Int | ValueType::Bool)),
             NodeKind::CallFunction { export, .. } => {
-                let child_height =
-                    validate_closure(program, *export, stack, memo_height, nodes)?;
+                let child_height = validate_closure(program, *export, stack, memo_height, nodes)?;
                 max_child_height = max_child_height.max(child_height);
                 true
             }
@@ -486,6 +520,146 @@ mod tests {
             let mut nodes = 0;
             let err = validate_closure(&p65, root65, &mut stack, &mut memo, &mut nodes)
                 .expect_err("65-deep independent DAG must fail depth limit");
+            assert_eq!(
+                err.message, "numeric function recursion or call depth limit",
+                "short_first={short_first}"
+            );
+        }
+    }
+    /// 构造多函数共用同一张图的纯函数 DAG 调用链：66 个 entry 共用一张图、
+    /// 靠各自的 begin 节点区分（合法形状）。图中还放一个不可达的不纯节点与
+    /// 一个不可达的自调用节点，校验不得因它们误拒（整图扫描时代的假阳性来源）。
+    fn build_shared_graph_dag_program(
+        depth: usize,
+        short_first: bool,
+    ) -> (CompiledProgram, ExportId) {
+        let mut ids = SystemIdGenerator;
+        let owner = crate::SourceOwner {
+            project: ids.generate::<crate::OwnerId>().into_raw(),
+            resource: ids.generate::<crate::OwnerId>().into_raw(),
+            definition: ids.generate(),
+        };
+        let mut p = CompiledProgram::new(owner);
+        let x_port: PortId = ids.generate();
+        let y_port: PortId = ids.generate();
+        let fns: Vec<ExportId> = (0..depth).map(|_| ids.generate()).collect();
+        let mid = depth / 2;
+        let gid: blueprint_definition::GraphId = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new(
+            "x",
+            NodeKind::Input {
+                name: x_port.to_string(),
+                ty: ValueType::Float,
+            },
+        ));
+        // 不可达的不纯节点与自调用节点：整图扫描会误拒，可达性遍历必须忽略。
+        g.add_node(Node::new("unreachable_delay", NodeKind::Delay));
+        g.add_node(Node::new(
+            "unreachable_self_call",
+            NodeKind::CallFunction {
+                export: fns[0],
+                purity: FunctionPurity::Pure,
+                inputs: BTreeMap::from([(x_port.to_string(), ValueType::Float)]),
+                outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+            },
+        ));
+        let call_kind = |export: ExportId| NodeKind::CallFunction {
+            export,
+            purity: FunctionPurity::Pure,
+            inputs: BTreeMap::from([(x_port.to_string(), ValueType::Float)]),
+            outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+        };
+        for i in 0..depth {
+            let begin = format!("begin{i}");
+            let ret = format!("ret{i}");
+            g.add_node(Node::new(&begin, NodeKind::BeginPlay));
+            g.add_node(Node::new(
+                &ret,
+                NodeKind::Return {
+                    outputs: BTreeMap::from([(y_port.to_string(), ValueType::Float)]),
+                },
+            ));
+            if i + 1 == depth {
+                g.connect("x", "out", &ret, &y_port.to_string()).unwrap();
+            } else if i == 0 {
+                let (short_name, long_name) = if short_first {
+                    ("a_call_short", "z_call_long")
+                } else {
+                    ("z_call_short", "a_call_long")
+                };
+                g.add_node(Node::new(short_name, call_kind(fns[mid])));
+                g.add_node(Node::new(long_name, call_kind(fns[1])));
+                g.add_node(Node::new("add0", NodeKind::Add));
+                g.connect("x", "out", short_name, &x_port.to_string())
+                    .unwrap();
+                g.connect("x", "out", long_name, &x_port.to_string())
+                    .unwrap();
+                g.connect(short_name, &y_port.to_string(), "add0", "lhs")
+                    .unwrap();
+                g.connect(long_name, &y_port.to_string(), "add0", "rhs")
+                    .unwrap();
+                g.connect("add0", "sum", &ret, &y_port.to_string()).unwrap();
+            } else {
+                let call = format!("call{i}");
+                g.add_node(Node::new(&call, call_kind(fns[i + 1])));
+                g.connect("x", "out", &call, &x_port.to_string()).unwrap();
+                g.connect(&call, &y_port.to_string(), &ret, &y_port.to_string())
+                    .unwrap();
+            }
+            g.connect_execution(&begin, "then", &ret).unwrap();
+            p.entries.insert(
+                EntryKey::Function(fns[i]),
+                CompiledEntry {
+                    graph: gid,
+                    node: begin,
+                    inputs: vec![EntryPort {
+                        id: x_port,
+                        name: "x".into(),
+                        ty: ValueType::Float,
+                    }],
+                    outputs: vec![EntryPort {
+                        id: y_port,
+                        name: "y".into(),
+                        ty: ValueType::Float,
+                    }],
+                },
+            );
+            p.function_purities.insert(fns[i], FunctionPurity::Pure);
+        }
+        p.graphs.insert(gid, Arc::new(g));
+        (p, fns[0])
+    }
+
+    #[test]
+    fn numeric_closure_shared_graph_reachability_and_depth_boundary() {
+        // 共用图浅链（深度 4）：不得因图中其他函数的节点/不可达不纯节点误拒。
+        let (p4, root4) = build_shared_graph_dag_program(4, true);
+        let mut stack = Vec::new();
+        let mut memo = BTreeMap::new();
+        let mut nodes = 0;
+        let h = validate_closure(&p4, root4, &mut stack, &mut memo, &mut nodes)
+            .expect("4-deep shared-graph DAG must pass (no whole-graph false rejection)");
+        assert_eq!(h, 4);
+
+        // 共用图深度恰好 64：边界通过。
+        let (p64, root64) = build_shared_graph_dag_program(64, true);
+        let mut stack = Vec::new();
+        let mut memo = BTreeMap::new();
+        let mut nodes = 0;
+        let h = validate_closure(&p64, root64, &mut stack, &mut memo, &mut nodes)
+            .expect("64-deep shared-graph DAG must pass");
+        assert_eq!(h, 64);
+
+        // 共用图深度 65：无论短/长路径谁先访问，都必须精确因深度超限被拒绝
+        // （共用图是唯一能造出 >64 深度的形状，graphs<=64 不在此层拦截）。
+        for short_first in [true, false] {
+            let (p65, root65) = build_shared_graph_dag_program(65, short_first);
+            let mut stack = Vec::new();
+            let mut memo = BTreeMap::new();
+            let mut nodes = 0;
+            let err = validate_closure(&p65, root65, &mut stack, &mut memo, &mut nodes)
+                .expect_err("65-deep shared-graph DAG must fail depth limit");
             assert_eq!(
                 err.message, "numeric function recursion or call depth limit",
                 "short_first={short_first}"

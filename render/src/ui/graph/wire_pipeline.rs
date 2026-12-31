@@ -31,10 +31,12 @@ pub struct WireUploadStats {
     pub full_reupload: bool,
 }
 
-/// Dual-stage depth-deduplicated instanced wire GPU pipeline.
+/// Instanced wire GPU pipeline supporting zero-seam `BlendOperation::Max` wire-layer rendering
+/// as well as dual-stage Early-Z / PMA fallback modes.
 pub struct GraphWirePipeline {
     pipeline_core: wgpu::RenderPipeline,
     pipeline_feather: wgpu::RenderPipeline,
+    pipeline_max_depth: wgpu::RenderPipeline,
     pipeline_feather_no_depth: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     camera_buffer: wgpu::Buffer,
@@ -101,6 +103,7 @@ impl GraphWirePipeline {
         format: wgpu::TextureFormat,
         vs_entry: &'static str,
         fs_entry: &'static str,
+        blend: wgpu::BlendState,
         depth_stencil: Option<wgpu::DepthStencilState>,
         label: &'static str,
     ) -> wgpu::RenderPipeline {
@@ -118,7 +121,7 @@ impl GraphWirePipeline {
                 entry_point: Some(fs_entry),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    blend: Some(blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -193,8 +196,7 @@ impl GraphWirePipeline {
             immediate_size: 0,
         });
 
-        // Sub-pass A: solid opaque core writes Depth24Plus (`Less`) so overlapping segments
-        // of the same wire never double-blend at joints.
+        // Sub-pass A fallback: solid opaque core writes Depth24Plus (`Less`).
         let pipeline_core = Self::build_pipeline(
             device,
             &shader,
@@ -202,6 +204,7 @@ impl GraphWirePipeline {
             format,
             "vs_core",
             "fs_core",
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             Some(wgpu::DepthStencilState {
                 format: EARLY_Z_DEPTH_FORMAT,
                 depth_write_enabled: Some(true),
@@ -212,7 +215,7 @@ impl GraphWirePipeline {
             "render.ui.graph.wire.pipeline.core_depth",
         );
 
-        // Sub-pass B: AA feather & orb glow read depth (`LessEqual`, `depth_write_enabled: false`).
+        // Sub-pass B fallback: AA feather & orb glow read depth (`LessEqual`, PMA).
         let pipeline_feather = Self::build_pipeline(
             device,
             &shader,
@@ -220,6 +223,7 @@ impl GraphWirePipeline {
             format,
             "vs_feather_orb",
             "fs_feather_orb",
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             Some(wgpu::DepthStencilState {
                 format: EARLY_Z_DEPTH_FORMAT,
                 depth_write_enabled: Some(false),
@@ -230,6 +234,39 @@ impl GraphWirePipeline {
             "render.ui.graph.wire.pipeline.feather_depth",
         );
 
+        // Primary zero-seam wire-layer pass: `BlendOperation::Max` performs exact capsule union
+        // at every segment joint (zero double-blending, zero core/feather seam) while still
+        // Early-Z testing against the opaque node depth prepass.
+        let max_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            },
+        };
+        let pipeline_max_depth = Self::build_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            "vs_feather_orb",
+            "fs_feather_orb",
+            max_blend,
+            Some(wgpu::DepthStencilState {
+                format: EARLY_Z_DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            "render.ui.graph.wire.pipeline.max_depth",
+        );
+
         let pipeline_feather_no_depth = Self::build_pipeline(
             device,
             &shader,
@@ -237,6 +274,7 @@ impl GraphWirePipeline {
             format,
             "vs_feather_orb",
             "fs_feather_orb",
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
             None,
             "render.ui.graph.wire.pipeline.feather_no_depth",
         );
@@ -285,6 +323,7 @@ impl GraphWirePipeline {
         Self {
             pipeline_core,
             pipeline_feather,
+            pipeline_max_depth,
             pipeline_feather_no_depth,
             bind_group_layout,
             camera_buffer,
@@ -428,6 +467,32 @@ impl GraphWirePipeline {
             * std::mem::size_of::<WireSegInstance>()) as u64
     }
 
+    /// Returns true if there is at least one core or orb wire segment to render.
+    #[inline]
+    pub fn has_segments(&self) -> bool {
+        self.core_count > 0 || self.orb_count > 0
+    }
+
+    /// Records zero-seam `BlendOperation::Max` wire + orb draw calls into a transparent
+    /// offscreen wire-layer render pass sharing the `Depth24Plus` Early-Z attachment.
+    /// Returns the number of draw calls emitted (0..=2).
+    pub fn draw_max_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
+        let mut draws = 0u32;
+        if self.core_count > 0 {
+            pass.set_pipeline(&self.pipeline_max_depth);
+            pass.set_bind_group(0, &self.core_bind_group, &[]);
+            pass.draw(0..6, 0..self.core_count);
+            draws += 1;
+        }
+        if self.orb_count > 0 {
+            pass.set_pipeline(&self.pipeline_max_depth);
+            pass.set_bind_group(0, &self.orb_bind_group, &[]);
+            pass.draw(0..6, 0..self.orb_count);
+            draws += 1;
+        }
+        draws
+    }
+
     /// Records dual-stage depth-deduplicated wire draw calls into a `Depth24Plus` render pass.
     /// Returns the number of draw calls emitted (0..=3).
     pub fn draw_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
@@ -517,18 +582,18 @@ mod tests {
             );
         }
 
-        // Static regression guards for Metal/DXC UB fixes.
+        // Static regression guards for analytical AA, erf glow, and Metal/DXC pow() UB safety.
         assert!(
-            !GRAPH_WIRE_WGSL_SOURCE.contains("smoothstep(half_w * 0.6, orb_r * 0.58"),
-            "hot_core smoothstep must enforce edge1 > edge0"
+            GRAPH_WIRE_WGSL_SOURCE.contains("fwidth(dist)"),
+            "wire.wgsl must use fwidth(dist)-floored symmetric AA"
         );
         assert!(
-            GRAPH_WIRE_WGSL_SOURCE.contains("max(1.0 - delta_u / tail_len, 1e-4)"),
+            GRAPH_WIRE_WGSL_SOURCE.contains("fn approx_erf"),
+            "wire.wgsl must provide analytical erf() Gaussian outer glow"
+        );
+        assert!(
+            GRAPH_WIRE_WGSL_SOURCE.contains("max(1.0 - u_tail, 1e-4)"),
             "orb tail pow() input must be clamped >= 1e-4"
-        );
-        assert!(
-            GRAPH_WIRE_WGSL_SOURCE.contains("max(1.0 - (-delta_u) / head_len, 1e-4)"),
-            "orb head pow() input must be clamped >= 1e-4"
         );
     }
 }

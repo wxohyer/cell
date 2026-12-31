@@ -230,7 +230,7 @@ impl Default for WireQualityConfig {
 impl WireQualityConfig {
     pub fn high() -> Self {
         Self {
-            flatness_tol_px: 0.75,
+            flatness_tol_px: 0.45,
             max_depth: 6,
             viewport_culling: true,
             orb_layer_split: true,
@@ -243,7 +243,7 @@ impl WireQualityConfig {
 
     pub fn balanced() -> Self {
         Self {
-            flatness_tol_px: 1.25,
+            flatness_tol_px: 0.85,
             max_depth: 5,
             viewport_culling: true,
             orb_layer_split: true,
@@ -256,7 +256,7 @@ impl WireQualityConfig {
 
     pub fn performance() -> Self {
         Self {
-            flatness_tol_px: 2.25,
+            flatness_tol_px: 1.60,
             max_depth: 4,
             viewport_culling: true,
             orb_layer_split: true,
@@ -270,7 +270,7 @@ impl WireQualityConfig {
     /// Computes world-space flatness tolerance for a given zoom factor.
     #[inline]
     pub fn world_flatness_tol(&self, zoom: f32) -> f32 {
-        (self.flatness_tol_px.max(0.15)) / zoom.max(0.05)
+        (self.flatness_tol_px.max(0.10)) / zoom.max(0.15)
     }
 }
 

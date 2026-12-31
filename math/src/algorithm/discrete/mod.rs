@@ -89,26 +89,14 @@ pub fn split_cubic_bezier_2d(
     ([p0, q0, r0, s], [s, r1, q2, p3])
 }
 
-/// 计算二维三次贝塞尔曲线控制点到弦 `p0 -> p3` 的最大距离平方（用于平坦度判定）。
+/// 计算二维三次贝塞尔曲线控制点到有限弦段 `[p0, p3]` 的最大距离平方（用于平坦度判定）。
 ///
-/// 当弦长近似为零（`chord_len_sq <= 1e-6`）时，退化为控制点到 `p0` 的最大距离平方，
-/// 避免零除或漏判闭环/回折曲线。
+/// 采用有限线段距离而非无限直线距离，确保回折/反向环路（`p1`/`p2` 沿弦方向外伸）
+/// 不会被误判为平坦而提前终止细分。
 #[inline]
 pub fn cubic_bezier_flatness_sq(p0: Point2, p1: Point2, p2: Point2, p3: Point2) -> f32 {
-    let chord = p3 - p0;
-    let chord_len_sq = chord.length_squared();
-    if chord_len_sq <= 1.0e-6 {
-        let d1 = (p1 - p0).length_squared();
-        let d2 = (p2 - p0).length_squared();
-        return d1.max(d2);
-    }
-    let inv_len_sq = 1.0 / chord_len_sq;
-    let v1 = p1 - p0;
-    let v2 = p2 - p0;
-    let cross1 = chord.x * v1.y - chord.y * v1.x;
-    let cross2 = chord.x * v2.y - chord.y * v2.x;
-    let d1_sq = (cross1 * cross1) * inv_len_sq;
-    let d2_sq = (cross2 * cross2) * inv_len_sq;
+    let (d1_sq, _) = point_to_segment_distance_sq(p1, p0, p3);
+    let (d2_sq, _) = point_to_segment_distance_sq(p2, p0, p3);
     d1_sq.max(d2_sq)
 }
 

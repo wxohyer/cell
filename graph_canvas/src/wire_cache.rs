@@ -108,12 +108,21 @@ fn rects_close(a: Rect, b: Rect) -> bool {
         && (a.max.y - b.max.y).abs() <= 1.0e-3
 }
 
-/// Computes horizontal cubic Bezier control points for one span `(a -> b)` with curve tension.
+/// Computes horizontal cubic Bezier control points for one span `(a -> b)` with smooth
+/// forward S-curve and backward loop-back handles.
 #[inline]
 pub fn wire_span_control_points(a: Vec2, b: Vec2, tension: f32) -> [Point2; 4] {
-    let dx = (b.x - a.x).abs();
-    let dy = (b.y - a.y).abs();
-    let handle = (dx * tension).max((dy * 0.25).min(140.0)).max(28.0);
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let chord = (dx * dx + dy * dy).sqrt();
+    // Preserve existing default `tension = 0.45` as 1.0x reference scale so saved presets stay stable.
+    let tension_scale = (tension / 0.45).clamp(0.15, 2.5);
+    let raw_handle = if dx >= 0.0 {
+        (dx * 0.5).clamp((chord * 0.45).min(16.0), 180.0)
+    } else {
+        (-dx * 0.42).max(dy.abs() * 0.35 + 24.0).clamp(22.0, 170.0)
+    };
+    let handle = (raw_handle * tension_scale).max(0.0);
     let p0 = Point2::new(a.x, a.y);
     let p1 = Point2::new(a.x + handle, a.y);
     let p2 = Point2::new(b.x - handle, b.y);
@@ -256,7 +265,9 @@ fn tessellate_wire_chain(
             pulse_params: [-1.0, 0.0],
             flags,
             wire_id_lo: wire.key.0 as u32,
-            taper_and_alpha: [style.orb_tail_length, 1.0],
+            // Slot `taper_and_alpha[0]` carries total wire world arc length so the GPU shader
+            // renders a true screen-space circular teardrop orb head regardless of wire length.
+            taper_and_alpha: [total_len.max(1.0), 1.0],
         });
         out_spans.push(span_idx);
     }

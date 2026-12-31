@@ -1277,7 +1277,7 @@ impl<'a> ChunkCompiler<'a> {
                     let mut cache = HashMap::new();
                     let mut active = HashSet::new();
                     let mut state_dep = false;
-                    let call_outputs = self.emit_call_function_effect(
+                    let (call_outputs, call_pc) = self.emit_call_function_effect(
                         node,
                         *export,
                         *purity,
@@ -1287,18 +1287,15 @@ impl<'a> ChunkCompiler<'a> {
                     )?;
                     let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
                     self.code[charge_idx].a = weight;
-                    // 不纯 CallFunction 仅保护 CallFn 之前的前置纯序言，避免提交后 epoch 变更误重放；
-                    // 纯 CallFunction 保护到 CallFn 之后一格，支持子帧内 epoch 变更回退重算。
-                    let tail_trim = if *purity == FunctionPurity::Pure {
-                        // demand_region 为闭区间 `pc <= end_pc`，不得越界覆盖下一节点首指令。
-                        // 有 effect_slot 时 `cur_pc - 1` 正好落在 MarkEffectReady 上；无槽位时停在 CallFn 本身。
-                        1
-                    } else if self.effect_slots.contains_key(&node.id) {
-                        2
+                    // `CallFn` 执行时父帧保存 `pc = call_pc + 1`：
+                    // - 不纯调用：`end_pc = call_pc`，仅覆盖调用前的纯输入序言，进入子帧后绝不误重放不纯调用；
+                    // - 纯调用：`end_pc = call_pc + 1`，无论是否存在 `effect_slot` 都覆盖子帧执行期的父帧返回点，
+                    //   保证子帧内 `epoch` 变化截断后父帧能回退到 `start_pc` 重算（后续 `emit_branch_or_end` 或隐式返回必发射至少 1 条指令，零重叠）。
+                    let end_pc = if *purity == FunctionPurity::Pure {
+                        call_pc.saturating_add(1)
                     } else {
-                        1
+                        call_pc
                     };
-                    let end_pc = self.cur_pc()?.saturating_sub(tail_trim);
                     if state_dep && end_pc > start_pc {
                         self.demand_regions.push(DemandRegion { start_pc, end_pc });
                     }
@@ -1361,7 +1358,7 @@ impl<'a> ChunkCompiler<'a> {
                         "then"
                     };
                     let next = enqueue_edge(next_pin, &mut worklist, &mut queued);
-                    let host_outputs = self.compile_host_op(
+                    let (host_outputs, commit_pc) = self.compile_host_op(
                         node,
                         *operation,
                         op_kind,
@@ -1375,8 +1372,9 @@ impl<'a> ChunkCompiler<'a> {
                     )?;
                     let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
                     self.code[charge_idx].a = weight;
-                    // demand_region 严格截止在 HostOp 提交指令之前（不含 HostOp 本身），避免挂起恢复后误回滚。
-                    let end_pc = self.cur_pc()?.saturating_sub(1);
+                    // 精确以 `HostOp` 提交指令 PC 为闭区间右端：执行前 `pc <= commit_pc` 可回滚重算纯序言，
+                    // 执行/挂起后 `frame.pc = commit_pc + 1`（或 `next_pc`）严格落在区间之外，杜绝误重放。
+                    let end_pc = commit_pc;
                     if state_dep && end_pc > start_pc {
                         self.demand_regions.push(DemandRegion { start_pc, end_pc });
                     }
@@ -1447,7 +1445,7 @@ impl<'a> ChunkCompiler<'a> {
                     let then_pin = if call.is_task() { "completed" } else { "then" };
                     let then_target = enqueue_edge(then_pin, &mut worklist, &mut queued);
                     let failed_target = enqueue_edge("failed", &mut worklist, &mut queued);
-                    let lib_outputs = self.compile_library_call(
+                    let (lib_outputs, commit_pc) = self.compile_library_call(
                         node,
                         call,
                         &mut cache,
@@ -1459,8 +1457,9 @@ impl<'a> ChunkCompiler<'a> {
                     )?;
                     let weight = 1u16.saturating_add(cache.len().min(u16::MAX as usize) as u16);
                     self.code[charge_idx].a = weight;
-                    // demand_region 严格截止在 LibraryCall 提交指令之前，避免挂起恢复后误回滚。
-                    let end_pc = self.cur_pc()?.saturating_sub(1);
+                    // 精确以 `LibraryCall` 提交指令 PC 为闭区间右端：执行前 `pc <= commit_pc` 可回滚重算纯序言，
+                    // 执行/挂起后 `frame.pc` 越过 `commit_pc`，避免挂起恢复后误重放外部库调用。
+                    let end_pc = commit_pc;
                     if state_dep && end_pc > start_pc {
                         self.demand_regions.push(DemandRegion { start_pc, end_pc });
                     }
@@ -1923,7 +1922,7 @@ impl<'a> ChunkCompiler<'a> {
         cache: &mut HashMap<(String, String), (u16, ValueType)>,
         active: &mut HashSet<String>,
         state_dep: &mut bool,
-    ) -> Result<Vec<(String, u16, ValueType)>, Bail> {
+    ) -> Result<(Vec<(String, u16, ValueType)>, u32), Bail> {
         let callee_key = EntryKey::Function(export);
         let callee_chunk = *self.entry_index.get(&callee_key).ok_or(Bail::unsupported("compiler"))?;
         let callee_entry = self
@@ -1973,6 +1972,7 @@ impl<'a> ChunkCompiler<'a> {
         });
         let fn_effect_slot = self.effect_slots.get(&node.id).copied().unwrap_or(u16::MAX);
         self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, fn_effect_slot)?;
+        let call_pc = self.cur_pc()?;
         self.emit(Instr::ab(Opcode::CallFn, desc_idx, 0));
 
         if let Some(&slot) = self.effect_slots.get(&node.id) {
@@ -1980,7 +1980,7 @@ impl<'a> ChunkCompiler<'a> {
         }
         self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, fn_effect_slot)?;
         *state_dep = true;
-        Ok(out_pairs)
+        Ok((out_pairs, call_pc))
     }
 
     /// 读取当前节点的指定输入引脚：若已连接则求值上游节点，否则应用节点默认回退值或发射 Trap。
@@ -2569,7 +2569,7 @@ impl<'a> ChunkCompiler<'a> {
                     let dummy = self.alloc_temp()?;
                     return Ok((dummy, ValueType::Any));
                 }
-                let outputs = self
+                let (outputs, _) = self
                     .emit_call_function_effect(node, *export, *purity, cache, active, state_dep)?;
                 for (pin_name, reg, ty) in &outputs {
                     cache.insert((node.id.clone(), pin_name.clone()), (*reg, ty.clone()));
@@ -2641,7 +2641,7 @@ impl<'a> ChunkCompiler<'a> {
                 outputs,
             } => {
                 // HostQuery 为只读查询，纯函数上下文完全允许调用。
-                let out_pairs = self.compile_host_op(
+                let (out_pairs, _) = self.compile_host_op(
                     node,
                     *operation,
                     crate::HostOperationKind::Query,
@@ -2676,7 +2676,7 @@ impl<'a> ChunkCompiler<'a> {
                     let dummy = self.alloc_temp()?;
                     return Ok((dummy, ValueType::Any));
                 }
-                let out_pairs = self.compile_library_call(
+                let (out_pairs, _) = self.compile_library_call(
                     node, call, cache, active, state_dep, None, None, false,
                 )?;
                 for (pin_name, reg, ty) in &out_pairs {

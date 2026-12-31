@@ -230,8 +230,10 @@ pub(crate) struct FastVm {
     pub(super) stepped: bool,
     /// 当单次 `slice_steps` 小于基本块步数权重时暂存未缴清的预扣余量（未执行，epoch 回滚时可清零）。
     pub(super) step_debt: u32,
-    /// 已执行完成的动态操作（如 `EvalMathExpr` 跨切片超额步数）欠款，epoch 回滚时不得清零。
+    /// 已执行完成的动态操作欠款（兼容遗留结算出口），epoch 回滚时不得清零。
     pub(super) executed_step_debt: u32,
+    /// 本次 `step()` 内动态指令（如 `EvalMathExpr`）通过真实分批租借直接消耗的额外步数。
+    pub(super) extra_steps_this_step: u32,
     /// 根帧初始化时保留的字节数（仅用于未步进前切换旧帧时退还，防止双重计费）。
     pub(super) initial_frame_bytes: usize,
     pub(super) pending_suspend: Option<PendingSuspend>,
@@ -336,6 +338,7 @@ impl FastVm {
             stepped: false,
             step_debt: 0,
             executed_step_debt: 0,
+            extra_steps_this_step: 0,
             initial_frame_bytes,
             pending_suspend: None,
             library_error: None,
@@ -450,6 +453,8 @@ impl FastVm {
 
     pub(crate) fn cancel(&mut self) {
         self.budget.cancel();
+        // 显式取消进入终态时同步结算全部残留已执行欠款，杜绝终态漏记。
+        let _ = self.settle_executed_debt_on_terminal();
         if !self.is_terminal() {
             self.state = InvocationState::Cancelled;
         }
@@ -491,14 +496,16 @@ impl FastVm {
                 } else {
                     InvocationState::Faulted(err)
                 };
+                let settled = self.settle_executed_debt_on_terminal();
                 return StepResult {
                     state: self.state.clone(),
-                    steps_consumed: 0,
+                    steps_consumed: settled,
                 };
             }
         };
 
         self.stepped = true;
+        self.extra_steps_this_step = 0;
         self.state = InvocationState::Ready;
         let mut remaining = leased;
 
@@ -511,11 +518,12 @@ impl FastVm {
             remaining -= pay_block;
             self.step_debt -= pay_block;
             if self.executed_step_debt > 0 || self.step_debt > 0 {
-                let consumed = leased.saturating_sub(remaining);
+                let mut consumed = leased.saturating_sub(remaining);
                 self.budget.refund_steps(remaining);
                 if self.budget.remaining_steps() == 0 {
                     self.populate_fault_source();
                     self.state = InvocationState::Faulted("execution step budget exhausted".into());
+                    consumed = consumed.saturating_add(self.settle_executed_debt_on_terminal());
                 } else {
                     self.state = InvocationState::Yielded;
                 }
@@ -527,7 +535,9 @@ impl FastVm {
         }
 
         let result = self.run_loop::<false>(host, &mut remaining);
-        let mut consumed = leased.saturating_sub(remaining);
+        let mut consumed = leased
+            .saturating_sub(remaining)
+            .saturating_add(std::mem::take(&mut self.extra_steps_this_step));
         self.budget.refund_steps(remaining);
 
         if let Err(err) = result {
@@ -1067,9 +1077,12 @@ impl FastVm {
                         };
                         inputs.push(mv);
                     }
-                    let mut extra_steps = 0u32;
+                    // 通过小批量真实 `lease_steps(32)` 先租借后执行，严禁仅凭 `remaining_steps()` 快照赊账，
+                    // 彻底杜绝共享 `RunBudget` 超卖与取消/故障终态漏结算；求值完成后立即退还末批未用步数。
+                    const EVAL_LEASE_BATCH: u32 = 32;
+                    let mut extra_leased = 0u32;
+                    let mut extra_used = 0u32;
                     let mut total_eval_steps = 0u32;
-                    let remaining_budget = self.budget.remaining_steps();
                     let eval_res = desc.expr.eval_with_values(&inputs, || {
                         // 每 64 步轮询一次取消状态，确保大表达式也能及时响应外部取消。
                         if total_eval_steps & 63 == 0 && self.budget.is_cancelled() {
@@ -1079,20 +1092,21 @@ impl FastVm {
                         if *remaining > 0 {
                             *remaining -= 1;
                             Ok(())
-                        } else if (extra_steps as usize) < remaining_budget {
-                            if extra_steps == 0 && self.budget.is_cancelled() {
-                                return Err("execution cancelled".into());
-                            }
-                            extra_steps = extra_steps.saturating_add(1);
-                            Ok(())
                         } else {
-                            Err("execution step budget exhausted".into())
+                            if extra_leased == 0 {
+                                extra_leased = self.budget.lease_steps(EVAL_LEASE_BATCH)?;
+                            }
+                            extra_leased -= 1;
+                            extra_used = extra_used.saturating_add(1);
+                            Ok(())
                         }
                     });
-                    if extra_steps > 0 {
-                        // 无论求值成功还是中途报错，已消耗的超额步数均计入不可回滚欠款。
-                        self.executed_step_debt =
-                            self.executed_step_debt.saturating_add(extra_steps);
+                    if extra_leased > 0 {
+                        self.budget.refund_steps(extra_leased);
+                    }
+                    if extra_used > 0 {
+                        self.extra_steps_this_step =
+                            self.extra_steps_this_step.saturating_add(extra_used);
                     }
                     let result = eval_res?;
                     self.value_stack[base + instr.a as usize] = match result {
@@ -1100,7 +1114,7 @@ impl FastVm {
                         blueprint_definition::MathValue::Boolean(b) => VmVal::Bool(b),
                         blueprint_definition::MathValue::Vector(v) => VmVal::vector(v),
                     };
-                    if extra_steps > 0 {
+                    if extra_used > 0 {
                         self.frames[frame_idx].pc = pc as u32;
                         self.state = InvocationState::Yielded;
                         return Ok(());
@@ -1761,6 +1775,7 @@ impl FastVm {
                             base = self.frames[frame_idx].base;
                             pc = self.frames[frame_idx].pc as usize;
                         }
+                        M2Flow::SuspendOrYield => return Ok(()),
                         _ => {}
                     }
                 }
@@ -2343,7 +2358,7 @@ pub(super) fn eval_math_binary(op: MathBinaryOp, x: f64, y: f64) -> Result<f64, 
 }
 
 /// 精简文本格式化，与 `value_compute::format_text` 语义保持一致；
-/// 按模板实际引用惰性物化并缓存参数字符串及浮点解析结果、实时校验 `max_bytes` 上限并避免超大有限浮点缩放溢出成 `inf`。
+/// 按源寄存器去重并优先零复制借用字符串寄存器，严格限制非字符串物化临时缓存总额与输出 `max_bytes` 上限。
 fn format_text_fast(
     template: &str,
     arg_regs: &[u16],
@@ -2351,8 +2366,12 @@ fn format_text_fast(
     max_bytes: usize,
 ) -> Result<String, String> {
     let mut result = String::with_capacity(template.len().min(max_bytes));
-    let mut cached_strs: Vec<Option<String>> = vec![None; arg_regs.len()];
-    let mut parsed_floats: Vec<Option<Option<f64>>> = vec![None; arg_regs.len()];
+    // 按源寄存器编号去重，避免多个占位符引用同一大字符串寄存器时重复物化放大临时内存。
+    let mut cached_by_reg: std::collections::HashMap<u16, String> =
+        std::collections::HashMap::new();
+    let mut parsed_by_reg: std::collections::HashMap<u16, Option<f64>> =
+        std::collections::HashMap::new();
+    let mut temp_cache_bytes: usize = 0;
     let mut literal_start = 0;
     for (start, _) in template.match_indices('{') {
         if start < literal_start {
@@ -2389,15 +2408,27 @@ fn format_text_fast(
             .ok()
             .filter(|&i| i < arg_regs.len())
         {
-            if cached_strs[index].is_none() {
-                let s = frame_regs[arg_regs[index] as usize].to_string_lossy();
-                check_value_size(s.len())?;
-                cached_strs[index] = Some(s);
-            }
-            let replacement = cached_strs[index].as_deref().unwrap_or("");
+            let src_reg = arg_regs[index];
+            let val = &frame_regs[src_reg as usize];
+            let replacement: &str = if let Some(borrowed) = val.as_str_ref() {
+                check_value_size(borrowed.len())?;
+                borrowed
+            } else {
+                if !cached_by_reg.contains_key(&src_reg) {
+                    let s = val.to_string_lossy();
+                    check_value_size(s.len())?;
+                    temp_cache_bytes = temp_cache_bytes.saturating_add(s.len());
+                    check_value_size(temp_cache_bytes)?;
+                    if temp_cache_bytes > max_bytes {
+                        return Err("execution value size budget exhausted".into());
+                    }
+                    cached_by_reg.insert(src_reg, s);
+                }
+                cached_by_reg.get(&src_reg).map(String::as_str).unwrap_or("")
+            };
             push_checked(&mut result, &template[literal_start..start], max_bytes)?;
             if let Some(prec) = precision {
-                let parsed = *parsed_floats[index].get_or_insert_with(|| {
+                let parsed = *parsed_by_reg.entry(src_reg).or_insert_with(|| {
                     replacement
                         .trim()
                         .parse::<f64>()

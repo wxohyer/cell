@@ -140,10 +140,87 @@ impl VmVal {
         }
     }
 
-    /// 借用转换为公开 `Value`。
+    /// 借用转换为公开 `Value`（直接借用内部堆对象克隆，避免多余的 `Arc` 计数增减与失败解包）。
     #[inline]
     pub(crate) fn to_value_cloned(&self) -> Value {
-        self.clone().to_value()
+        match self {
+            Self::None => Value::None,
+            Self::Bool(b) => Value::Bool(*b),
+            Self::Int(i) => Value::Int(*i),
+            Self::Float(f) => Value::Float(*f),
+            Self::Array(a) => Value::Array(Arc::clone(a)),
+            Self::Struct(s) => Value::Struct(Arc::clone(s)),
+            Self::Enum(e) => Value::Enum(Arc::clone(e)),
+            Self::Heap(shared) => match shared.as_ref() {
+                VmHeapVal::Str(s) => Value::Str(s.clone()),
+                VmHeapVal::Text(t) => Value::Text(t.clone()),
+                VmHeapVal::Name(n) => Value::Name(n.clone()),
+                VmHeapVal::Object(o) => Value::Object(o.clone()),
+                VmHeapVal::Color(c) => Value::Color(*c),
+                VmHeapVal::Vector(v) => Value::Vector(*v),
+                VmHeapVal::Handle(handle) => Value::Handle(*handle),
+                VmHeapVal::Resource(res) => Value::Resource(*res),
+                VmHeapVal::Bytes(bytes) => Value::Bytes(bytes.clone()),
+            },
+        }
+    }
+
+    /// 若当前寄存器保存字符串类值，直接借用其 `&str`（供 `FormatText` 零复制读取）。
+    #[inline]
+    pub(crate) fn as_str_ref(&self) -> Option<&str> {
+        match self {
+            Self::Heap(h) => match h.as_ref() {
+                VmHeapVal::Str(s)
+                | VmHeapVal::Text(s)
+                | VmHeapVal::Name(s)
+                | VmHeapVal::Object(s) => Some(s.as_str()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// 以零克隆借用方式计算与 `controlled_value::preflight_children` 一致的单子项访问成本，
+    /// 供受控集合算子在执行任何元素克隆前完成预算预检与收费。
+    #[inline]
+    pub(crate) fn visit_cost(&self) -> crate::ValueVisitCost {
+        match self {
+            Self::Array(a) => a.cost(),
+            Self::Struct(s) => s.cost(),
+            Self::Enum(e) => e.cost(),
+            Self::Heap(h) => match h.as_ref() {
+                VmHeapVal::Str(s)
+                | VmHeapVal::Text(s)
+                | VmHeapVal::Name(s)
+                | VmHeapVal::Object(s) => crate::ValueVisitCost {
+                    bytes: std::mem::size_of::<Value>().saturating_add(s.len()),
+                    logical_bytes: 0,
+                    nodes: 1,
+                    depth: 1,
+                },
+                VmHeapVal::Bytes(b) => crate::ValueVisitCost {
+                    bytes: std::mem::size_of::<Value>(),
+                    logical_bytes: b.len(),
+                    nodes: 1,
+                    depth: 1,
+                },
+                VmHeapVal::Color(_)
+                | VmHeapVal::Vector(_)
+                | VmHeapVal::Handle(_)
+                | VmHeapVal::Resource(_) => crate::ValueVisitCost {
+                    bytes: std::mem::size_of::<Value>(),
+                    logical_bytes: 0,
+                    nodes: 1,
+                    depth: 1,
+                },
+            },
+            Self::None | Self::Bool(_) | Self::Int(_) | Self::Float(_) => crate::ValueVisitCost {
+                bytes: std::mem::size_of::<Value>(),
+                logical_bytes: 0,
+                nodes: 1,
+                depth: 1,
+            },
+        }
     }
 
     #[inline]
@@ -335,6 +412,9 @@ impl VmVal {
                 | VmHeapVal::Text(s)
                 | VmHeapVal::Name(s)
                 | VmHeapVal::Object(s) => s.len(),
+                // `Bytes` 载荷走独立的 8 MiB `BytesLease` / `check_bytes_lengths` 通道，
+                // 此处按 `run_support::value_bytes` 保持仅计入控制头大小，严禁重复计费。
+                VmHeapVal::Bytes(_) => std::mem::size_of::<Value>(),
                 _ => std::mem::size_of::<Value>(),
             },
         }

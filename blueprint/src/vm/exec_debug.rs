@@ -177,8 +177,9 @@ impl FastVm {
                 } else {
                     InvocationState::Faulted(err.clone())
                 };
+                let settled = self.settle_executed_debt_on_terminal();
                 return FastDebugStepOutcome {
-                    steps_consumed: 0,
+                    steps_consumed: settled,
                     depth_before,
                     depth_after: self.frames.len(),
                     top_frame_after: self.top_frame_meta(),
@@ -188,6 +189,7 @@ impl FastVm {
         };
 
         self.stepped = true;
+        self.extra_steps_this_step = 0;
         self.state = InvocationState::Ready;
         let mut remaining = leased;
 
@@ -200,12 +202,13 @@ impl FastVm {
             remaining -= pay_block;
             self.step_debt -= pay_block;
             if self.executed_step_debt > 0 || self.step_debt > 0 {
-                let consumed = leased.saturating_sub(remaining);
+                let mut consumed = leased.saturating_sub(remaining);
                 self.budget.refund_steps(remaining);
                 if self.budget.remaining_steps() == 0 {
                     self.populate_fault_source();
                     self.state =
                         InvocationState::Faulted("execution step budget exhausted".to_owned());
+                    consumed = consumed.saturating_add(self.settle_executed_debt_on_terminal());
                 } else {
                     self.state = InvocationState::Yielded;
                 }
@@ -221,7 +224,9 @@ impl FastVm {
 
         let prev_pc = self.frames.last().map(|f| f.pc);
         let result = self.run_loop::<true>(host, &mut remaining);
-        let mut consumed = leased.saturating_sub(remaining);
+        let mut consumed = leased
+            .saturating_sub(remaining)
+            .saturating_add(std::mem::take(&mut self.extra_steps_this_step));
         self.budget.refund_steps(remaining);
 
         // 若指令推进了 PC 或切换了帧，重置新位置的调试点游标，确保目标 PC 的检查点正常触发。

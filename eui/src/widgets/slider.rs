@@ -94,6 +94,7 @@ pub struct Slider {
     fine_anchor: Option<(f32, f32)>,
     baseline: [f32; 2],
     keyboard_key: Option<crate::UiKey>,
+    repeated_key: Option<crate::UiKey>,
     hovered: bool,
     focus_visible: bool,
     motion: InteractionMotion,
@@ -283,4 +284,3 @@ impl SliderHandleShape {
         }
     }
 }
-

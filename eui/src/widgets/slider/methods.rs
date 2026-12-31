@@ -51,6 +51,7 @@ impl Slider {
             fine_anchor: None,
             baseline: [min, max],
             keyboard_key: None,
+            repeated_key: None,
             hovered: false,
             focus_visible: false,
             motion: InteractionMotion::default(),
@@ -277,6 +278,8 @@ impl Slider {
         self.fine_anchor = None;
         self.drag_alt_fine = false;
         self.keyboard_key = None;
+        self.repeated_key = None;
+        self.last_click_at = None;
         self.dirty = true;
     }
     /// 返回当前解析后的样式配置。
@@ -751,20 +754,39 @@ impl Slider {
             self.dirty = true;
         }
     }
-    pub(super) fn action_value(&self) -> UiActionValue {
+    fn action_value(&self, values: [f32; 2]) -> UiActionValue {
         if self.range {
             UiActionValue::Range {
-                start: canonical(self.value),
-                end: canonical(self.upper),
+                start: canonical(values[0]),
+                end: canonical(values[1]),
             }
         } else {
-            UiActionValue::Number(canonical(self.value))
+            UiActionValue::Number(canonical(values[0]))
         }
     }
     pub(super) fn emit(&self, output: &mut WidgetUpdate, kind: UiActionKind) {
+        // 点击轨道可能在 Down 中已经更新了值，开始回执仍须绑定本次编辑前的值。
+        let values = if kind == UiActionKind::EditStarted {
+            self.baseline
+        } else {
+            self.values()
+        };
         output
             .actions
-            .push(UiAction::new(self.id, kind).with_value(self.action_value()));
+            .push(UiAction::new(self.id, kind).with_value(self.action_value(values)));
+    }
+    /// 双击恢复默认值与辅助技术设置都是一次性编辑；同值不启动编辑。
+    pub(super) fn edit_once(&mut self, index: usize, value: f32) -> WidgetUpdate {
+        self.active_handle = index;
+        self.baseline = self.values();
+        let mut output = WidgetUpdate::default();
+        if self.accept_handle_value(index, value) {
+            self.emit(&mut output, UiActionKind::EditStarted);
+            self.emit(&mut output, UiActionKind::ValueChanged);
+            self.emit(&mut output, UiActionKind::Completed);
+            self.emit(&mut output, UiActionKind::EditConfirmed);
+        }
+        output
     }
     pub(super) fn finish(&mut self) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();

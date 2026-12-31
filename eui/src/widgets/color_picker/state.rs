@@ -341,19 +341,19 @@ pub(super) struct ColorPickerChildren {
 }
 
 /// 互斥的指针拖动与子字段编辑状态机。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(super) enum GestureState {
     #[default]
     Idle,
     PointerDown,
-    Dragging(ColorPickerPart),
+    Dragging(ColorPickerPart, Vec2),
     EditingField(usize),
 }
 
 impl GestureState {
     pub(super) fn dragging_part(&self) -> Option<ColorPickerPart> {
         match self {
-            Self::Dragging(part) => Some(*part),
+            Self::Dragging(part, _) => Some(*part),
             _ => None,
         }
     }
@@ -366,11 +366,11 @@ impl GestureState {
     }
 
     pub(super) fn is_pointer_down(&self) -> bool {
-        matches!(self, Self::PointerDown | Self::Dragging(_))
+        matches!(self, Self::PointerDown | Self::Dragging(..))
     }
 
     pub(super) fn is_editing(&self) -> bool {
-        matches!(self, Self::Dragging(_) | Self::EditingField(_))
+        matches!(self, Self::Dragging(..) | Self::EditingField(_))
     }
 }
 

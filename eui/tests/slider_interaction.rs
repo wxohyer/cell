@@ -260,6 +260,83 @@ fn replaying_earlier_host_callbacks_does_not_replace_the_drag_baseline_or_lease(
 }
 
 #[test]
+fn cancelled_keyboard_edit_ignores_auto_repeat_until_a_fresh_press() {
+    let (mut runtime, id, _, mut input) = fixture();
+    runtime.focus_widget(id);
+    runtime.update(SIZE);
+    input.key_input(UiInputKey::ArrowRight, true, false);
+    input.key_input(UiInputKey::ArrowRight, true, true);
+    let held = frame(&mut runtime, &mut input);
+    assert_eq!(count(&held.actions, id, UiActionKind::EditStarted), 1);
+    assert_eq!(changed(&held.actions, id), [26., 27.]);
+    input.key_input(UiInputKey::Escape, true, false);
+    let cancelled = frame(&mut runtime, &mut input);
+    assert_eq!(
+        count(&cancelled.actions, id, UiActionKind::EditCancelled),
+        1
+    );
+    input.key_input(UiInputKey::Escape, false, false);
+    input.key_input(UiInputKey::ArrowRight, true, true);
+    input.key_input(UiInputKey::ArrowRight, false, false);
+    let late = frame(&mut runtime, &mut input);
+    assert!(late.actions.is_empty(), "{:?}", late.ui_events);
+    assert_eq!(value(&runtime, id), 25.);
+    input.key_input(UiInputKey::ArrowRight, true, false);
+    input.key_input(UiInputKey::ArrowRight, false, false);
+    let fresh = frame(&mut runtime, &mut input);
+    assert_eq!(changed(&fresh.actions, id), [26.]);
+    assert_eq!(count(&fresh.actions, id, UiActionKind::EditConfirmed), 1);
+}
+
+#[test]
+fn track_press_reports_baseline_before_preview() {
+    let (mut runtime, id, _, mut input) = fixture();
+    input.pointer_moved(point(&runtime, id, 0.75));
+    input.primary_pressed();
+    input.primary_released();
+    let click = frame(&mut runtime, &mut input);
+    let start = click
+        .actions
+        .iter()
+        .find(|a| a.kind == UiActionKind::EditStarted)
+        .unwrap();
+    assert_eq!(start.value, UiActionValue::Number(25.));
+    assert_eq!(changed(&click.actions, id), [75.]);
+    assert_eq!(count(&click.actions, id, UiActionKind::EditConfirmed), 1);
+}
+
+#[test]
+fn double_click_reset_has_a_single_balanced_edit_and_cancel_is_not_a_click() {
+    let (mut runtime, id, _, mut input) = fixture();
+    runtime
+        .scene_mut()
+        .with_widget_mut_as::<Slider, _>(id, |s| s.set_default_value(Some(75.)));
+    input.pointer_moved(point(&runtime, id, 0.25));
+    input.primary_pressed();
+    input.key_input(UiInputKey::Escape, true, false);
+    input.key_input(UiInputKey::Escape, false, false);
+    input.primary_released();
+    let cancel = frame(&mut runtime, &mut input);
+    assert_eq!(count(&cancel.actions, id, UiActionKind::EditCancelled), 1);
+    input.primary_pressed();
+    input.primary_released();
+    let single = frame(&mut runtime, &mut input);
+    assert!(changed(&single.actions, id).is_empty());
+    assert_eq!(count(&single.actions, id, UiActionKind::EditStarted), 1);
+    assert_eq!(count(&single.actions, id, UiActionKind::EditConfirmed), 1);
+    input.primary_pressed();
+    input.primary_released();
+    let reset = frame(&mut runtime, &mut input);
+    use UiActionKind::*;
+    assert_eq!(
+        reset.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
+        [EditStarted, ValueChanged, Completed, EditConfirmed]
+    );
+    assert_eq!(reset.actions[0].value, UiActionValue::Number(25.));
+    assert_eq!(reset.actions[3].value, UiActionValue::Number(75.));
+}
+
+#[test]
 fn keyboard_repeats_preview_one_decimal_step_lease_until_key_release() {
     let mut slider = Slider::new(0.0, 1.0);
     slider.set_step(Some(0.1));
@@ -548,6 +625,14 @@ fn range_accessibility_children_update_the_addressed_handle_with_typed_actions()
         Some([20.0, 90.0])
     );
     assert_eq!(count(&updated.actions, id, UiActionKind::EditConfirmed), 1);
+    assert_eq!(updated.actions[0].kind, UiActionKind::EditStarted);
+    assert_eq!(
+        updated.actions[0].value,
+        UiActionValue::Range {
+            start: 20.,
+            end: 80.
+        }
+    );
     assert!(updated.actions.iter().any(|a| a.source == id
         && a.kind == UiActionKind::ValueChanged
         && a.value

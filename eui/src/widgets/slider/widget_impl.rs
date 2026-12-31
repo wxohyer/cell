@@ -21,6 +21,9 @@ impl Widget for Slider {
                 self.dirty = true;
             }
             let update = self.cancel();
+            if !update.actions.is_empty() && matches!(event.kind, E::Key(_)) {
+                ctx.stop_propagation();
+            }
             ctx.release_pointer();
             ctx.set_cursor_icon(crate::CursorIcon::Default);
             ctx.apply_widget_update(update);
@@ -56,17 +59,22 @@ impl Widget for Slider {
             }
             return;
         }
-        if let E::KeyState {
-            key,
-            pressed: false,
-            ..
-        } = &event.kind
-        {
-            if self.keyboard_key.is_some() && key_from_input(key) == self.keyboard_key {
+        if let E::KeyState { key, pressed, repeat, .. } = &event.kind {
+            let key = key_from_input(key);
+            self.repeated_key = key.filter(|_| *pressed && *repeat);
+            if !pressed && key.is_some() && key == self.keyboard_key {
                 let update = self.finish();
                 ctx.apply_widget_update(update);
                 ctx.stop_propagation();
             }
+            return;
+        }
+        // 重复键只能推进原有编辑，不能在 Esc、失焦或换手柄后重开一次编辑。
+        if let E::Key(key) = &event.kind
+            && self.repeated_key.take() == Some(key.key)
+            && self.keyboard_key != Some(key.key)
+        {
+            ctx.stop_propagation();
             return;
         }
         if let E::Key(key) = &event.kind
@@ -148,12 +156,7 @@ impl Widget for Slider {
                         0
                     };
                     self.last_click_at = None;
-                    self.active_handle = handle;
-                    let mut output = WidgetUpdate::default();
-                    if self.accept_handle_value(handle, default_val) {
-                        self.emit(&mut output, UiActionKind::ValueChanged);
-                        self.emit(&mut output, UiActionKind::EditConfirmed);
-                    }
+                    let output = self.edit_once(handle, default_val);
                     self.dirty = true;
                     ctx.apply_widget_update(output);
                     ctx.stop_propagation();
@@ -471,19 +474,8 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
         let crate::SemanticsAction::SetValue(text) = action else {
             return None;
         };
-        self.active_handle = index;
         let value = text.parse::<f32>().ok().filter(|v| v.is_finite())?;
-        let mut output = WidgetUpdate::default();
-        let old = self.values();
-        if self.accept_handle_value(index, value) {
-            self.emit(&mut output, UiActionKind::EditStarted);
-            self.emit(&mut output, UiActionKind::ValueChanged);
-            self.emit(&mut output, UiActionKind::Completed);
-            self.emit(&mut output, UiActionKind::EditConfirmed);
-        } else {
-            debug_assert_eq!(old, self.values());
-        }
-        Some(output)
+        Some(self.edit_once(index, value))
     }
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {

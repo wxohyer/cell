@@ -111,7 +111,7 @@ pub enum UiEventKind {
         modifiers: UiModifiers,
         repeat: bool,
     },
-    /// 有序字符按键边沿、命名键释放及 Enter／Space 重复元数据。
+    /// 有序字符按键边沿、命名键释放及激活／导航键（Enter、Space、方向键、Home／End、PageUp／PageDown）重复元数据。
     /// 命名键按下激活仍经 Key，文本编辑仍经 Text／IME；
     /// 领域用例不得直接消费这些低层 UI 通知。
     KeyState {

@@ -820,7 +820,11 @@ impl InputNumber {
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
-        if target != self.id || !self.model.enabled || self.model.read_only {
+        if target != self.id
+            || !self.model.enabled
+            || self.model.read_only
+            || self.gesture.is_dragging()
+        {
             return None;
         }
         let crate::SemanticsAction::SetValue(text) = action else {
@@ -852,6 +856,10 @@ impl InputNumber {
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let mut interaction = interaction;
+        // 步进按钮与字段拖动独占当前编辑；按键不能提前确认指针草稿。
+        if self.gesture.is_dragging() {
+            interaction.text_edit = None;
+        }
         let field_drag_begin = interaction
             .pointer
             .is_some_and(|p| self.starts_field_drag(p.position));
@@ -883,9 +891,6 @@ impl InputNumber {
         if begin {
             self.edit.edit_session = true;
             self.edit.edit_session_value = self.model.value;
-        }
-        if self.gesture.is_field_scrubbing() {
-            interaction.text_edit = None;
         }
         let confirm = self.edit.edit_session
             && (interaction.pointer.is_some_and(|p| p.released)

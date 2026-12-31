@@ -36,6 +36,7 @@ pub struct WireUploadStats {
 pub struct GraphWirePipeline {
     pipeline_core: wgpu::RenderPipeline,
     pipeline_feather: wgpu::RenderPipeline,
+    pipeline_feather_max: wgpu::RenderPipeline,
     pipeline_max_depth: wgpu::RenderPipeline,
     pipeline_feather_no_depth: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
@@ -250,6 +251,27 @@ impl GraphWirePipeline {
                 operation: wgpu::BlendOperation::Max,
             },
         };
+        // Offscreen wire-layer Sub-pass B: `BlendOperation::Max` with `CompareFunction::Less`
+        // performs exact capsule union across adjacent polyline segment joints (zero outer-glow
+        // double-blending beads) while still rejecting pixels already written by Sub-pass A core.
+        let pipeline_feather_max = Self::build_pipeline(
+            device,
+            &shader,
+            &pipeline_layout,
+            format,
+            "vs_feather_orb",
+            "fs_feather_orb",
+            max_blend,
+            Some(wgpu::DepthStencilState {
+                format: EARLY_Z_DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            "render.ui.graph.wire.pipeline.feather_max_depth",
+        );
+
         let pipeline_max_depth = Self::build_pipeline(
             device,
             &shader,
@@ -324,6 +346,7 @@ impl GraphWirePipeline {
         Self {
             pipeline_core,
             pipeline_feather,
+            pipeline_feather_max,
             pipeline_max_depth,
             pipeline_feather_no_depth,
             bind_group_layout,
@@ -474,9 +497,9 @@ impl GraphWirePipeline {
         self.core_count > 0 || self.orb_count > 0
     }
 
-    /// 连线层主路径：
-    /// - 主体连线走「Sub-pass A 实心芯线写深度 (`Less` + PMA) + Sub-pass B 羽化/发光/虚线 (`Less` + PMA)」，
-    ///   保证异色连线交叉按 `depth_z` 层级精确覆盖（红绿交叉不再变黄），且同线芯线零重绘；
+    /// 连线层主路径（渲染到透明离屏 `wire_att.view`）：
+    /// - 主体连线走「Sub-pass A 实心芯线写深度 (`Less` + PMA) + Sub-pass B 羽化/发光/虚线 (`Less` + `BlendOperation::Max`)」，
+    ///   既保证异色连线交叉按 `depth_z` 精确覆盖（红绿交叉不变黄），又消除相邻胶囊段接头处外发光重复叠加的串珠感；
     /// - 光球层独立走 `BlendOperation::Max` (`LessEqual`)，保持相邻光球段零接缝并覆盖在所属芯线之上。
     pub fn draw_max_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
         let mut draws = 0u32;
@@ -486,7 +509,7 @@ impl GraphWirePipeline {
             pass.draw(0..6, 0..self.core_count);
             draws += 1;
 
-            pass.set_pipeline(&self.pipeline_feather);
+            pass.set_pipeline(&self.pipeline_feather_max);
             pass.set_bind_group(0, &self.core_bind_group, &[]);
             pass.draw(0..6, 0..self.core_count);
             draws += 1;

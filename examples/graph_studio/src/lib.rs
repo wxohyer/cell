@@ -252,6 +252,7 @@ pub struct GraphStudioApp {
     last_drag_test_note: String,
     interaction_rev: u64,
     style_rev: u64,
+    node_batch_revision: u64,
     last_batch_key: Option<NodeBatchCacheKey>,
     last_overlay_key: Option<OverlayCacheKey>,
     last_wire_click: Option<(WireKey, Vec2, Instant)>,
@@ -2278,7 +2279,7 @@ impl GraphStudioApp {
         self.last_status_right = status_right.clone();
 
         let detail = format!(
-            "{} | {:.1} FPS | CPU:{:.2}ms 文字:{:.2}ms | 上传:{:.1}KB/{:.0}µs | DC:{} | 段数:{}/{} (光球:{}) | 节点:{} 引脚:{} | VRAM:{:.1}MB | Overdraw:{:.2}x",
+            "{} | {:.1} FPS | CPU:{:.2}ms 文字:{:.2}ms | 上传:{:.1}KB/{:.0}µs | DC:{} | 段数:{}/{} (光球:{}) | 节点:{} 引脚:{} | VRAM:{:.1}MB (已分配缓冲:{:.2}MB / 可见活跃:{:.2}MB) | Overdraw:{:.2}x",
             desc.badge_text,
             self.fps_ema,
             self.telemetry.cpu_layout_ms,
@@ -2292,6 +2293,8 @@ impl GraphStudioApp {
             self.telemetry.node_surface_count,
             self.telemetry.pin_count,
             self.telemetry.estimated_vram_bytes as f64 / (1024.0 * 1024.0),
+            self.telemetry.allocated_gpu_buffer_bytes as f64 / (1024.0 * 1024.0),
+            self.telemetry.active_gpu_bytes as f64 / (1024.0 * 1024.0),
             self.telemetry.estimated_overdraw,
         );
 
@@ -3279,6 +3282,7 @@ impl EuiApplication for GraphStudioApp {
             last_drag_test_note: "拖拽画布或点回弹按钮".into(),
             interaction_rev: 0,
             style_rev: 0,
+            node_batch_revision: 0,
             last_batch_key: None,
             last_overlay_key: None,
             last_wire_click: None,
@@ -3464,6 +3468,7 @@ impl EuiApplication for GraphStudioApp {
                 &mut self.node_batch,
             );
             self.last_batch_key = Some(batch_key);
+            self.node_batch_revision = self.node_batch_revision.wrapping_add(1);
         }
 
         // 3. 自适应连线缓存与真 GPU 视口剔除同步。
@@ -3590,6 +3595,7 @@ impl EuiApplication for GraphStudioApp {
             node_surfaces: &self.node_batch.node_surfaces,
             node_depths: &self.node_batch.node_depths,
             pins: &self.node_batch.pins,
+            static_batch_revision: Some(self.node_batch_revision),
         };
 
         match self.gpu_target.encode(

@@ -232,6 +232,10 @@ impl NodeDepthPrepass {
         bytes.len() as u64
     }
 
+    fn allocated_buffer_bytes(&self) -> u64 {
+        (self.capacity.max(1) * std::mem::size_of::<NodeDepthRect>()) as u64
+    }
+
     fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
         if self.count == 0 {
             return 0;
@@ -249,6 +253,8 @@ pub struct GraphGpuFrameStats {
     pub draw_calls: u32,
     pub wire_upload: WireUploadStats,
     pub surface_upload_bytes: u64,
+    /// Total allocated GPU storage buffer capacity across wires, pins, prepass, and surfaces.
+    pub allocated_buffer_bytes: u64,
     pub node_depth_prepass_count: u32,
     pub comment_surface_count: u32,
     pub node_surface_count: u32,
@@ -270,6 +276,10 @@ pub struct GraphCanvasDrawData<'a> {
     pub node_surfaces: &'a [SurfaceInstance],
     pub node_depths: &'a [f32],
     pub pins: &'a [GraphPinInstance],
+    /// Optional dirty revision for non-wire static batches (`node_depth_prepass`, `surfaces`, `pins`).
+    /// When `Some(rev)` matches the previous frame's revision, viewport, and counts, non-wire
+    /// `queue.write_buffer` uploads are skipped (e.g. orb-only animation frames).
+    pub static_batch_revision: Option<u64>,
 }
 
 struct GraphCanvasPipelines {
@@ -345,6 +355,12 @@ pub struct GraphCanvasGpuTarget {
     surface_clips_scratch: Vec<Option<[f32; 4]>>,
     early_z_enabled: bool,
     dual_stage_wire_depth: bool,
+    last_static_batch_revision: Option<u64>,
+    last_static_early_z: bool,
+    last_static_viewport: (u32, u32),
+    last_comment_count: usize,
+    last_node_count: usize,
+    last_pin_count: usize,
 }
 
 impl Default for GraphCanvasGpuTarget {
@@ -357,6 +373,12 @@ impl Default for GraphCanvasGpuTarget {
             surface_clips_scratch: Vec::new(),
             early_z_enabled: true,
             dual_stage_wire_depth: true,
+            last_static_batch_revision: None,
+            last_static_early_z: true,
+            last_static_viewport: (0, 0),
+            last_comment_count: 0,
+            last_node_count: 0,
+            last_pin_count: 0,
         }
     }
 }
@@ -381,6 +403,7 @@ impl GraphCanvasGpuTarget {
         }
         self.pipelines = Some(GraphCanvasPipelines::new(device.clone(), format));
         self.depth = None;
+        self.last_static_batch_revision = None;
     }
 
     fn ensure_depth_view(&mut self, device: &wgpu::Device, width: u32, height: u32) {
@@ -473,57 +496,85 @@ impl GraphCanvasGpuTarget {
             data.orb_wire_segments,
         );
 
-        let prepass_bytes = if self.early_z_enabled {
-            pipes.node_depth_prepass.upload(
-                &device,
-                queue,
-                data.node_surfaces,
-                data.node_depths,
-                [size.x, size.y],
-            )
-        } else {
-            pipes.node_depth_prepass.count = 0;
-            0
-        };
-
-        // Combine comment frames + node shells into a single 96B SurfaceInstanceCompact upload.
-        self.surface_scratch.clear();
-        self.surface_depths_scratch.clear();
-        self.surface_clips_scratch.clear();
         let comment_count = data.comment_surfaces.len();
         let node_count = data.node_surfaces.len();
-        self.surface_scratch
-            .extend_from_slice(data.comment_surfaces);
-        for i in 0..comment_count {
-            let z = (0.88 - i as f32 * 0.0002).clamp(0.80, 0.92);
-            self.surface_depths_scratch.push(z);
-            self.surface_clips_scratch.push(None);
-        }
-        self.surface_scratch.extend_from_slice(data.node_surfaces);
-        for i in 0..node_count {
-            let z = data
-                .node_depths
-                .get(i)
-                .copied()
-                .unwrap_or_else(|| (0.45 - i as f32 * 0.0001).clamp(0.25, 0.48));
-            self.surface_depths_scratch.push(z);
-            self.surface_clips_scratch.push(None);
-        }
+        let pin_count = data.pins.len();
+        let static_dirty = match data.static_batch_revision {
+            Some(rev) => {
+                self.last_static_batch_revision != Some(rev)
+                    || self.last_static_early_z != self.early_z_enabled
+                    || self.last_static_viewport != (width, height)
+                    || self.last_comment_count != comment_count
+                    || self.last_node_count != node_count
+                    || self.last_pin_count != pin_count
+            }
+            None => true,
+        };
 
-        pipes.pins.write_camera(queue, &camera);
-        let pin_upload_bytes = pipes.pins.upload_pins(&device, queue, data.pins);
+        let surface_upload_bytes = if static_dirty {
+            let prepass_bytes = if self.early_z_enabled {
+                pipes.node_depth_prepass.upload(
+                    &device,
+                    queue,
+                    data.node_surfaces,
+                    data.node_depths,
+                    [size.x, size.y],
+                )
+            } else {
+                pipes.node_depth_prepass.count = 0;
+                0
+            };
 
-        pipes
-            .surfaces
-            .write_globals(queue, [size.x, size.y], scale, data.time_sec, [0.0, 0.0], false);
-        let surface_upload_bytes = pipes.surfaces.upload_instances(
-            &device,
-            queue,
-            &self.surface_scratch,
-            &self.surface_clips_scratch,
-            &self.surface_depths_scratch,
-        ) + prepass_bytes
-            + pin_upload_bytes;
+            // Combine comment frames + node shells into a single 96B SurfaceInstanceCompact upload.
+            self.surface_scratch.clear();
+            self.surface_depths_scratch.clear();
+            self.surface_clips_scratch.clear();
+            self.surface_scratch
+                .extend_from_slice(data.comment_surfaces);
+            for i in 0..comment_count {
+                let z = (0.88 - i as f32 * 0.0002).clamp(0.80, 0.92);
+                self.surface_depths_scratch.push(z);
+                self.surface_clips_scratch.push(None);
+            }
+            self.surface_scratch.extend_from_slice(data.node_surfaces);
+            for i in 0..node_count {
+                let z = data
+                    .node_depths
+                    .get(i)
+                    .copied()
+                    .unwrap_or_else(|| (0.45 - i as f32 * 0.0001).clamp(0.25, 0.48));
+                self.surface_depths_scratch.push(z);
+                self.surface_clips_scratch.push(None);
+            }
+
+            pipes.pins.write_camera(queue, &camera);
+            let pin_upload_bytes = pipes.pins.upload_pins(&device, queue, data.pins);
+
+            pipes.surfaces.write_globals(
+                queue,
+                [size.x, size.y],
+                scale,
+                data.time_sec,
+                [0.0, 0.0],
+                false,
+            );
+            let inst_bytes = pipes.surfaces.upload_instances(
+                &device,
+                queue,
+                &self.surface_scratch,
+                &self.surface_clips_scratch,
+                &self.surface_depths_scratch,
+            );
+            self.last_static_batch_revision = data.static_batch_revision;
+            self.last_static_early_z = self.early_z_enabled;
+            self.last_static_viewport = (width, height);
+            self.last_comment_count = comment_count;
+            self.last_node_count = node_count;
+            self.last_pin_count = pin_count;
+            inst_bytes + prepass_bytes + pin_upload_bytes
+        } else {
+            0
+        };
 
         let mut draw_calls = 0u32;
         {
@@ -587,14 +638,20 @@ impl GraphCanvasGpuTarget {
             draw_calls += pipes.pins.draw_depth(&mut pass);
         }
 
+        let allocated_buffer_bytes = pipes.wires.allocated_buffer_bytes()
+            + pipes.pins.allocated_buffer_bytes()
+            + pipes.node_depth_prepass.allocated_buffer_bytes()
+            + pipes.surfaces.allocated_buffer_bytes();
+
         Ok(GraphGpuFrameStats {
             draw_calls,
             wire_upload,
             surface_upload_bytes,
+            allocated_buffer_bytes,
             node_depth_prepass_count: pipes.node_depth_prepass.count,
             comment_surface_count: comment_count as u32,
             node_surface_count: node_count as u32,
-            pin_count: data.pins.len() as u32,
+            pin_count: pin_count as u32,
         })
     }
 }

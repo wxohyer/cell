@@ -422,6 +422,12 @@ impl GraphWirePipeline {
         stats
     }
 
+    /// Returns total allocated GPU storage buffer capacity in bytes (`core_buffer + orb_buffer`).
+    pub fn allocated_buffer_bytes(&self) -> u64 {
+        ((self.core_capacity.max(1) + self.orb_capacity.max(1))
+            * std::mem::size_of::<WireSegInstance>()) as u64
+    }
+
     /// Records dual-stage depth-deduplicated wire draw calls into a `Depth24Plus` render pass.
     /// Returns the number of draw calls emitted (0..=3).
     pub fn draw_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {

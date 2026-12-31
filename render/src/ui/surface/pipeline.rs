@@ -730,6 +730,14 @@ impl SurfacePipeline {
         self.encode_range_with_depth(pass, range);
     }
 
+    /// Returns total allocated GPU storage buffer capacity in bytes (instance + clip + depth + transform_id).
+    pub fn allocated_buffer_bytes(&self) -> u64 {
+        (self.instance_capacity.max(1) * std::mem::size_of::<SurfaceInstanceCompact>()
+            + self.clip_capacity.max(1) * std::mem::size_of::<[f32; 4]>()
+            + self.depth_capacity.max(1) * std::mem::size_of::<f32>()
+            + self.transform_id_capacity.max(1) * std::mem::size_of::<u32>()) as u64
+    }
+
     /// Encodes an instanced Early-Z draw into any `RenderEncoder` (`RenderPass` or `RenderBundleEncoder`).
     pub fn encode_range_with_depth<'a, P: wgpu::util::RenderEncoder<'a> + ?Sized>(
         &'a self,

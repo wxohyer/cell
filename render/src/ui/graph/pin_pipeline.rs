@@ -208,6 +208,11 @@ impl GraphPinPipeline {
         bytes.len() as u64
     }
 
+    /// Returns total allocated GPU storage buffer capacity in bytes (`instance_buffer`).
+    pub fn allocated_buffer_bytes(&self) -> u64 {
+        (self.instance_capacity.max(1) * std::mem::size_of::<GraphPinInstance>()) as u64
+    }
+
     pub fn draw_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
         if self.instance_count == 0 {
             return 0;

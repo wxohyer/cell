@@ -287,6 +287,8 @@ pub struct WireGeometryCache {
     index_by_wire: HashMap<WireKey, usize>,
     /// Full tessellated backing pool for all `N` wires (pan/zoom never re-tessellates).
     pool_segments: Vec<WireSegInstance>,
+    /// Cached sum of `active_seg_count` across all entries (updated only on rebuild/edit).
+    total_active_core_segments: usize,
     /// Compact GPU-submitted draw buffer containing ONLY visible wires when culling is enabled.
     visible_core_segments: Vec<WireSegInstance>,
     /// Indices into `entries` currently packed inside `visible_core_segments`.
@@ -322,6 +324,7 @@ impl WireGeometryCache {
             entries: Vec::new(),
             index_by_wire: HashMap::new(),
             pool_segments: Vec::new(),
+            total_active_core_segments: 0,
             visible_core_segments: Vec::new(),
             visible_entry_indices: Vec::new(),
             scratch_visible_indices: Vec::new(),
@@ -575,6 +578,7 @@ impl WireGeometryCache {
                     &mut self.scratch_spans,
                 );
                 let old_pool = entry.pool_range.clone();
+                let prev_active = entry.active_seg_count;
                 if self.scratch_segs.len() <= old_pool.len() {
                     let active = self.scratch_segs.len();
                     let write_end = old_pool.start + active;
@@ -602,6 +606,8 @@ impl WireGeometryCache {
                         }
                     }
 
+                    self.total_active_core_segments =
+                        self.total_active_core_segments.saturating_sub(prev_active) + active;
                     let entry_mut = &mut self.entries[idx];
                     entry_mut.from_pos = from_pos;
                     entry_mut.to_pos = to_pos;
@@ -704,6 +710,7 @@ impl WireGeometryCache {
         self.entries.clear();
         self.index_by_wire.clear();
         self.pool_segments.clear();
+        self.total_active_core_segments = 0;
         self.entries.reserve(wires.len());
 
         let effective_zoom = zoom.max(0.05);
@@ -727,6 +734,7 @@ impl WireGeometryCache {
                 &mut self.scratch_spans,
             );
             let active = self.scratch_segs.len();
+            self.total_active_core_segments += active;
             let start = self.pool_segments.len();
             self.pool_segments.extend_from_slice(&self.scratch_segs);
             // Reserve modest per-wire slot headroom in the CPU pool so dragging a node whose
@@ -849,7 +857,11 @@ impl WireGeometryCache {
         self.orb_segments.clear();
         let mut active_visible_segments = 0usize;
         let mut total_obb_area_world = 0.0_f32;
-        let unculled_core_segments: usize = self.entries.iter().map(|e| e.active_seg_count).sum();
+        let unculled_core_segments = self.total_active_core_segments;
+        debug_assert_eq!(
+            unculled_core_segments,
+            self.entries.iter().map(|e| e.active_seg_count).sum::<usize>()
+        );
 
         let tail_len = style.orb_tail_length.clamp(0.02, 0.85);
         let head_len = (tail_len * 0.18).min(0.03);

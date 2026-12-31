@@ -236,7 +236,7 @@ impl<'a> ChunkCompiler<'a> {
         state_dep: &mut bool,
         next_target: Option<(String, ExecEntryKind)>,
         as_exec: bool,
-    ) -> Result<Vec<(String, u16, ValueType)>, Bail> {
+    ) -> Result<(Vec<(String, u16, ValueType)>, u32), Bail> {
         let mut compiled_inputs = Vec::with_capacity(inputs.len());
         for (pin, ty) in inputs {
             let (r, rty) = self.emit_pin_input(node, pin, ty, cache, active, state_dep)?;
@@ -283,6 +283,7 @@ impl<'a> ChunkCompiler<'a> {
         if as_exec {
             self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         }
+        let commit_pc = self.cur_pc()?;
         self.emit(Instr::new(
             Opcode::HostOp,
             u8::from(as_exec),
@@ -294,7 +295,7 @@ impl<'a> ChunkCompiler<'a> {
             self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
         }
         *state_dep = true;
-        Ok(out_pairs)
+        Ok((out_pairs, commit_pc))
     }
 
     /// 编译 `EmitEvent` / `WaitEvent`。
@@ -1041,7 +1042,7 @@ impl<'a> ChunkCompiler<'a> {
         then_target: Option<(String, ExecEntryKind)>,
         failed_target: Option<(String, ExecEntryKind)>,
         as_exec: bool,
-    ) -> Result<Vec<(String, u16, ValueType)>, Bail> {
+    ) -> Result<(Vec<(String, u16, ValueType)>, u32), Bail> {
         let public_target_reg = if call.public_context_import().is_some() {
             let (r, _) = self.emit_pin_input(
                 node,
@@ -1132,6 +1133,7 @@ impl<'a> ChunkCompiler<'a> {
         if as_exec {
             self.record_debug_point(&node.id, crate::DebugPhase::BeforeEffect, slot)?;
         }
+        let commit_pc = self.cur_pc()?;
         self.emit(Instr::new(
             Opcode::LibraryCall,
             u8::from(as_exec),
@@ -1143,7 +1145,7 @@ impl<'a> ChunkCompiler<'a> {
             self.record_debug_point(&node.id, crate::DebugPhase::AfterEffect, slot)?;
         }
         *state_dep = true;
-        Ok(out_pairs)
+        Ok((out_pairs, commit_pc))
     }
 
     /// 辅助：仅当整张图没有显式 `Return` 节点且无循环/序列续体时，才为末端执行节点发出隐式返回指令；

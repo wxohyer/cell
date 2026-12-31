@@ -107,6 +107,54 @@ fn inline_alpha_reports_draft_changes_and_drag_completion_without_closing() {
 }
 
 #[test]
+fn release_only_motion_previews_the_final_alpha_before_confirming_once() {
+    let mut picker = ColorPicker::new();
+    picker.set_inline_palette(true);
+    picker.layout(Vec2::ZERO, picker.preferred_size());
+    let bounds = picker.geometry.alpha_bounds.unwrap();
+    let start = (bounds.min + bounds.max) * 0.5;
+    let end = Vec2::new(bounds.max.x + 8., start.y);
+    let down =
+        picker.apply_event_state_impl(pointer(start, true, false), 0., MotionTheme::default());
+    assert_eq!(down.actions[0].kind, UiActionKind::EditStarted);
+    assert_eq!(picker.color().to_rgba()[3], 128);
+    let up = picker.apply_event_state_impl(pointer(end, false, true), 0., MotionTheme::default());
+    assert_eq!(picker.color().to_rgba()[3], 255);
+    assert_eq!(
+        up.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
+        [
+            UiActionKind::ValueChanged,
+            UiActionKind::Completed,
+            UiActionKind::EditConfirmed
+        ]
+    );
+    assert_eq!(up.actions[2].value, picker.action_value(None));
+    assert!(!picker.has_unconfirmed_edit());
+    let late =
+        picker.apply_event_state_impl(pointer(start, false, true), 0., MotionTheme::default());
+    assert!(late.actions.is_empty());
+    assert_eq!(picker.color().to_rgba()[3], 255);
+}
+
+#[test]
+fn clicking_the_edge_of_a_gradient_stop_does_not_move_it_on_release() {
+    let mut picker = ColorPicker::new();
+    picker.set_inline_palette(true);
+    picker.set_mode(ColorPickerMode::Gradient);
+    picker.layout(Vec2::ZERO, picker.preferred_size());
+    let point = picker.geometry.gradient_bounds.min + Vec2::new(5., 2.);
+    let before = picker.css_value();
+    assert_eq!(picker.hit_part(point), Some(ColorPickerPart::Stop(0)));
+    picker.update_interaction(pointer(point, true, false));
+    let up = picker.apply_event_state_impl(pointer(point, false, true), 0., MotionTheme::default());
+    assert_eq!(picker.css_value(), before);
+    assert_eq!(
+        up.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
+        [UiActionKind::Completed, UiActionKind::EditConfirmed]
+    );
+}
+
+#[test]
 fn inline_presets_use_the_same_candidate_event_and_disabled_palette_is_inert() {
     let mut picker = ColorPicker::new();
     let preset = Color32::from_rgba_unmultiplied(20, 100, 220, 128);

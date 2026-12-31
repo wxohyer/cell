@@ -495,6 +495,9 @@ impl Workbench {
 
     /// Escape cascade matching VS Code: cancel drag -> cancel splitter resize -> restore maximized.
     pub(super) fn handle_escape_cascade(&mut self) -> bool {
+        if self.overlay.is_some() || self.modal.is_some() {
+            return false;
+        }
         if self.cancel_side_bar_drag() {
             return true;
         }

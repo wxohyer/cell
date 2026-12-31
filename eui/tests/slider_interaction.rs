@@ -109,6 +109,51 @@ fn ordered_drag_begins_and_completes_once_in_one_batch_or_partitioned_frames() {
 }
 
 #[test]
+fn alt_drag_uses_the_handle_press_as_anchor_even_with_a_single_move() {
+    for split in [false, true] {
+        let (mut runtime, id, _, mut input) = fixture();
+        input.modifiers_input(input::UiModifiers {
+            alt: true,
+            ..Default::default()
+        });
+        input.pointer_moved(point(&runtime, id, 0.25));
+        input.primary_pressed();
+        if split {
+            let down = frame(&mut runtime, &mut input);
+            assert!(changed(&down.actions, id).is_empty());
+        }
+        input.pointer_moved(point(&runtime, id, 0.48));
+        input.primary_released();
+        let end = frame(&mut runtime, &mut input);
+        assert!((value(&runtime, id) - 27.3).abs() < 1e-4);
+        assert_eq!(changed(&end.actions, id).len(), 1);
+        assert_eq!(count(&end.actions, id, UiActionKind::EditConfirmed), 1);
+    }
+}
+
+#[test]
+fn switching_to_alt_during_drag_uses_last_position_and_cancel_restores_baseline() {
+    let (mut runtime, id, _, mut input) = fixture();
+    input.pointer_moved(point(&runtime, id, 0.25));
+    input.primary_pressed();
+    input.pointer_moved(point(&runtime, id, 0.50));
+    frame(&mut runtime, &mut input);
+    assert_eq!(value(&runtime, id), 50.0);
+    input.modifiers_input(input::UiModifiers {
+        alt: true,
+        ..Default::default()
+    });
+    input.pointer_moved(point(&runtime, id, 0.70));
+    frame(&mut runtime, &mut input);
+    assert!((value(&runtime, id) - 52.0).abs() < 1e-4);
+    input.key_input(UiInputKey::Escape, true, false);
+    let cancel = frame(&mut runtime, &mut input);
+    assert_eq!(value(&runtime, id), 25.0);
+    assert_eq!(count(&cancel.actions, id, UiActionKind::EditCancelled), 1);
+    assert_eq!(count(&cancel.actions, id, UiActionKind::EditConfirmed), 0);
+}
+
+#[test]
 fn captured_handle_keeps_grab_offset_and_does_not_edit_the_control_under_the_pointer() {
     let (mut runtime, id, other, mut input) = fixture();
     let grabbed = point(&runtime, id, 0.25) + Vec2::new(4.0, 0.0);
@@ -212,6 +257,83 @@ fn replaying_earlier_host_callbacks_does_not_replace_the_drag_baseline_or_lease(
     input.key_input(UiInputKey::Escape, true, false);
     frame(&mut runtime, &mut input);
     assert_eq!(value(&runtime, id), 25.0);
+}
+
+#[test]
+fn cancelled_keyboard_edit_ignores_auto_repeat_until_a_fresh_press() {
+    let (mut runtime, id, _, mut input) = fixture();
+    runtime.focus_widget(id);
+    runtime.update(SIZE);
+    input.key_input(UiInputKey::ArrowRight, true, false);
+    input.key_input(UiInputKey::ArrowRight, true, true);
+    let held = frame(&mut runtime, &mut input);
+    assert_eq!(count(&held.actions, id, UiActionKind::EditStarted), 1);
+    assert_eq!(changed(&held.actions, id), [26., 27.]);
+    input.key_input(UiInputKey::Escape, true, false);
+    let cancelled = frame(&mut runtime, &mut input);
+    assert_eq!(
+        count(&cancelled.actions, id, UiActionKind::EditCancelled),
+        1
+    );
+    input.key_input(UiInputKey::Escape, false, false);
+    input.key_input(UiInputKey::ArrowRight, true, true);
+    input.key_input(UiInputKey::ArrowRight, false, false);
+    let late = frame(&mut runtime, &mut input);
+    assert!(late.actions.is_empty(), "{:?}", late.ui_events);
+    assert_eq!(value(&runtime, id), 25.);
+    input.key_input(UiInputKey::ArrowRight, true, false);
+    input.key_input(UiInputKey::ArrowRight, false, false);
+    let fresh = frame(&mut runtime, &mut input);
+    assert_eq!(changed(&fresh.actions, id), [26.]);
+    assert_eq!(count(&fresh.actions, id, UiActionKind::EditConfirmed), 1);
+}
+
+#[test]
+fn track_press_reports_baseline_before_preview() {
+    let (mut runtime, id, _, mut input) = fixture();
+    input.pointer_moved(point(&runtime, id, 0.75));
+    input.primary_pressed();
+    input.primary_released();
+    let click = frame(&mut runtime, &mut input);
+    let start = click
+        .actions
+        .iter()
+        .find(|a| a.kind == UiActionKind::EditStarted)
+        .unwrap();
+    assert_eq!(start.value, UiActionValue::Number(25.));
+    assert_eq!(changed(&click.actions, id), [75.]);
+    assert_eq!(count(&click.actions, id, UiActionKind::EditConfirmed), 1);
+}
+
+#[test]
+fn double_click_reset_has_a_single_balanced_edit_and_cancel_is_not_a_click() {
+    let (mut runtime, id, _, mut input) = fixture();
+    runtime
+        .scene_mut()
+        .with_widget_mut_as::<Slider, _>(id, |s| s.set_default_value(Some(75.)));
+    input.pointer_moved(point(&runtime, id, 0.25));
+    input.primary_pressed();
+    input.key_input(UiInputKey::Escape, true, false);
+    input.key_input(UiInputKey::Escape, false, false);
+    input.primary_released();
+    let cancel = frame(&mut runtime, &mut input);
+    assert_eq!(count(&cancel.actions, id, UiActionKind::EditCancelled), 1);
+    input.primary_pressed();
+    input.primary_released();
+    let single = frame(&mut runtime, &mut input);
+    assert!(changed(&single.actions, id).is_empty());
+    assert_eq!(count(&single.actions, id, UiActionKind::EditStarted), 1);
+    assert_eq!(count(&single.actions, id, UiActionKind::EditConfirmed), 1);
+    input.primary_pressed();
+    input.primary_released();
+    let reset = frame(&mut runtime, &mut input);
+    use UiActionKind::*;
+    assert_eq!(
+        reset.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
+        [EditStarted, ValueChanged, Completed, EditConfirmed]
+    );
+    assert_eq!(reset.actions[0].value, UiActionValue::Number(25.));
+    assert_eq!(reset.actions[3].value, UiActionValue::Number(75.));
 }
 
 #[test]
@@ -409,6 +531,17 @@ fn marks_only_pointer_and_keyboard_use_declared_stops() {
     let left = frame(&mut runtime, &mut input);
     assert_eq!(value(&runtime, id), 25.0);
     assert_eq!(count(&left.actions, id, UiActionKind::EditConfirmed), 1);
+
+    input.modifiers_input(input::UiModifiers {
+        alt: true,
+        ..Default::default()
+    });
+    input.pointer_moved(point(&runtime, id, 0.25));
+    input.primary_pressed();
+    input.pointer_moved(point(&runtime, id, 0.55));
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    assert_eq!(value(&runtime, id), 60.0, "Alt must not bypass marks");
 }
 
 #[test]
@@ -492,6 +625,14 @@ fn range_accessibility_children_update_the_addressed_handle_with_typed_actions()
         Some([20.0, 90.0])
     );
     assert_eq!(count(&updated.actions, id, UiActionKind::EditConfirmed), 1);
+    assert_eq!(updated.actions[0].kind, UiActionKind::EditStarted);
+    assert_eq!(
+        updated.actions[0].value,
+        UiActionValue::Range {
+            start: 20.,
+            end: 80.
+        }
+    );
     assert!(updated.actions.iter().any(|a| a.source == id
         && a.kind == UiActionKind::ValueChanged
         && a.value

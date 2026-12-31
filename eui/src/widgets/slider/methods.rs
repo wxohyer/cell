@@ -45,12 +45,12 @@ impl Slider {
             last_axis: 0.,
             drag_origin: 0.,
             default_value: None,
-            last_click_at: None,
-            last_click_pos: Vec2::ZERO,
+            click_tracker: crate::widgets::gesture::MultiClickTracker::default(),
             drag_alt_fine: false,
             fine_anchor: None,
             baseline: [min, max],
             keyboard_key: None,
+            repeated_key: None,
             hovered: false,
             focus_visible: false,
             motion: InteractionMotion::default(),
@@ -274,7 +274,11 @@ impl Slider {
     pub fn cancel_edit(&mut self) {
         self.dragging = false;
         self.dragging_track = false;
+        self.fine_anchor = None;
+        self.drag_alt_fine = false;
         self.keyboard_key = None;
+        self.repeated_key = None;
+        self.click_tracker.reset();
         self.dirty = true;
     }
     /// 返回当前解析后的样式配置。
@@ -607,7 +611,7 @@ impl Slider {
             } else {
                 false
             }
-        } else if self.drag_alt_fine {
+        } else if self.drag_alt_fine && !self.marks_only {
             let (lo, hi) = self.track_ends();
             if hi <= lo {
                 return false;
@@ -705,6 +709,10 @@ impl Slider {
             }
             if self.dragging {
                 let axis = self.axis(pointer.position);
+                // 手柄按下时不重算数值，但微调必须从按下点计量第一段位移。
+                if response.drag_started && self.drag_alt_fine {
+                    self.fine_anchor = Some((axis, self.values()[self.active_handle]));
+                }
                 // 滑块手柄 Down 时精确保留已接受值，只有沿轨道移动才重新映射；
                 // 垂直于轨道的移动不能引入抖动。
                 if (response.drag_started && (handle.is_none() || self.dragging_track))
@@ -716,6 +724,8 @@ impl Slider {
                 if pointer.released {
                     self.dragging = false;
                     self.dragging_track = false;
+                    self.fine_anchor = None;
+                    self.drag_alt_fine = false;
                     response.drag_ended = true;
                     self.dirty = true;
                 }
@@ -743,20 +753,39 @@ impl Slider {
             self.dirty = true;
         }
     }
-    pub(super) fn action_value(&self) -> UiActionValue {
+    fn action_value(&self, values: [f32; 2]) -> UiActionValue {
         if self.range {
             UiActionValue::Range {
-                start: canonical(self.value),
-                end: canonical(self.upper),
+                start: canonical(values[0]),
+                end: canonical(values[1]),
             }
         } else {
-            UiActionValue::Number(canonical(self.value))
+            UiActionValue::Number(canonical(values[0]))
         }
     }
     pub(super) fn emit(&self, output: &mut WidgetUpdate, kind: UiActionKind) {
+        // 点击轨道可能在 Down 中已经更新了值，开始回执仍须绑定本次编辑前的值。
+        let values = if kind == UiActionKind::EditStarted {
+            self.baseline
+        } else {
+            self.values()
+        };
         output
             .actions
-            .push(UiAction::new(self.id, kind).with_value(self.action_value()));
+            .push(UiAction::new(self.id, kind).with_value(self.action_value(values)));
+    }
+    /// 双击恢复默认值与辅助技术设置都是一次性编辑；同值不启动编辑。
+    pub(super) fn edit_once(&mut self, index: usize, value: f32) -> WidgetUpdate {
+        self.active_handle = index;
+        self.baseline = self.values();
+        let mut output = WidgetUpdate::default();
+        if self.accept_handle_value(index, value) {
+            self.emit(&mut output, UiActionKind::EditStarted);
+            self.emit(&mut output, UiActionKind::ValueChanged);
+            self.emit(&mut output, UiActionKind::Completed);
+            self.emit(&mut output, UiActionKind::EditConfirmed);
+        }
+        output
     }
     pub(super) fn finish(&mut self) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();
@@ -1245,4 +1274,3 @@ impl Slider {
         !self.declarative_managed
     }
 }
-

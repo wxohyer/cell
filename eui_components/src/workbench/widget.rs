@@ -382,18 +382,34 @@ impl Widget for Workbench {
                                 )
                             }
                         };
-                        renderer.draw_rect(bar, Some(color), None);
+                        let radius = (bar.width().min(bar.height()) * 0.5).max(0.0);
+                        renderer.draw_rounded_rect(
+                            bar,
+                            CornerRadii::same(radius),
+                            Some(color),
+                            None,
+                        );
                     }
                 }
                 WorkbenchSplitterStyle::Dots => {
-                    let color = if active {
-                        self.style.splitter_active
-                    } else if hovered {
-                        self.style.splitter_hover
-                    } else {
-                        self.style.background
-                    };
-                    renderer.draw_rect(splitter.visual, Some(color), None);
+                    if !splitter.collapsed {
+                        renderer.draw_rect(splitter.visual, Some(self.style.background), None);
+                    }
+                    if active || hovered {
+                        let color = if active {
+                            self.style.splitter_active
+                        } else {
+                            self.style.splitter_hover
+                        };
+                        let radius = (splitter.visual.width().min(splitter.visual.height()) * 0.5)
+                            .max(0.0);
+                        renderer.draw_rounded_rect(
+                            splitter.visual,
+                            CornerRadii::same(radius),
+                            Some(color),
+                            None,
+                        );
+                    }
                     if !splitter.collapsed {
                         self.render_splitter_handle(renderer, splitter, self.style.text);
                     }
@@ -418,16 +434,52 @@ impl Widget for Workbench {
             }
             return;
         }
-        if let UiEventKind::Key(key) = &event.kind
-            && key.key == UiKey::Escape
-            && self.keymap.escape_enabled
-            && self.handle_escape_cascade()
+        if matches!(event.kind, UiEventKind::Frame { .. })
+            && self.splitter_hover_started.is_some()
+            && matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target)
+            && self.advance_splitter_hover(web_time::Instant::now())
         {
-            ctx.release_pointer();
-            ctx.request_layout();
             ctx.request_paint();
-            ctx.stop_propagation();
-            return;
+        }
+        if matches!(ctx.phase(), UiEventPhase::Target | UiEventPhase::Bubble)
+            && self.overlay.is_none()
+            && self.modal.is_none()
+        {
+            if let UiEventKind::Key(key) = &event.kind
+                && key.key == UiKey::Escape
+                && self.keymap.escape_enabled
+                && self.handle_escape_cascade()
+            {
+                ctx.release_pointer();
+                ctx.request_layout();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+            if let UiEventKind::KeyState {
+                key: eui::UiInputKey::Character(text),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            } = &event.kind
+                && (modifiers.command || modifiers.control)
+                && let Some(ch) = text.chars().next()
+                && text.chars().count() == 1
+            {
+                let chord = super::WorkbenchKeyChord::new(
+                    ch,
+                    modifiers.command || modifiers.control,
+                    modifiers.alt,
+                    modifiers.shift,
+                );
+                let update = self.handle_key_chord(chord);
+                if update.layout_requested || !update.actions.is_empty() {
+                    ctx.apply_widget_update(update);
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
         }
         if let UiEventKind::Pointer(pointer) = &event.kind
             && pointer.button == PointerButton::Primary

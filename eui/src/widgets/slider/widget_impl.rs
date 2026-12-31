@@ -15,11 +15,15 @@ impl Widget for Slider {
             return;
         }
         use crate::{PointerEventKind as P, UiEventKind as E, UiFocusEventKind as F};
-        let cancelled = matches!(&event.kind,E::Pointer(p) if p.kind==P::Cancel)
-            || matches!(&event.kind,E::Key(k) if k.key==crate::UiKey::Escape)
-            || matches!(&event.kind,E::Focus(f) if f.kind==F::Out&&!ctx.is_window_focused());
-        if cancelled {
+        if ctx.cancels_edit(event) {
+            if matches!(event.kind, E::Focus(_)) {
+                self.focus_visible = false;
+                self.dirty = true;
+            }
             let update = self.cancel();
+            if !update.actions.is_empty() && matches!(event.kind, E::Key(_)) {
+                ctx.stop_propagation();
+            }
             ctx.release_pointer();
             ctx.set_cursor_icon(crate::CursorIcon::Default);
             ctx.apply_widget_update(update);
@@ -55,17 +59,22 @@ impl Widget for Slider {
             }
             return;
         }
-        if let E::KeyState {
-            key,
-            pressed: false,
-            ..
-        } = &event.kind
-        {
-            if self.keyboard_key.is_some() && key_from_input(key) == self.keyboard_key {
+        if let E::KeyState { key, pressed, repeat, .. } = &event.kind {
+            let key = key_from_input(key);
+            self.repeated_key = key.filter(|_| *pressed && *repeat);
+            if !pressed && key.is_some() && key == self.keyboard_key {
                 let update = self.finish();
                 ctx.apply_widget_update(update);
                 ctx.stop_propagation();
             }
+            return;
+        }
+        // 重复键只能推进原有编辑，不能在 Esc、失焦或换手柄后重开一次编辑。
+        if let E::Key(key) = &event.kind
+            && self.repeated_key.take() == Some(key.key)
+            && self.keyboard_key != Some(key.key)
+        {
+            ctx.stop_propagation();
             return;
         }
         if let E::Key(key) = &event.kind
@@ -108,6 +117,7 @@ impl Widget for Slider {
                 let update = self.finish();
                 ctx.apply_widget_update(update);
             }
+            self.click_tracker.reset();
             self.focus_visible = false;
             self.dirty = true;
         }
@@ -120,22 +130,12 @@ impl Widget for Slider {
                 self.hover_handle = None;
                 self.dirty = true;
             }
-            if pointer.modifiers.alt != self.drag_alt_fine {
-                self.drag_alt_fine = pointer.modifiers.alt;
-                self.fine_anchor = None;
-            }
             if pointer.kind == P::Down {
                 if self.keyboard_key.is_some() {
                     let update = self.finish();
                     ctx.apply_widget_update(update);
                 }
-                let now = web_time::Instant::now();
-                let is_double_click = self.last_click_at.is_some_and(|prev| {
-                    now.saturating_duration_since(prev).as_secs_f32() <= 0.45
-                        && (pointer.position - self.last_click_pos).length() <= 6.0
-                });
-                self.last_click_at = Some(now);
-                self.last_click_pos = pointer.position;
+                let is_double_click = self.click_tracker.register_double_click(pointer.position);
                 if is_double_click
                     && let Some(default_val) = self.default_value
                     && self.max > self.min
@@ -150,13 +150,7 @@ impl Widget for Slider {
                     } else {
                         0
                     };
-                    self.last_click_at = None;
-                    self.active_handle = handle;
-                    let mut output = WidgetUpdate::default();
-                    if self.accept_handle_value(handle, default_val) {
-                        self.emit(&mut output, UiActionKind::ValueChanged);
-                        self.emit(&mut output, UiActionKind::EditConfirmed);
-                    }
+                    let output = self.edit_once(handle, default_val);
                     self.dirty = true;
                     ctx.apply_widget_update(output);
                     ctx.stop_propagation();
@@ -166,9 +160,12 @@ impl Widget for Slider {
                     ctx.capture_pointer();
                 }
             }
+            if pointer.modifiers.alt != self.drag_alt_fine {
+                self.drag_alt_fine = pointer.modifiers.alt;
+                self.fine_anchor = (self.dragging && self.drag_alt_fine)
+                    .then(|| (self.last_axis, self.values()[self.active_handle]));
+            }
             if pointer.kind == P::Up {
-                self.drag_alt_fine = false;
-                self.fine_anchor = None;
                 ctx.release_pointer();
             }
         }
@@ -471,21 +468,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
         let crate::SemanticsAction::SetValue(text) = action else {
             return None;
         };
-        self.active_handle = index;
         let value = text.parse::<f32>().ok().filter(|v| v.is_finite())?;
-        let mut output = WidgetUpdate::default();
-        let old = self.values();
-        if self.accept_handle_value(index, value) {
-            self.emit(&mut output, UiActionKind::EditStarted);
-            self.emit(&mut output, UiActionKind::ValueChanged);
-            self.emit(&mut output, UiActionKind::Completed);
-            self.emit(&mut output, UiActionKind::EditConfirmed);
-        } else {
-            debug_assert_eq!(old, self.values());
-        }
-        Some(output)
+        Some(self.edit_once(index, value))
     }
     fn semantics(&self) -> WidgetSemantics {
+        let value_step = (!self.marks_only)
+            .then_some(self.step)
+            .flatten()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(f64::from);
         WidgetSemantics {
             role: if self.range {
                 SemanticsRole::Group
@@ -497,6 +488,9 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
             } else {
                 self.value.to_string()
             }),
+            value_min: Some(f64::from(self.min)),
+            value_max: Some(f64::from(self.max)),
+            value_step,
             actions: if self.enabled && !self.range {
                 vec![crate::SemanticsActionKind::SetValue]
             } else {
@@ -509,6 +503,11 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
         if !self.range {
             return vec![];
         }
+        let value_step = (!self.marks_only)
+            .then_some(self.step)
+            .flatten()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(f64::from);
         (0..2)
             .map(|index| super::super::SemanticsNode {
                 id: crate::virtual_semantics_id(
@@ -526,15 +525,15 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
                 focused: self.focus_visible && self.active_handle == index,
                 semantics: WidgetSemantics {
                     role: SemanticsRole::Slider,
-                    label: Some(
-                        if index == 0 {
-                            "范围下限"
-                        } else {
-                            "范围上限"
-                        }
-                        .into(),
-                    ),
+                    label: Some(crate::locale::current_text(if index == 0 {
+                        crate::UiTextKey::SliderRangeLower
+                    } else {
+                        crate::UiTextKey::SliderRangeUpper
+                    })),
                     value: Some(self.values()[index].to_string()),
+                    value_min: Some(f64::from(self.min)),
+                    value_max: Some(f64::from(self.max)),
+                    value_step,
                     actions: if self.enabled {
                         vec![crate::SemanticsActionKind::SetValue]
                     } else {
@@ -556,4 +555,3 @@ impl crate::widgets::widget::WidgetSurface for Slider {
         self.set_layout_rect(rect);
     }
 }
-

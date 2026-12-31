@@ -468,6 +468,7 @@ impl UiRuntime {
             key_binding: None,
             pointer_binding_consumed: false,
             pointer_position: self.pointer_position,
+            pointer_meta: input::UiPointerMeta::default(),
             pointer_down: self.pointer_down,
             secondary_pointer_down: false,
             modifiers: UiModifiers::default(),
@@ -597,6 +598,8 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             (UiPointerButton::Secondary, true) => input.secondary_pointer_pressed = true,
             (UiPointerButton::Secondary, false) => input.secondary_pointer_released = true,
             (UiPointerButton::Middle, pressed) => input.middle_pointer = Some(*pressed),
+            // 侧键（Back / Forward）暂保留在有序事件流中，供宿主/上层绑定按需消费。
+            (UiPointerButton::Back | UiPointerButton::Forward, _) => return None,
         },
         UiInputEventKind::Wheel(delta) => input.scroll_delta = *delta,
         UiInputEventKind::TouchpadScroll(delta) => {
@@ -639,6 +642,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             pressed: true,
             repeat,
         } => {
+            let input_key = key;
             let key = match key {
                 UiInputKey::Tab => {
                     focus = Some(if event.modifiers.shift {
@@ -667,15 +671,23 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
                 UiInputKey::F2 | UiInputKey::Character(_) => return None,
             };
             if let Some(key) = key {
-                // 手势控件需要独立于操作次数的重复按键边沿；
+                // 手势与连续调节控件需要独立于操作次数的重复按键边沿；
                 // 文本和光标消费者的操作次数仍为一。
-                if matches!(key, UiKey::Enter | UiKey::Space) {
+                if matches!(
+                    key,
+                    UiKey::Enter
+                        | UiKey::Space
+                        | UiKey::ArrowLeft
+                        | UiKey::ArrowRight
+                        | UiKey::ArrowUp
+                        | UiKey::ArrowDown
+                        | UiKey::Home
+                        | UiKey::End
+                        | UiKey::PageUp
+                        | UiKey::PageDown
+                ) {
                     semantic.push(UiEventKind::KeyState {
-                        key: if key == UiKey::Enter {
-                            UiInputKey::Enter
-                        } else {
-                            UiInputKey::Space
-                        },
+                        key: input_key.clone(),
                         pressed: true,
                         repeat: *repeat,
                         modifiers: event.modifiers,
@@ -712,7 +724,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             repeat,
         } => {
             // 命名按键的释放用于确认持续的键盘手势。
-            // 按下仍只产生一个 UiKey 事件；Enter/Space 还携带上述不会激活控件的 KeyState 重复元数据。
+            // 按下仍只产生一个 UiKey 事件；激活与导航键还携带上述 KeyState 重复元数据。
             semantic.push(UiEventKind::KeyState {
                 key: key.clone(),
                 pressed: false,
@@ -749,6 +761,7 @@ mod tests {
             key_binding: None,
             pointer_binding_consumed: false,
             pointer_position: Some(Vec2::new(4., 8.)),
+            pointer_meta: input::UiPointerMeta::default(),
             pointer_down: true,
             secondary_pointer_down: false,
             modifiers: UiModifiers {

@@ -554,6 +554,48 @@ impl Widget for ListView {
             {
                 return;
             }
+            if ctx.is_focused()
+                && self.items.iter().any(|item| item.enabled)
+                && matches!(key.key, UiKey::PageUp | UiKey::PageDown)
+            {
+                const PAGE_STEP: usize = 10;
+                let choices = self
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, item)| item.enabled.then_some(i))
+                    .collect::<Vec<_>>();
+                let current = self
+                    .focus_index()
+                    .and_then(|i| choices.iter().position(|choice| *choice == i));
+                let step = PAGE_STEP.saturating_mul(key.repeat_count.max(1) as usize);
+                let next = if key.key == UiKey::PageDown {
+                    choices
+                        .get(current.map_or(0, |i| {
+                            i.saturating_add(step).min(choices.len().saturating_sub(1))
+                        }))
+                        .copied()
+                } else {
+                    choices
+                        .get(current.map_or(choices.len().saturating_sub(1), |i| {
+                            i.saturating_sub(step)
+                        }))
+                        .copied()
+                };
+                if let Some(index) = next {
+                    let id = self.items[index].id;
+                    self.focused_item = Some(id);
+                    self.dirty = true;
+                    let update = self.event_update(ListViewEvent {
+                        highlighted: Some(id),
+                        ..ListViewEvent::default()
+                    });
+                    ctx.apply_widget_update(update);
+                    ctx.request_paint();
+                }
+                ctx.stop_propagation();
+                return;
+            }
             ctx.is_focused()
                 && self.items.iter().any(|item| item.enabled)
                 && matches!(

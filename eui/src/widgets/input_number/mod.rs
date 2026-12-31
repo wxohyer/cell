@@ -239,6 +239,7 @@ impl crate::widgets::widget::BoundedSemanticsWidget for InputNumber {
         &self,
         budget: &mut crate::SemanticsBudget,
     ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        let error_text = budget.copy_optional_text(self.model.error.as_deref())?;
         Ok(WidgetSemantics {
             role: SemanticsRole::SpinButton,
             label: budget.field_name(self.field_label.as_ref(), None)?,
@@ -247,8 +248,14 @@ impl crate::widgets::widget::BoundedSemanticsWidget for InputNumber {
             } else {
                 vec![crate::SemanticsActionKind::SetValue]
             },
-            description: budget.copy_optional_text(self.model.error.as_deref())?,
+            description: error_text.clone(),
+            invalid: error_text.as_deref().is_some_and(|s| !s.is_empty()),
+            error_message: error_text,
             value: Some(budget.copy_text(&self.model.value.to_string())?),
+            value_min: self.model.min.filter(|v| v.is_finite()),
+            value_max: self.model.max.filter(|v| v.is_finite()),
+            value_step: (self.model.step.is_finite() && self.model.step > 0.0)
+                .then_some(self.model.step),
             read_only: self.model.read_only,
             ..WidgetSemantics::default()
         })

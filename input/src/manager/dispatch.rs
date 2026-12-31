@@ -468,8 +468,11 @@ impl InputManager {
                     MouseButton::Left => crate::UiPointerButton::Primary,
                     MouseButton::Right => crate::UiPointerButton::Secondary,
                     MouseButton::Middle => crate::UiPointerButton::Middle,
+                    MouseButton::Back => crate::UiPointerButton::Back,
+                    MouseButton::Forward => crate::UiPointerButton::Forward,
                     _ => return consumed,
                 };
+                self.ui.set_pointer_meta(crate::UiPointerMeta::default());
                 self.ui
                     .pointer_button(button, *state == ElementState::Pressed, consumed);
                 return consumed;

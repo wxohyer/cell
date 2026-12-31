@@ -161,7 +161,7 @@ fn constrained_layout_and_long_text_respect_the_allocated_bounds() {
 }
 
 #[test]
-fn selected_and_mixed_mesh_use_distinct_fill_and_mark_colors() {
+fn selected_and_mixed_share_accent_fill_but_use_checkmark_and_bar() {
     for theme in [Theme::dark(), Theme::light()] {
         let mut c = Checkbox::new("");
         c.apply_theme(&theme);
@@ -173,15 +173,17 @@ fn selected_and_mixed_mesh_use_distinct_fill_and_mark_colors() {
         let mut font = FontAtlas::default();
         let mut renderer = Renderer::new(&mut font, None);
         c.render(&mut renderer);
-        let mesh = renderer.into_mesh();
+        let selected = renderer.into_mesh();
         assert!(
-            mesh.vertices
+            selected
+                .vertices
                 .iter()
                 .any(|v| v.color == theme.palette.accent),
             "selected fill"
         );
         assert!(
-            mesh.vertices
+            selected
+                .vertices
                 .iter()
                 .any(|v| v.color == theme.palette.on_accent),
             "contrast checkmark"
@@ -189,20 +191,15 @@ fn selected_and_mixed_mesh_use_distinct_fill_and_mark_colors() {
         c.set_indeterminate(true);
         let mut renderer = Renderer::new(&mut font, None);
         c.render(&mut renderer);
-        let mesh = renderer.into_mesh();
-        assert!(
-            mesh.vertices.iter().any(|v| v.color == theme.palette.field),
-            "mixed neutral box"
-        );
-        let mark = mesh.vertices.chunks_exact(4).find(|q| {
-            q[0].color == theme.palette.accent
-                && q[0].mode == -1.
-                && (q[0].data[0] - 4.).abs() < 0.01
-                && (q[0].data[1] - 4.).abs() < 0.01
-        });
-        assert!(
-            mark.is_some(),
-            "mixed has an 8px accent square, not selected background/checkmark"
-        );
+        let mixed = renderer.into_mesh();
+        // 两种状态共用强调色底框；16px 框内的混合态以 8.96 × 2.24 的圆角横线替换对勾。
+        let (frame, bar) = mixed.vertices.split_last_chunk::<4>().expect("mixed bar");
+        assert!(frame.iter().any(|v| v.color == theme.palette.accent));
+        assert!(selected.vertices.starts_with(frame));
+        assert!(selected.vertices.len() > mixed.vertices.len());
+        assert!(bar.iter().all(|v| v.color == theme.palette.on_accent));
+        assert_eq!(bar[0].mode, -1.);
+        assert!((bar[0].data[0] - 4.48).abs() < 0.01);
+        assert!((bar[0].data[1] - 1.12).abs() < 0.01);
     }
 }

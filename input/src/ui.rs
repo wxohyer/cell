@@ -77,11 +77,57 @@ pub enum UiGesturePhase {
     Cancelled,
 }
 
+/// 平台无关的指针唯一身份（鼠标固定为 `MOUSE`，触摸/触控笔由平台分配）。
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct UiPointerId(pub u64);
+
+impl UiPointerId {
+    pub const MOUSE: Self = Self(0);
+}
+
+/// 平台无关的指针设备来源。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum UiPointerSource {
+    #[default]
+    Mouse,
+    Touch,
+    Pen,
+}
+
+/// 平台无关的指针元数据（指针身份、来源、主指针标识、压感、倾斜与接触面积）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiPointerMeta {
+    pub pointer_id: UiPointerId,
+    pub source: UiPointerSource,
+    pub is_primary: bool,
+    /// 归一化压感（`0.0..=1.0`，普通鼠标默认 `0.5`）。
+    pub pressure: f32,
+    /// 可选触控笔倾斜角 `(x, y)`（度数）。
+    pub tilt: Option<Vec2>,
+    /// 可选触摸接触区域尺寸 `(width, height)`（逻辑像素）。
+    pub contact_size: Option<Vec2>,
+}
+
+impl Default for UiPointerMeta {
+    fn default() -> Self {
+        Self {
+            pointer_id: UiPointerId::MOUSE,
+            source: UiPointerSource::Mouse,
+            is_primary: true,
+            pressure: 0.5,
+            tilt: None,
+            contact_size: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiPointerButton {
     Primary,
     Secondary,
     Middle,
+    Back,
+    Forward,
 }
 
 /// One ordered, platform-neutral interaction. It never contains widget identities.
@@ -127,6 +173,7 @@ pub struct UiInputEvent {
     /// A host action claimed this mouse edge. Widgets still receive the pointer event.
     pub pointer_binding_consumed: bool,
     pub pointer_position: Option<Vec2>,
+    pub pointer_meta: UiPointerMeta,
     pub pointer_down: bool,
     pub secondary_pointer_down: bool,
     pub modifiers: UiModifiers,
@@ -350,6 +397,7 @@ pub struct UiInputCollector {
     key_bindings: KeyBindings,
     events: Vec<UiInputEvent>,
     pointer_position: Option<Vec2>,
+    pointer_meta: UiPointerMeta,
     pointer_left: bool,
     pointer_pressed: bool,
     pointer_released: bool,
@@ -428,6 +476,7 @@ impl UiInputCollector {
             key_binding: None,
             pointer_binding_consumed: false,
             pointer_position: self.pointer_position,
+            pointer_meta: self.pointer_meta,
             pointer_down: self.pointer_down,
             secondary_pointer_down: self.secondary_pointer_down,
             modifiers: UiModifiers {
@@ -477,6 +526,16 @@ impl UiInputCollector {
         self.pointer_button(UiPointerButton::Middle, pressed, false);
     }
 
+    /// 更新当前指针设备元数据（由输入适配层在触摸/触控笔/鼠标切换时设置）。
+    pub fn set_pointer_meta(&mut self, mut meta: UiPointerMeta) {
+        if meta.pressure.is_finite() {
+            meta.pressure = meta.pressure.clamp(0.0, 1.0);
+        } else {
+            meta.pressure = 0.5;
+        }
+        self.pointer_meta = meta;
+    }
+
     /// Collect an ordered mouse edge together with the host action's disposition.
     pub fn pointer_button(&mut self, button: UiPointerButton, pressed: bool, host_consumed: bool) {
         match button {
@@ -490,7 +549,7 @@ impl UiInputCollector {
                 self.secondary_pointer_released |= !pressed;
                 self.secondary_pointer_down = pressed;
             }
-            UiPointerButton::Middle => {}
+            UiPointerButton::Middle | UiPointerButton::Back | UiPointerButton::Forward => {}
         }
         self.events.push(UiInputEvent {
             pointer_binding_consumed: host_consumed,
@@ -1311,5 +1370,53 @@ mod display_retirement_tests {
         assert!(!frame.pointer_released());
         assert!(frame.inserted_text().is_empty());
         assert!(frame.ime_preedit().is_none());
+    }
+
+    #[test]
+    fn pointer_meta_and_side_buttons_preserve_identity_and_clamp_pressure() {
+        let mut collector = UiInputCollector::default();
+        collector.set_pointer_meta(UiPointerMeta {
+            pointer_id: UiPointerId(42),
+            source: UiPointerSource::Pen,
+            is_primary: true,
+            pressure: 1.8,
+            tilt: Some(Vec2::new(12.0, -4.0)),
+            contact_size: Some(Vec2::new(2.0, 2.0)),
+        });
+        collector.pointer_button(UiPointerButton::Back, true, false);
+        collector.set_pointer_meta(UiPointerMeta {
+            pointer_id: UiPointerId(43),
+            source: UiPointerSource::Touch,
+            is_primary: false,
+            pressure: f32::NAN,
+            tilt: None,
+            contact_size: None,
+        });
+        collector.pointer_button(UiPointerButton::Forward, false, false);
+        let frame = collector.next_frame(None);
+        assert_eq!(frame.events().len(), 2);
+        let first = &frame.events()[0];
+        assert!(matches!(
+            first.kind,
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Back,
+                pressed: true
+            }
+        ));
+        assert_eq!(first.pointer_meta.pointer_id, UiPointerId(42));
+        assert_eq!(first.pointer_meta.source, UiPointerSource::Pen);
+        assert_eq!(first.pointer_meta.pressure, 1.0);
+        let second = &frame.events()[1];
+        assert!(matches!(
+            second.kind,
+            UiInputEventKind::PointerButton {
+                button: UiPointerButton::Forward,
+                pressed: false
+            }
+        ));
+        assert_eq!(second.pointer_meta.pointer_id, UiPointerId(43));
+        assert_eq!(second.pointer_meta.source, UiPointerSource::Touch);
+        assert!(!second.pointer_meta.is_primary);
+        assert_eq!(second.pointer_meta.pressure, 0.5);
     }
 }

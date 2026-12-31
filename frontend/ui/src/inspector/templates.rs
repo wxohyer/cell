@@ -16,6 +16,10 @@ thread_local! {
     static ATTRIBUTE_CHOICE: ParsedTemplate = parsed("attribute-choice", include_str!("../../ui/inspector_attribute_choice_row.eui.xml"));
     static ATTRIBUTE_NUMBER: ParsedTemplate = parsed("attribute-number", include_str!("../../ui/inspector_attribute_number_row.eui.xml"));
     static ATTRIBUTE_SEGMENTED: ParsedTemplate = parsed("attribute-segmented", include_str!("../../ui/inspector_attribute_segmented_row.eui.xml"));
+    static ATTRIBUTE_SLIDER: ParsedTemplate = parsed("attribute-slider", include_str!("../../ui/inspector_attribute_slider_row.eui.xml"));
+    static ATTRIBUTE_BOOLEAN: ParsedTemplate = parsed("attribute-boolean", include_str!("../../ui/inspector_attribute_boolean_row.eui.xml"));
+    static ATTRIBUTE_VECTOR: ParsedTemplate = parsed("attribute-vector", include_str!("../../ui/inspector_attribute_vector_row.eui.xml"));
+    static ATTRIBUTE_ICON: ParsedTemplate = parsed("attribute-icon", include_str!("../../ui/inspector_attribute_icon_row.eui.xml"));
     static TEXT: ParsedTemplate = parsed("text", include_str!("../../ui/inspector_text_row.eui.xml"));
     static PADDING: ParsedTemplate = parsed("padding", include_str!("../../ui/inspector_padding_row.eui.xml"));
     static MARGIN_SUMMARY: ParsedTemplate = parsed("margin-summary", include_str!("../../ui/inspector_margin_summary.eui.xml"));
@@ -57,6 +61,12 @@ pub(super) fn build(
         "text-v1" if key.field.starts_with("attribute.") => {
             ATTRIBUTE_TEXT.with(|row| row.instantiate(&factories, &theme))
         }
+        "slider-v1" => ATTRIBUTE_SLIDER.with(|row| row.instantiate(&factories, &theme)),
+        "vector-v1" => ATTRIBUTE_VECTOR.with(|row| row.instantiate(&factories, &theme)),
+        "icon-v1" => ATTRIBUTE_ICON.with(|row| row.instantiate(&factories, &theme)),
+        "boolean-v1" if key.field.starts_with("attribute.") => {
+            ATTRIBUTE_BOOLEAN.with(|row| row.instantiate(&factories, &theme))
+        }
         "boolean-v1" => BOOLEAN.with(|row| row.instantiate(&factories, &theme)),
         "choice-v1" | "font-family-v1" => CHOICE.with(|row| row.instantiate(&factories, &theme)),
         "alignment-v1" => ALIGNMENT.with(|row| row.instantiate(&factories, &theme)),
@@ -95,9 +105,10 @@ pub(super) fn build(
             }
             _ => (None, None, 1.),
         };
-        // These fields use the common InspectorRow with a direct numeric child.
+        // attribute 行的 InputNumber 嵌在 SizeBox>AnchorPanel>SizeBox 之下，
+        // 必须递归查找，否则 bounds/step 注入失效、保留 XML 写死值。
         row.with_unmounted_root_mut(|root| {
-            root.visit_children_mut(&mut |child| {
+            root.visit_all_children_mut(&mut |child| {
                 if let Some(input) = child.as_any_mut().downcast_mut::<eui::InputNumber>() {
                     input.set_bounds(limits.0, limits.1);
                     input.set_step(limits.2);

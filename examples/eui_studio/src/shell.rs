@@ -12,7 +12,9 @@ use eui::{
 };
 use eui_components::{
     ImageViewport, LogEntry, LogKind, LogView, ProjectBrowser, ProjectBrowserViewMode,
-    ViewportGuide, Workbench, WorkbenchRegion,
+    StatusBarAlignment, StatusBarItem, ViewportGuide, Workbench, WorkbenchKeyChord,
+    WorkbenchKeymap, WorkbenchPanelPosition, WorkbenchRegion, WorkbenchShortcut, WorkbenchSide,
+    WorkbenchSplitterStyle, WorkbenchStylePatch,
 };
 use eui_winit::{EuiApplication, FrameOutput, UiDebugMode, WindowChromeHitTest};
 use input::{InputConfig, InputFrame, UiInputEventKind, UiInputKey};
@@ -1345,6 +1347,250 @@ impl EuiStudio {
         updated
     }
 
+    /// 处理 `demo:wb:*` 全部交互演练命令并同步状态读数。
+    pub fn handle_workbench_demo(&mut self, action: &str) -> bool {
+        if let Some(which) = action.strip_prefix("toggle-") {
+            match which {
+                "primary" | "secondary" | "panel" => return self.toggle_workbench_region(which),
+                "activity" | "title" | "status" => {
+                    let region = match which {
+                        "activity" => WorkbenchRegion::ActivityBar,
+                        "title" => WorkbenchRegion::TitleBar,
+                        _ => WorkbenchRegion::StatusBar,
+                    };
+                    let label = match which {
+                        "activity" => "活动栏",
+                        "title" => "标题栏",
+                        _ => "状态栏",
+                    };
+                    return self.mutate_demo_workbench(|wb| {
+                        let state = wb.layout_state();
+                        let visible = match region {
+                            WorkbenchRegion::ActivityBar => state.activity_bar_visible,
+                            WorkbenchRegion::TitleBar => state.title_bar_visible,
+                            WorkbenchRegion::StatusBar => state.status_bar_visible,
+                            WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
+                            WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
+                            WorkbenchRegion::Panel => state.panel_visible,
+                            WorkbenchRegion::Editor => true,
+                        };
+                        wb.set_region_visible(region, !visible);
+                        format!("{label}：{}", if !visible { "已显示" } else { "已隐藏" })
+                    });
+                }
+                "centered" => {
+                    return self.mutate_demo_workbench(|wb| {
+                        let next = !wb.layout_state().centered_layout;
+                        wb.set_centered_layout(next);
+                        format!("居中编辑区：{}", if next { "开启" } else { "关闭" })
+                    });
+                }
+                "max-secondary" => {
+                    return self.mutate_demo_workbench(|wb| {
+                        let next = !wb.layout_state().secondary_side_bar_maximized;
+                        wb.set_secondary_side_bar_maximized(next);
+                        format!("副侧栏最大化：{}", if next { "开启" } else { "退出" })
+                    });
+                }
+                "max-panel" => {
+                    return self.mutate_demo_workbench(|wb| {
+                        let next = !wb.layout_state().panel_maximized;
+                        wb.set_panel_maximized(next);
+                        format!("底部面板最大化：{}", if next { "开启" } else { "退出" })
+                    });
+                }
+                "splitter-style" => {
+                    return self.mutate_demo_workbench(|wb| {
+                        let next = match wb.style().splitter_style {
+                            WorkbenchSplitterStyle::Dots => WorkbenchSplitterStyle::Line,
+                            WorkbenchSplitterStyle::Line => WorkbenchSplitterStyle::Dots,
+                        };
+                        wb.apply_style_patch(WorkbenchStylePatch {
+                            splitter_style: Some(next),
+                            ..Default::default()
+                        });
+                        format!(
+                            "分隔条风格：{}",
+                            match next {
+                                WorkbenchSplitterStyle::Dots => "Dots（3 点抓手）",
+                                WorkbenchSplitterStyle::Line => "Line（极简 1px 细线）",
+                            }
+                        )
+                    });
+                }
+                "keymap" => {
+                    return self.mutate_demo_workbench(|wb| {
+                        if wb.keymap().enabled {
+                            wb.set_keymap(WorkbenchKeymap::disabled());
+                            "内建 Keymap：已禁用".into()
+                        } else {
+                            wb.set_keymap(WorkbenchKeymap::default());
+                            "内建 Keymap：已启用（Cmd/Ctrl+B, J, Alt+B, Esc）".into()
+                        }
+                    });
+                }
+                "status-items" => {
+                    return self.mutate_demo_workbench(|wb| {
+                        let bar = wb.bottom_bar_mut();
+                        if bar.items().is_empty() {
+                            bar.set_items(vec![
+                                StatusBarItem::new("branch", "rvm1230", StatusBarAlignment::Left)
+                                    .with_priority(100)
+                                    .with_tooltip("当前分支"),
+                                StatusBarItem::new("diag", "0 Errors · 0 Warnings", StatusBarAlignment::Left)
+                                    .with_priority(40)
+                                    .with_action("diag.open"),
+                                StatusBarItem::new("pos", "Ln 1, Col 1", StatusBarAlignment::Right)
+                                    .with_priority(60),
+                                StatusBarItem::new("enc", "UTF-8", StatusBarAlignment::Right)
+                                    .with_priority(80)
+                                    .with_tooltip("选择文件编码")
+                                    .with_action("encoding.pick"),
+                            ]);
+                            "状态栏模式：结构化 StatusBarItem（优先级自动折叠）".into()
+                        } else {
+                            bar.clear_items();
+                            "状态栏模式：旧字符串 / 自定义 Slot".into()
+                        }
+                    });
+                }
+                _ => return false,
+            }
+        }
+        match action {
+            "flip-side" => self.mutate_demo_workbench(|wb| {
+                let next = match wb.layout_state().primary_side {
+                    WorkbenchSide::Left => WorkbenchSide::Right,
+                    WorkbenchSide::Right => WorkbenchSide::Left,
+                };
+                wb.set_primary_side(next);
+                format!(
+                    "主侧栏位置：{}",
+                    match next {
+                        WorkbenchSide::Left => "左侧",
+                        WorkbenchSide::Right => "右侧",
+                    }
+                )
+            }),
+            "cycle-panel-pos" => self.mutate_demo_workbench(|wb| {
+                let next = match wb.layout_state().panel_position {
+                    WorkbenchPanelPosition::Bottom => WorkbenchPanelPosition::Left,
+                    WorkbenchPanelPosition::Left => WorkbenchPanelPosition::Right,
+                    WorkbenchPanelPosition::Right => WorkbenchPanelPosition::Bottom,
+                };
+                wb.set_panel_position(next);
+                format!(
+                    "面板停靠方向：{}",
+                    match next {
+                        WorkbenchPanelPosition::Bottom => "底部",
+                        WorkbenchPanelPosition::Left => "左侧",
+                        WorkbenchPanelPosition::Right => "右侧",
+                    }
+                )
+            }),
+            "key-b" => self.mutate_demo_workbench(|wb| {
+                let update = wb.handle_key_chord(WorkbenchKeyChord::primary('b'));
+                if update.actions.is_empty() {
+                    "Keymap 已禁用，忽略 Cmd/Ctrl+B".into()
+                } else {
+                    "触发 Cmd/Ctrl+B → 切换主侧栏".into()
+                }
+            }),
+            "key-j" => self.mutate_demo_workbench(|wb| {
+                let update = wb.handle_key_chord(WorkbenchKeyChord::primary('j'));
+                if update.actions.is_empty() {
+                    "Keymap 已禁用，忽略 Cmd/Ctrl+J".into()
+                } else {
+                    "触发 Cmd/Ctrl+J → 切换底部面板".into()
+                }
+            }),
+            "key-alt-b" => self.mutate_demo_workbench(|wb| {
+                let update = wb.handle_key_chord(WorkbenchKeyChord::primary_alt('b'));
+                if update.actions.is_empty() {
+                    "Keymap 已禁用，忽略 Cmd/Ctrl+Alt+B".into()
+                } else {
+                    "触发 Cmd/Ctrl+Alt+B → 切换副侧栏".into()
+                }
+            }),
+            "key-esc" => self.mutate_demo_workbench(|wb| {
+                let update = wb.handle_shortcut(WorkbenchShortcut::Escape);
+                if update.layout_requested {
+                    "触发 Escape → 已按级联顺序退出当前模式".into()
+                } else {
+                    "触发 Escape（当前无拖拽/最大化可退出）".into()
+                }
+            }),
+            "reset" => self.mutate_demo_workbench(|wb| {
+                wb.set_primary_side(WorkbenchSide::Left);
+                wb.set_panel_position(WorkbenchPanelPosition::Bottom);
+                wb.set_centered_layout(false);
+                wb.set_panel_maximized(false);
+                wb.set_secondary_side_bar_maximized(false);
+                wb.set_region_visible(WorkbenchRegion::TitleBar, true);
+                wb.set_region_visible(WorkbenchRegion::ActivityBar, true);
+                wb.set_region_visible(WorkbenchRegion::PrimarySideBar, true);
+                wb.set_region_visible(WorkbenchRegion::SecondarySideBar, true);
+                wb.set_region_visible(WorkbenchRegion::Panel, true);
+                wb.set_region_visible(WorkbenchRegion::StatusBar, true);
+                wb.set_keymap(WorkbenchKeymap::default());
+                wb.apply_style_patch(WorkbenchStylePatch {
+                    splitter_style: Some(WorkbenchSplitterStyle::Dots),
+                    ..Default::default()
+                });
+                "工作台已还原默认布局与样式".into()
+            }),
+            _ => false,
+        }
+    }
+
+    fn mutate_demo_workbench(&mut self, f: impl FnOnce(&mut Workbench) -> String) -> bool {
+        let Some(wb_id) = self.declarative.output().id("demo-workbench") else {
+            return false;
+        };
+        let mut msg = None;
+        let mut state_sync = None;
+        let _ = self
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(wb_id, |w| {
+                if let Some(wb) = w.as_any_mut().downcast_mut::<Workbench>() {
+                    msg = Some(f(wb));
+                    let s = wb.layout_state();
+                    state_sync = Some((
+                        s.primary_side_bar_visible,
+                        s.secondary_side_bar_visible,
+                        s.panel_visible,
+                        s.panel_maximized,
+                        s.secondary_side_bar_maximized,
+                        wb.style().splitter_style,
+                    ));
+                }
+            });
+        if let (Some(msg), Some((p, sec, pan, pmax, smax, sstyle))) = (msg, state_sync) {
+            self.wb_primary_visible = p;
+            self.wb_secondary_visible = sec;
+            self.wb_panel_visible = pan;
+            let style_label = match sstyle {
+                WorkbenchSplitterStyle::Dots => "Dots",
+                WorkbenchSplitterStyle::Line => "Line",
+            };
+            self.declarative.view_model_mut().insert(
+                "demo.workbench.readout".into(),
+                UiValue::Text(format!(
+                    "{msg}（主={} · 次={} · 底={} · 面板Max={} · 副Max={} · 分隔条={style_label}）",
+                    if p { "开" } else { "关" },
+                    if sec { "开" } else { "关" },
+                    if pan { "开" } else { "关" },
+                    if pmax { "开" } else { "关" },
+                    if smax { "开" } else { "关" },
+                )),
+            );
+            return true;
+        }
+        false
+    }
+
     /// 切换示例 Inspector 只读锁定状态（调用 `Inspector::set_locked`）。
     pub fn toggle_inspector_lock(&mut self) -> bool {
         let Some(id) = self.declarative.output().id("demo-inspector") else {
@@ -1993,8 +2239,8 @@ impl EuiStudio {
         if command == "overlay:open:popconfirm" {
             return self.set_popconfirm_open(true);
         }
-        if let Some(wb_cmd) = command.strip_prefix("demo:wb:toggle-") {
-            return self.toggle_workbench_region(wb_cmd);
+        if let Some(wb_cmd) = command.strip_prefix("demo:wb:") {
+            return self.handle_workbench_demo(wb_cmd);
         }
         if command == "demo:inspector:toggle-lock" {
             return self.toggle_inspector_lock();

@@ -299,9 +299,7 @@ pub(super) struct TextInputEditState {
     pub(super) undo_stack: Vec<TextUndoSnapshot>,
     pub(super) redo_stack: Vec<TextUndoSnapshot>,
     pub(super) last_undo_kind: Option<TextUndoCoalesce>,
-    pub(super) last_click_at: Option<web_time::Instant>,
-    pub(super) last_click_pos: Vec2,
-    pub(super) click_count: u8,
+    pub(super) click_tracker: super::super::gesture::MultiClickTracker,
 }
 
 /// 互斥的指针选区与装饰按压手势状态机。
@@ -587,12 +585,19 @@ impl TextInput {
         self.model.enabled
     }
 
+    // 权限切换使剪贴板回执和菜单中的可用操作过期；保留历史，但不跨边界合并输入。
+    fn edit_permissions_changed(&mut self) {
+        self.edit.edit_revision = self.edit.edit_revision.wrapping_add(1);
+        self.break_undo_coalesce();
+        self.close_context_menu();
+    }
+
     /// 静默切换门禁并推进编辑修订；禁用时清除焦点、选区、组合输入和装饰按压，不更改正文。
     pub fn set_enabled(&mut self, enabled: bool) {
         if self.model.enabled == enabled {
             return;
         }
-        self.edit.edit_revision = self.edit.edit_revision.wrapping_add(1);
+        self.edit_permissions_changed();
         self.model.enabled = enabled;
         if let Some(button) = &mut self.reveal_button {
             button.set_enabled(enabled && self.model.password && self.model.password_reveal);
@@ -602,7 +607,6 @@ impl TextInput {
             self.edit.focused = false;
             self.edit.focus_visible = false;
             self.gesture = GestureState::Idle;
-            self.close_context_menu();
             self.edit.selection_anchor = None;
             self.cancel_composition();
             self.motion.snap_to(false, false, false);
@@ -618,7 +622,7 @@ impl TextInput {
     /// 静默切换只读并使旧剪贴板修订失效；进入只读时终止指针选择、装饰按压及组合输入，保留正文。
     pub fn set_read_only(&mut self, read_only: bool) {
         if self.model.read_only != read_only {
-            self.edit.edit_revision = self.edit.edit_revision.wrapping_add(1);
+            self.edit_permissions_changed();
             self.model.read_only = read_only;
             if read_only {
                 self.gesture = GestureState::Idle;

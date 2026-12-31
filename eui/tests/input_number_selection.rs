@@ -577,6 +577,58 @@ fn spinner_decimal_click_and_vertical_drag_have_one_confirmation_without_release
 }
 
 #[test]
+fn spinner_drag_owns_edit_until_release_or_escape_despite_enter_and_arrows() {
+    for cancel in [false, true] {
+        let (mut runtime, id, _) = setup(12.25);
+        let bounds = runtime.scene().with_widget(id, Widget::bounds).unwrap();
+        let origin = Vec2::new(bounds.max.x - 10.0, bounds.min.y + 8.0);
+        let mut collector = UiInputCollector::default();
+        collector.pointer_moved(origin);
+        collector.primary_pressed();
+        collector.pointer_moved(origin + Vec2::new(0.0, -16.0));
+        let start = flush(&mut runtime, &mut collector);
+        assert_eq!(lifecycle_count(&start, id, UiActionKind::EditStarted), 1);
+        assert_eq!(inspect(&runtime, id, InputNumber::value), 14.25);
+        mutate(&mut runtime, id, |number| {
+            assert!(
+                number
+                    .perform_semantics_action(id, &SemanticsAction::SetValue("90".into()))
+                    .is_none()
+            );
+        });
+        for key in [UiInputKey::Enter, UiInputKey::ArrowUp] {
+            collector.key_input(key.clone(), true, false);
+            collector.key_input(key, false, false);
+            let middle = flush(&mut runtime, &mut collector);
+            assert!(
+                middle.actions.iter().all(|a| a.source != id),
+                "{:?}",
+                middle.actions
+            );
+        }
+        collector.pointer_moved(origin + Vec2::new(0.0, -24.0));
+        if cancel {
+            collector.key_input(UiInputKey::Escape, true, false);
+        }
+        collector.primary_released();
+        let end = flush(&mut runtime, &mut collector);
+        assert_eq!(lifecycle_count(&end, id, UiActionKind::EditStarted), 0);
+        assert_eq!(
+            lifecycle_count(&end, id, UiActionKind::EditConfirmed),
+            usize::from(!cancel)
+        );
+        assert_eq!(
+            lifecycle_count(&end, id, UiActionKind::EditCancelled),
+            usize::from(cancel)
+        );
+        assert_eq!(
+            inspect(&runtime, id, InputNumber::value),
+            if cancel { 12.25 } else { 15.25 }
+        );
+    }
+}
+
+#[test]
 fn spinner_escape_restores_fractional_baseline_and_held_motion_cannot_restart() {
     let (mut runtime, id, _) = setup(12.25);
     let origin = runtime

@@ -4391,3 +4391,917 @@ fn round3_timeline_extreme_time_rejects_non_advancing_precision() {
         "极大时间 Timeline 无法前进时必须显式报错"
     );
 }
+
+#[test]
+fn batch1_pure_call_without_effect_slot_demand_region_and_impure_never_replays() {
+    let mut ids = SystemIdGenerator;
+    let owner = fixed_owner();
+    let gid_callee: GraphId = ids.generate();
+    let gid_main: GraphId = ids.generate();
+    let exp_pure = ids.generate();
+    let exp_impure = ids.generate();
+    let exp_main = ids.generate();
+    let var_id: VariableId = ids.generate();
+
+    // 被调函数：读变量后返回（分别以 Pure 与 Impure 两个导出入口注册）。
+    let mut g_callee = Graph::new();
+    g_callee.add_node(Node::new("b", NodeKind::BeginPlay));
+    g_callee.add_node(Node::new(
+        "gv",
+        NodeKind::GetVariable {
+            variable: var_id,
+            ty: ValueType::Int,
+        },
+    ));
+    let out_p: PortId = ids.generate();
+    g_callee.add_node(Node::new(
+        "r",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+        },
+    ));
+    g_callee.connect("gv", "out", "r", &out_p.to_string()).unwrap();
+    g_callee.connect_execution("b", "then", "r").unwrap();
+
+    // 主图：先串联无 effect_slot 的不纯 CallFunction 验证提交后绝不落在 DemandRegion，再在 Return 序言内调用纯函数。
+    let mut g_main = Graph::new();
+    g_main.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g_main.add_node(Node::new(
+        "call_impure",
+        NodeKind::CallFunction {
+            export: exp_impure,
+            purity: FunctionPurity::Impure,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+        },
+    ));
+    g_main.add_node(Node::new(
+        "call_pure",
+        NodeKind::CallFunction {
+            export: exp_pure,
+            purity: FunctionPurity::Pure,
+            inputs: BTreeMap::new(),
+            outputs: BTreeMap::from([(out_p.to_string(), ValueType::Int)]),
+        },
+    ));
+    let main_out: PortId = ids.generate();
+    g_main.add_node(Node::new(
+        "ret",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(main_out.to_string(), ValueType::Int)]),
+        },
+    ));
+    g_main
+        .connect("call_pure", &out_p.to_string(), "ret", &main_out.to_string())
+        .unwrap();
+    g_main
+        .connect_execution("begin", "then", "call_impure")
+        .unwrap();
+    g_main
+        .connect_execution("call_impure", "then", "ret")
+        .unwrap();
+
+    let mut p = CompiledProgram::new(owner);
+    p.graphs.insert(gid_callee, Arc::new(g_callee));
+    p.graphs.insert(gid_main, Arc::new(g_main));
+    p.function_purities.insert(exp_pure, FunctionPurity::Pure);
+    p.function_purities
+        .insert(exp_impure, FunctionPurity::Impure);
+    let main_entry = EntryKey::Function(exp_main);
+    for exp in [exp_pure, exp_impure] {
+        p.entries.insert(
+            EntryKey::Function(exp),
+            CompiledEntry {
+                graph: gid_callee,
+                node: "b".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_p,
+                    name: "v".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+    }
+    p.entries.insert(
+        main_entry,
+        CompiledEntry {
+            graph: gid_main,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![EntryPort {
+                id: main_out,
+                name: "out".into(),
+                ty: ValueType::Int,
+            }],
+        },
+    );
+
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+    let bc = prep.bytecode().expect("必须编译为字节码");
+    let main_chunk_idx = bc.chunk_index(main_entry).unwrap();
+    let main_chunk = bc.chunk(main_chunk_idx);
+
+    // 定位两条 CallFn 指令：第 1 条为无 effect_slot 的不纯调用，第 2 条为 Return 序言内的纯调用。
+    let call_pcs: Vec<u32> = main_chunk
+        .code
+        .iter()
+        .enumerate()
+        .filter(|(_, ins)| ins.op == crate::vm::opcode::Opcode::CallFn)
+        .map(|(pc, _)| pc as u32)
+        .collect();
+    assert_eq!(call_pcs.len(), 2);
+    let impure_call_pc = call_pcs[0];
+    let pure_call_pc = call_pcs[1];
+
+    // 不纯调用执行前允许回滚纯序言，进入子帧后父帧 pc == impure_call_pc + 1 必须严格在 DemandRegion 之外，绝不重放。
+    assert!(
+        main_chunk.demand_region_start(impure_call_pc).is_some(),
+        "不纯 CallFunction 执行前应允许回滚纯输入序言"
+    );
+    assert!(
+        main_chunk.demand_region_start(impure_call_pc + 1).is_none(),
+        "不纯 CallFunction 提交后（call_pc + 1）不得落在 DemandRegion 内"
+    );
+    // 纯调用在 Return 序言内，子帧执行期父帧 pc == pure_call_pc + 1 必须仍在 DemandRegion 内，支持 epoch 回滚重算。
+    assert!(
+        main_chunk.demand_region_start(pure_call_pc + 1).is_some(),
+        "纯 CallFunction 子帧挂起期父帧 pc == call_pc + 1 必须在 DemandRegion 内"
+    );
+}
+
+#[test]
+fn batch1_timeline_sampling_failure_leaves_persistent_flow_state_unchanged() {
+    #[derive(Default)]
+    struct PersistentFlowHost {
+        inner: FullDiffHost,
+        states: BTreeMap<(GraphId, String), crate::FlowNodeState>,
+    }
+
+    impl Host for PersistentFlowHost {
+        fn variable_get(
+            &mut self,
+            scope: &InvocationScope,
+            variable: VariableId,
+        ) -> Result<Value, String> {
+            self.inner.variable_get(scope, variable)
+        }
+        fn variable_set(
+            &mut self,
+            scope: &InvocationScope,
+            variable: VariableId,
+            value: Value,
+        ) -> Result<(), String> {
+            self.inner.variable_set(scope, variable, value)
+        }
+        fn self_value(&mut self, scope: &InvocationScope) -> Result<Value, String> {
+            self.inner.self_value(scope)
+        }
+        fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
+            self.inner.operation_spec(operation)
+        }
+        fn state_epoch(&self, scope: &InvocationScope) -> u64 {
+            self.inner.state_epoch(scope)
+        }
+        fn query(
+            &mut self,
+            scope: &InvocationScope,
+            call: &EffectCallId,
+            operation: HostOperation,
+            arguments: HostValues,
+        ) -> Result<HostValues, String> {
+            self.inner.query(scope, call, operation, arguments)
+        }
+        fn command(
+            &mut self,
+            scope: &InvocationScope,
+            call: &EffectCallId,
+            operation: HostOperation,
+            arguments: HostValues,
+        ) -> Result<HostValues, String> {
+            self.inner.command(scope, call, operation, arguments)
+        }
+        fn begin_task(
+            &mut self,
+            scope: &InvocationScope,
+            call: &EffectCallId,
+            operation: HostOperation,
+            arguments: HostValues,
+        ) -> Result<HostTaskHandle, String> {
+            self.inner.begin_task(scope, call, operation, arguments)
+        }
+        fn flow_state(
+            &mut self,
+            _scope: &InvocationScope,
+            graph: GraphId,
+            node_id: &str,
+        ) -> Result<Option<&mut crate::FlowNodeState>, String> {
+            Ok(Some(
+                self.states.entry((graph, node_id.to_owned())).or_default(),
+            ))
+        }
+    }
+
+    let mut ids = SystemIdGenerator;
+    let owner = fixed_owner();
+    let gid: GraphId = ids.generate();
+    let exp = ids.generate();
+
+    // 构造含非有限值（f64::INFINITY）的 Float 轨道，触发采样报错。
+    let def = Arc::new(TimelineDefinition {
+        length: 1.0,
+        use_last_keyframe: false,
+        auto_play: false,
+        looping: false,
+        ignore_time_dilation: false,
+        tracks: vec![TimelineTrack {
+            id: "bad".into(),
+            name: "Bad".into(),
+            kind: TimelineTrackKind::Float {
+                keys: vec![
+                    TimelineFloatKey::linear(0.0, f64::INFINITY),
+                    TimelineFloatKey::linear(1.0, 1.0),
+                ],
+            },
+        }],
+    });
+    let mut g = Graph::new();
+    g.add_node(Node::new("begin", NodeKind::BeginPlay));
+    g.add_node(Node::new("tl", NodeKind::Timeline(def)));
+    g.add_node(Node::new("print", NodeKind::PrintString));
+    g.connect("tl", "bad", "print", "in").unwrap();
+    g.connect_execution("begin", "then", "tl").unwrap();
+    g.connect_execution("tl", "update", "print").unwrap();
+
+    let mut p = CompiledProgram::new(owner);
+    p.graphs.insert(gid, Arc::new(g));
+    let entry = EntryKey::Task(exp);
+    p.entries.insert(
+        entry,
+        CompiledEntry {
+            graph: gid,
+            node: "begin".into(),
+            inputs: vec![],
+            outputs: vec![],
+        },
+    );
+
+    let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+    assert!(prep.bytecode().is_some());
+    let mut host = PersistentFlowHost::default();
+    let mut vm = ProgramInvocation::new_prepared(
+        prep,
+        entry,
+        fixed_scope(),
+        BTreeMap::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+
+    let res = vm.step(&mut host, 100);
+    assert!(
+        matches!(res.state, InvocationState::Faulted(_)),
+        "非有限轨道采样必须 Fault，实际: {:?}",
+        res.state
+    );
+    let saved = host.states.get(&(gid, "tl".to_owned())).unwrap();
+    assert!(
+        !saved.timeline_playing && saved.timeline_generation == 0 && saved.timeline_time() == 0.0,
+        "Timeline 采样失败不得留下半提交持久播放状态: {saved:?}"
+    );
+}
+
+#[test]
+fn batch1_eval_math_expr_strict_budget_and_foreach_slice_1_diff() {
+    let mut ids = SequenceIdGenerator::new(880_000);
+    let owner = fixed_owner();
+
+    // 1. EvalMathExpr 严格受全局预算上限约束，真实分批租借不超卖、不残留未结欠款。
+    {
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let out_port: PortId = ids.generate();
+        let expr = MathExpression::parse(
+            "length(vector(1, 2, 3) + vector(4, 5, 6) + vector(7, 8, 9) + vector(10, 11, 12))",
+        )
+        .unwrap();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new("me", NodeKind::MathExpression(Arc::new(expr))));
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_port.to_string(), ValueType::Float)]),
+            },
+        ));
+        g.connect("me", "result", "ret", &out_port.to_string())
+            .unwrap();
+        g.connect_execution("begin", "then", "ret").unwrap();
+
+        let mut p = CompiledProgram::new(owner);
+        p.graphs.insert(gid, Arc::new(g));
+        let entry = EntryKey::Function(exp);
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_port,
+                    name: "y".into(),
+                    ty: ValueType::Float,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        let mut host = FullDiffHost::default();
+        let budget_cap = 5usize;
+        let mut vm = ProgramInvocation::new_prepared(
+            prep,
+            entry,
+            fixed_scope(),
+            BTreeMap::new(),
+            ExecutionLimits {
+                steps: budget_cap as u64,
+                ..ExecutionLimits::default()
+            },
+        )
+        .unwrap();
+        let mut total = 0u32;
+        for _ in 0..16 {
+            let r = vm.step(&mut host, 1);
+            total += r.steps_consumed;
+            if matches!(
+                r.state,
+                InvocationState::Faulted(_) | InvocationState::Completed(_)
+            ) {
+                break;
+            }
+        }
+        assert!(
+            (total as usize) <= budget_cap,
+            "EvalMathExpr 真实租借消耗不得突破预算上限 {budget_cap}，实际 {total}"
+        );
+    }
+
+    // 2. ForEach 在 slice_steps = 1 极小切片下不越界借全局步数，且与旧引擎对拍一致。
+    {
+        let gid_main: GraphId = ids.generate();
+        let gid_body: GraphId = ids.generate();
+        let exp_main = ids.generate();
+        let exp_body = ids.generate();
+        let def_source = crate::DefinitionSourceKey {
+            resource: crate::FrozenResourceRef {
+                project: owner.project,
+                resource: owner.resource,
+                kind: crate::ResourceKind::Scene,
+                version: crate::ResourceVersion::Published {
+                    revision: ids.next_raw(),
+                },
+            },
+            definition: owner.definition,
+        };
+        let arr_ty = TypeKey {
+            source: TypeSource::Definition(def_source),
+            id: ids.generate(),
+        };
+        let sum_var: VariableId = ids.generate();
+        let item_port: PortId = ids.generate();
+        let idx_port: PortId = ids.generate();
+        let out_port: PortId = ids.generate();
+
+        let mut g_body = Graph::new();
+        g_body.add_node(Node::new("b", NodeKind::BeginPlay));
+        g_body.add_node(Node::new(
+            "item_param",
+            NodeKind::Input {
+                name: item_port.to_string(),
+                ty: ValueType::Int,
+            },
+        ));
+        g_body.add_node(Node::new(
+            "gv",
+            NodeKind::GetVariable {
+                variable: sum_var,
+                ty: ValueType::Int,
+            },
+        ));
+        g_body.add_node(Node::new("add", NodeKind::Add));
+        g_body.add_node(Node::new(
+            "sv",
+            NodeKind::SetVariable {
+                variable: sum_var,
+                ty: ValueType::Int,
+            },
+        ));
+        g_body.connect("gv", "out", "add", "lhs").unwrap();
+        g_body.connect("item_param", "out", "add", "rhs").unwrap();
+        g_body.connect("add", "sum", "sv", "value").unwrap();
+        g_body.connect_execution("b", "then", "sv").unwrap();
+
+        let mut g_main = Graph::new();
+        g_main.add_node(Node::new("begin", NodeKind::BeginPlay));
+        for (idx, val) in [10i64, 20, 30].into_iter().enumerate() {
+            g_main.add_node(Node::new(
+                format!("c{idx}"),
+                NodeKind::Const {
+                    value: Value::Int(val),
+                },
+            ));
+        }
+        g_main.add_node(Node::new(
+            "mk",
+            NodeKind::ArrayMake {
+                ty: arr_ty.clone(),
+                element: ValueType::Int,
+                count: 3,
+            },
+        ));
+        for idx in 0..3 {
+            let src = format!("c{idx}");
+            let pin = format!("item{idx}");
+            g_main.connect(&src, "out", "mk", &pin).unwrap();
+        }
+        g_main.add_node(Node::new(
+            "fe",
+            NodeKind::ForEach {
+                ty: arr_ty.clone(),
+                body: EntryKey::Function(exp_body),
+            },
+        ));
+        g_main.add_node(Node::new(
+            "gv_end",
+            NodeKind::GetVariable {
+                variable: sum_var,
+                ty: ValueType::Int,
+            },
+        ));
+        g_main.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+            },
+        ));
+        g_main.connect("mk", "out", "fe", "array").unwrap();
+        g_main
+            .connect("gv_end", "out", "ret", &out_port.to_string())
+            .unwrap();
+        g_main.connect_execution("begin", "then", "fe").unwrap();
+        g_main.connect_execution("fe", "completed", "ret").unwrap();
+
+        let mut p = CompiledProgram::new(owner);
+        p.definition_source = Some(def_source);
+        p.types.insert(
+            arr_ty,
+            CompiledTypeDeclaration::Array {
+                element: ValueType::Int,
+                max_items: 8,
+                element_numeric: None,
+            },
+        );
+        p.graphs.insert(gid_main, Arc::new(g_main));
+        p.graphs.insert(gid_body, Arc::new(g_body));
+        let main_entry = EntryKey::Function(exp_main);
+        p.entries.insert(
+            EntryKey::Function(exp_body),
+            CompiledEntry {
+                graph: gid_body,
+                node: "b".into(),
+                inputs: vec![
+                    EntryPort {
+                        id: item_port,
+                        name: "item".into(),
+                        ty: ValueType::Int,
+                    },
+                    EntryPort {
+                        id: idx_port,
+                        name: "index".into(),
+                        ty: ValueType::Int,
+                    },
+                ],
+                outputs: vec![],
+            },
+        );
+        p.entries.insert(
+            main_entry,
+            CompiledEntry {
+                graph: gid_main,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_port,
+                    name: "sum".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        assert!(prep.bytecode().is_some());
+        let mut init_host = FullDiffHost::default();
+        init_host.vars.insert(sum_var, Value::Int(0));
+        let mut h_vm = init_host.clone();
+        let mut h_leg = init_host;
+        let mut vm = ProgramInvocation::new_prepared(
+            prep.clone(),
+            main_entry,
+            fixed_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let mut leg = ProgramInvocation::new_prepared_legacy(
+            prep,
+            main_entry,
+            fixed_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let s_vm = loop {
+            let r = vm.step(&mut h_vm, 1);
+            if !matches!(r.state, InvocationState::Yielded | InvocationState::Ready) {
+                break r.state;
+            }
+        };
+        let s_leg = loop {
+            let r = leg.step(&mut h_leg, 1);
+            if !matches!(r.state, InvocationState::Yielded | InvocationState::Ready) {
+                break r.state;
+            }
+        };
+        assert_eq!(s_vm, s_leg);
+        assert_eq!(h_vm.vars.get(&sum_var), Some(&Value::Int(60)));
+    }
+}
+
+#[test]
+fn batch1_array_make_preflights_before_clone_and_format_text_dedups_aliased_string_reg() {
+    let mut ids = SequenceIdGenerator::new(890_000);
+    let owner = fixed_owner();
+
+    // 1. ArrayMake 预算不足时必须在任何克隆/构造前拒绝（composite_copy_attempts == 0）。
+    {
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let def_source = crate::DefinitionSourceKey {
+            resource: crate::FrozenResourceRef {
+                project: owner.project,
+                resource: owner.resource,
+                kind: crate::ResourceKind::Scene,
+                version: crate::ResourceVersion::Published {
+                    revision: ids.next_raw(),
+                },
+            },
+            definition: owner.definition,
+        };
+        let arr_ty = TypeKey {
+            source: TypeSource::Definition(def_source),
+            id: ids.generate(),
+        };
+        let out_port: PortId = ids.generate();
+        let big_str = "x".repeat(32 * 1024);
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "s",
+            NodeKind::Const {
+                value: Value::Str(big_str),
+            },
+        ));
+        g.add_node(Node::new(
+            "mk",
+            NodeKind::ArrayMake {
+                ty: arr_ty.clone(),
+                element: ValueType::Str,
+                count: 4,
+            },
+        ));
+        for i in 0..4 {
+            let pin = format!("item{i}");
+            g.connect("s", "out", "mk", &pin).unwrap();
+        }
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_port.to_string(), ValueType::Typed(arr_ty.clone()))]),
+            },
+        ));
+        g.connect("mk", "out", "ret", &out_port.to_string()).unwrap();
+        g.connect_execution("begin", "then", "ret").unwrap();
+
+        let mut p = CompiledProgram::new(owner);
+        p.definition_source = Some(def_source);
+        p.types.insert(
+            arr_ty.clone(),
+            CompiledTypeDeclaration::Array {
+                element: ValueType::Str,
+                max_items: 8,
+                element_numeric: None,
+            },
+        );
+        p.graphs.insert(gid, Arc::new(g));
+        let entry = EntryKey::Function(exp);
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_port,
+                    name: "arr".into(),
+                    ty: ValueType::Typed(arr_ty),
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        assert!(prep.bytecode().is_some());
+        let mut host = FullDiffHost::default();
+        // 给足够初始化与根帧保留字节，但严格小于 4 × 32 KiB 的数组构造预算。
+        let mut vm = ProgramInvocation::new_prepared(
+            prep,
+            entry,
+            fixed_scope(),
+            BTreeMap::new(),
+            ExecutionLimits {
+                retained_bytes: 64 * 1024,
+                ..ExecutionLimits::default()
+            },
+        )
+        .unwrap();
+        crate::controlled_value::reset_composite_copy_attempts();
+        let res = vm.step(&mut host, 100);
+        assert!(
+            matches!(res.state, InvocationState::Faulted(_)),
+            "ArrayMake 预算不足必须 Fault，实际: {:?}",
+            res.state
+        );
+        assert_eq!(
+            crate::controlled_value::composite_copy_attempts(),
+            0,
+            "ArrayMake 预算预检失败前不得触发任何元素复制"
+        );
+    }
+
+    // 2. FormatText 同一大字符串寄存器被 16 个占位符别名引用时，直接零拷贝借用并去重，不放大临时内存。
+    {
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let out_port: PortId = ids.generate();
+        let padded_num = format!("{}1", " ".repeat(200_000));
+        let template: String = (0..16).map(|i| format!("{{{i}:.0}}")).collect();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "tpl",
+            NodeKind::Const {
+                value: Value::Str(template),
+            },
+        ));
+        g.add_node(Node::new(
+            "big",
+            NodeKind::Const {
+                value: Value::Str(padded_num),
+            },
+        ));
+        g.add_node(Node::new("fmt", NodeKind::FormatText { arguments: 16 }));
+        g.connect("tpl", "out", "fmt", "format").unwrap();
+        for i in 0..16 {
+            let pin = format!("arg{i}");
+            g.connect("big", "out", "fmt", &pin).unwrap();
+        }
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_port.to_string(), ValueType::Str)]),
+            },
+        ));
+        g.connect("fmt", "out", "ret", &out_port.to_string()).unwrap();
+        g.connect_execution("begin", "then", "ret").unwrap();
+
+        let mut p = CompiledProgram::new(owner);
+        p.graphs.insert(gid, Arc::new(g));
+        let entry = EntryKey::Function(exp);
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![EntryPort {
+                    id: out_port,
+                    name: "text".into(),
+                    ty: ValueType::Str,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        assert!(prep.bytecode().is_some());
+        let mut host = FullDiffHost::default();
+        let mut vm = ProgramInvocation::new_prepared(
+            prep,
+            entry,
+            fixed_scope(),
+            BTreeMap::new(),
+            ExecutionLimits::default(),
+        )
+        .unwrap();
+        let res = vm.step(&mut host, 100);
+        match res.state {
+            InvocationState::Completed(vals) => {
+                assert_eq!(vals.get(&out_port), Some(&Value::Str("1".repeat(16))));
+            }
+            other => panic!("FormatText 别名引用大字符串寄存器应成功完成，实际: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn batch2_debug_watch_and_snapshot_agree_on_untracked_temp_regs_and_print_string_channels() {
+    let mut ids = SequenceIdGenerator::new(895_000);
+    let owner = fixed_owner();
+
+    // 1. 未开启写入追踪的帧（模拟中途动态附加）：入口参数可读 Cached，
+    //    但未求值的临时寄存器在 Watch 与 Snapshot 中均不得误报 Cached。
+    {
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let in_port: PortId = ids.generate();
+        let out_port: PortId = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "in_x",
+            NodeKind::Input {
+                name: in_port.to_string(),
+                ty: ValueType::Int,
+            },
+        ));
+        g.add_node(Node::new("c1", NodeKind::Const { value: Value::Int(1) }));
+        g.add_node(Node::new("add", NodeKind::Add));
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+            },
+        ));
+        g.connect("in_x", "out", "add", "lhs").unwrap();
+        g.connect("c1", "out", "add", "rhs").unwrap();
+        g.connect("add", "sum", "ret", &out_port.to_string())
+            .unwrap();
+        g.connect_execution("begin", "then", "ret").unwrap();
+
+        let mut p = CompiledProgram::new(owner);
+        p.graphs.insert(gid, Arc::new(g));
+        let entry = EntryKey::Function(exp);
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![EntryPort {
+                    id: in_port,
+                    name: "x".into(),
+                    ty: ValueType::Int,
+                }],
+                outputs: vec![EntryPort {
+                    id: out_port,
+                    name: "out".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        let module = prep.bytecode().expect("bytecode compiled").clone();
+        let limits = ExecutionLimits::default();
+        let budget = crate::run_support::RunBudget::with_limits(limits.clone());
+        let mut fast = crate::vm::FastVm::new(
+            prep,
+            module,
+            entry,
+            fixed_scope(),
+            BTreeMap::from([(in_port, Value::Int(42))]),
+            limits,
+            budget,
+            0,
+        )
+        .unwrap();
+        // 模拟已经步进过，中途动态附加调试（reg_written_tracked 保持 false）。
+        fast.stepped = true;
+        fast.enable_debug_tracking();
+        let frames = fast.collect_debug_frames(None);
+        assert_eq!(frames.len(), 1);
+        // 入口参数槽可读 Cached。
+        let (in_val, in_state) = fast
+            .read_debug_pin(frames[0].frame, gid, "in_x", "out", false, None)
+            .unwrap();
+        assert_eq!(in_state, crate::DebugPinState::Cached);
+        assert_eq!(in_val, Some(Value::Int(42)));
+        // 未求值的纯临时引脚（ret 的输入绑定于临时寄存器）Watch 必须报 NotEvaluated，
+        // 且 Snapshot temporaries 也不得暴露该未求值临时寄存器。
+        let (_, ret_in_state) = fast
+            .read_debug_pin(
+                frames[0].frame,
+                gid,
+                "ret",
+                &out_port.to_string(),
+                true,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            ret_in_state,
+            crate::DebugPinState::NotEvaluated,
+            "未追踪帧的临时寄存器不得误报 Cached"
+        );
+        assert!(
+            !frames[0]
+                .temporaries
+                .iter()
+                .any(|(name, _, _)| name == &out_port.to_string()),
+            "Snapshot 与 Watch 必须一致，不得暴露未求值临时寄存器"
+        );
+    }
+
+    // 2. PrintString 屏幕与日志通道均关闭时，不得因大消息正文虚扣 2×len retained 预算而失败。
+    {
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "msg",
+            NodeKind::Const {
+                value: Value::Str("M".repeat(24 * 1024)),
+            },
+        ));
+        g.add_node(Node::new(
+            "off",
+            NodeKind::Const {
+                value: Value::Bool(false),
+            },
+        ));
+        g.add_node(Node::new(
+            "col",
+            NodeKind::Const {
+                value: Value::Color([1.0, 1.0, 1.0, 1.0]),
+            },
+        ));
+        g.add_node(Node::new(
+            "dur",
+            NodeKind::Const {
+                value: Value::Float(1.0),
+            },
+        ));
+        g.add_node(Node::new(
+            "key",
+            NodeKind::Const {
+                value: Value::Name(String::new()),
+            },
+        ));
+        g.add_node(Node::new("ps", NodeKind::PrintString));
+        g.connect("msg", "out", "ps", "in").unwrap();
+        g.connect("off", "out", "ps", "print_to_screen").unwrap();
+        g.connect("off", "out", "ps", "print_to_log").unwrap();
+        g.connect("col", "out", "ps", "text_color").unwrap();
+        g.connect("dur", "out", "ps", "duration").unwrap();
+        g.connect("key", "out", "ps", "key").unwrap();
+        g.connect_execution("begin", "then", "ps").unwrap();
+
+        let mut p = CompiledProgram::new(owner);
+        p.graphs.insert(gid, Arc::new(g));
+        let entry = EntryKey::Task(exp);
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        assert!(prep.bytecode().is_some());
+        let mut host = FullDiffHost::default();
+        // 预算足以初始化帧，但明显小于 2 × 24 KiB（若双关通道仍虚扣则会 Fault）。
+        let mut vm = ProgramInvocation::new_prepared(
+            prep,
+            entry,
+            fixed_scope(),
+            BTreeMap::new(),
+            ExecutionLimits {
+                retained_bytes: 32 * 1024,
+                ..ExecutionLimits::default()
+            },
+        )
+        .unwrap();
+        let res = vm.step(&mut host, 100);
+        assert!(
+            matches!(res.state, InvocationState::Completed(_)),
+            "PrintString 双通道关闭时不应虚扣 2×len 预算，实际: {:?}",
+            res.state
+        );
+        assert!(host.messages.is_empty());
+    }
+}

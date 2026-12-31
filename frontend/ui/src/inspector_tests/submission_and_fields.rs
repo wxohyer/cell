@@ -203,6 +203,11 @@ fn slot_receipt_compares_normalized_candidate_instead_of_display_spelling() {
             choices: vec![],
             attribute: None,
             mixed: false,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            tooltip: None,
         },
         "120"
     ));

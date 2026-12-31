@@ -597,13 +597,17 @@ impl crate::widgets::widget::BoundedSemanticsWidget for ProgressBar {
                 .as_deref()
                 .map(|text| budget.copy_text(text))
                 .transpose()?,
-            description: Some(budget.copy_text(match self.effective_status() {
-                ProgressStatus::Exception => "异常",
-                ProgressStatus::Success => "完成",
-                ProgressStatus::Active => "进行中",
-                _ => "进度",
-            })?),
+            description: Some(budget.copy_text(&crate::locale::current_text(
+                match self.effective_status() {
+                    ProgressStatus::Exception => crate::UiTextKey::ProgressStatusException,
+                    ProgressStatus::Success => crate::UiTextKey::ProgressStatusSuccess,
+                    ProgressStatus::Active => crate::UiTextKey::ProgressStatusActive,
+                    _ => crate::UiTextKey::ProgressStatusDefault,
+                },
+            ))?),
             read_only: true,
+            value_min: Some(f64::from(self.min)),
+            value_max: Some(f64::from(self.max)),
             ..WidgetSemantics::default()
         })
     }

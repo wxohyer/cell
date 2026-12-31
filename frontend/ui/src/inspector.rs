@@ -115,10 +115,15 @@ struct InspectorChromeIds {
     type_icon: WidgetId,
     type_icon_visible: WidgetId,
     search_input: WidgetId,
+    search_count: WidgetId,
     search_visible: WidgetId,
     slot_group: WidgetId,
     padding_group: WidgetId,
     coordinate_group: WidgetId,
+    typography_group: WidgetId,
+    attribute_group: WidgetId,
+    render_group: WidgetId,
+    event_group: WidgetId,
     slot_visible: WidgetId,
     padding_visible: WidgetId,
     typography_visible: WidgetId,
@@ -136,10 +141,15 @@ impl InspectorChromeIds {
             type_icon: id("ui-inspector-type-icon")?,
             type_icon_visible: id("ui-inspector-type-icon-visible")?,
             search_input: id("ui-inspector-search")?,
+            search_count: id("ui-inspector-search-count")?,
             search_visible: id("ui-inspector-search-visible")?,
             slot_group: id("ui-slot-group")?,
             padding_group: id("ui-padding-group")?,
             coordinate_group: id("ui-inspector-coordinate-group")?,
+            typography_group: id("ui-typography-group")?,
+            attribute_group: id("ui-attribute-group")?,
+            render_group: id("ui-render-group")?,
+            event_group: id("ui-event-group")?,
             slot_visible: id("ui-slot-visible")?,
             padding_visible: id("ui-padding-visible")?,
             typography_visible: id("ui-typography-visible")?,
@@ -181,6 +191,8 @@ pub struct UiWidgetInspector {
     editable: bool,
     event_context_available: bool,
     search_query: String,
+    /// 字段级复制缓冲（字段键, 值）；粘贴走统一提交通道。
+    field_clipboard: Option<(String, String)>,
     coordinates_expanded: bool,
     color_draft: Option<color::ColorDraft>,
     formula_draft: Option<formula::FormulaDraft>,
@@ -221,6 +233,7 @@ impl UiWidgetInspector {
             editable: false,
             event_context_available: false,
             search_query: String::new(),
+            field_clipboard: None,
             coordinates_expanded: false,
             color_draft: None,
             formula_draft: None,
@@ -379,7 +392,9 @@ impl UiWidgetInspector {
             .iter()
             .filter(|field| {
                 !matches!(field.key.as_str(), "slot.section" | "attribute.section")
-                    && (self.coordinates_expanded || !is_coordinate(&field.key))
+                    && (self.coordinates_expanded
+                        || !self.search_query.is_empty()
+                        || !is_coordinate(&field.key))
                     && field_matches_query(field, &self.search_query)
             })
             .map(|field| {

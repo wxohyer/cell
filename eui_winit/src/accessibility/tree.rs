@@ -202,6 +202,34 @@ impl NodeMapping {
         if source.semantics.required {
             node.set_required();
         }
+        if source.semantics.invalid {
+            node.set_invalid(accesskit::Invalid::True);
+        }
+        if let Some(error_message) = &source.semantics.error_message
+            && !error_message.is_empty()
+            && source.semantics.description.is_none()
+        {
+            node.set_description(error_message.clone());
+        }
+        if source.semantics.busy {
+            node.set_busy();
+        }
+        if let Some(min) = source.semantics.value_min
+            && min.is_finite()
+        {
+            node.set_min_numeric_value(min);
+        }
+        if let Some(max) = source.semantics.value_max
+            && max.is_finite()
+        {
+            node.set_max_numeric_value(max);
+        }
+        if let Some(step) = source.semantics.value_step
+            && step.is_finite()
+            && step > 0.0
+        {
+            node.set_numeric_value_step(step);
+        }
         if let Some(value) = source.semantics.expanded {
             node.set_expanded(value);
         }
@@ -719,6 +747,24 @@ mod tests {
             }),
             ("required", |tree| {
                 tree.semantics.required = !tree.semantics.required
+            }),
+            ("invalid", |tree| {
+                tree.semantics.invalid = !tree.semantics.invalid
+            }),
+            ("error_message", |tree| {
+                tree.semantics.error_message = Some("Invalid value".into())
+            }),
+            ("busy", |tree| {
+                tree.semantics.busy = !tree.semantics.busy
+            }),
+            ("value_min", |tree| {
+                tree.semantics.value_min = Some(0.0)
+            }),
+            ("value_max", |tree| {
+                tree.semantics.value_max = Some(100.0)
+            }),
+            ("value_step", |tree| {
+                tree.semantics.value_step = Some(1.0)
             }),
             ("actions", |tree| tree.semantics.actions.clear()),
             ("text_selection", |tree| {

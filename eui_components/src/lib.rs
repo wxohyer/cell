@@ -32,6 +32,8 @@ mod view_navigation;
 mod view_switcher;
 mod viewport_tools;
 mod viewport_transform_input;
+mod virtual_viewport;
+mod virtual_widgets;
 mod workbench;
 mod workbench_bar;
 
@@ -106,6 +108,8 @@ pub use view_navigation::{
 };
 pub use view_switcher::{ViewSwitcher, ViewSwitcherLayer};
 pub use viewport_tools::ViewportTools;
+pub use virtual_viewport::{VirtualGridViewport, VirtualListViewport, VirtualRowLayout};
+pub use virtual_widgets::{VirtualGrid, VirtualItem, VirtualList, VirtualWidgetStyle};
 pub use workbench::{
     Workbench, WorkbenchChrome, WorkbenchKeyChord, WorkbenchKeymap, WorkbenchLayoutState,
     WorkbenchPanelPosition, WorkbenchRegion, WorkbenchShortcut, WorkbenchSide,

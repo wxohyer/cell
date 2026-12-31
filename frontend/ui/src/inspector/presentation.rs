@@ -114,6 +114,30 @@ impl UiWidgetInspector {
             |widget| widget.set_ref(icon.cloned()),
         );
         let query = &self.search_query;
+        // 搜索计数与空状态：无匹配时明确提示，而不是一片空白。
+        let match_count = if query.is_empty() {
+            String::new()
+        } else {
+            let count = self
+                .schema
+                .iter()
+                .filter(|f| {
+                    !matches!(f.key.as_str(), "slot.section" | "attribute.section")
+                        && field_matches_query(f, query)
+                })
+                .count()
+                + self
+                    .events
+                    .values()
+                    .filter(|event| event_matches_query(event, query))
+                    .count();
+            if count == 0 {
+                "无匹配".to_owned()
+            } else {
+                format!("{count} 项")
+            }
+        };
+        updates.label(ui, self.chrome.search_count, "search.count", &match_count);
         let slot_visible = heading.is_some()
             && (query.is_empty()
                 || self.schema.iter().any(|f| {
@@ -180,6 +204,32 @@ impl UiWidgetInspector {
             ),
         ] {
             updates.visibility(ui, id, field, visible);
+        }
+        // 搜索时自动展开有命中的折叠组，否则命中行藏在折叠组里不可见。
+        if !query.is_empty() {
+            for (group, key) in [
+                (self.chrome.coordinate_group, "coordinates"),
+                (self.chrome.slot_group, "slot"),
+                (self.chrome.padding_group, "padding"),
+                (self.chrome.typography_group, "typography"),
+                (self.chrome.attribute_group, "attributes"),
+                (self.chrome.render_group, "render"),
+                (self.chrome.event_group, "events"),
+            ] {
+                updates.patch::<eui::Collapse>(
+                    ui,
+                    group,
+                    "search.expand",
+                    |collapse| {
+                        collapse
+                            .item(key)
+                            .is_some_and(|item| !item.is_expanded())
+                    },
+                    |collapse| {
+                        collapse.set_expanded(key, true);
+                    },
+                );
+            }
         }
         if let Some(heading) = heading {
             updates.patch::<eui::Collapse>(
@@ -358,6 +408,16 @@ impl UiWidgetInspector {
                 updates.label(ui, source_id, &key.field, &source_text);
             }
             let enabled = editing && attribute.resettable;
+            if let Some(paste_id) = row.id("ui-row-paste") {
+                let paste_enabled = editing && self.field_clipboard.is_some();
+                updates.patch::<eui::Button>(
+                    ui,
+                    paste_id,
+                    &key.field,
+                    |button| button.is_enabled() != paste_enabled,
+                    |button| button.set_enabled(paste_enabled),
+                );
+            }
             if let Some(reset_id) = row.id("ui-row-reset") {
                 const RESET_ICON_SIZE: f32 = 13.;
                 updates.patch::<eui::Button>(
@@ -393,6 +453,80 @@ impl UiWidgetInspector {
                         widget.set_enabled(editing);
                     },
                 );
+                }
+            }
+            "vector-v1" => {
+                // CSS insets 顺序：上 右 下 左；1 值全同、2 值纵/横。
+                let parsed: Vec<f64> = spec
+                    .value
+                    .split_whitespace()
+                    .filter_map(|part| part.trim_end_matches("px").parse().ok())
+                    .collect();
+                let values = match parsed.as_slice() {
+                    [all] => [*all; 4],
+                    [vertical, horizontal] => [*vertical, *horizontal, *vertical, *horizontal],
+                    [top, right, bottom, left] => [*top, *right, *bottom, *left],
+                    _ => [0.0; 4],
+                };
+                for (index, value) in values.into_iter().enumerate() {
+                    if let Some(id) = row.id(&format!("ui-row-v{index}")) {
+                        updates.patch::<eui::InputNumber>(
+                            ui,
+                            id,
+                            &key.field,
+                            |input| {
+                                input.is_read_only() == editing
+                                    || (!spec.mixed && input.value() != value)
+                            },
+                            |input| {
+                                if !spec.mixed {
+                                    input.set_value(value);
+                                }
+                                input.set_read_only(!editing);
+                            },
+                        );
+                    }
+                }
+            }
+            "icon-v1" => {
+                let options = icon_options();
+                let value = (!spec.mixed).then_some(spec.value.as_str());
+                let placeholder = if spec.mixed {
+                    "多个值"
+                } else if spec.value.is_empty() {
+                    "选择图标…"
+                } else {
+                    &spec.value
+                };
+                if let Some(choice_id) = row.id("ui-row-choice") {
+                    updates.patch::<eui::Select>(
+                        ui,
+                        choice_id,
+                        &key.field,
+                        |select| {
+                            !select.show_search()
+                                || select.options() != options
+                                || select.placeholder() != placeholder
+                                || select.value()
+                                    != value.filter(|value| {
+                                        options.iter().any(|option| option.value() == *value)
+                                    })
+                                || select.is_enabled() != editing
+                        },
+                        |select| {
+                            if !select.show_search() {
+                                select.set_show_search(true);
+                            }
+                            if select.options() != options {
+                                select.set_option_items(options.clone());
+                            }
+                            if select.placeholder() != placeholder {
+                                select.set_placeholder_override(Some(placeholder.into()));
+                            }
+                            select.set_value(value);
+                            select.set_enabled(editing);
+                        },
+                    );
                 }
             }
             "choice-v1" => {
@@ -600,7 +734,7 @@ impl UiWidgetInspector {
         let focused = ui.runtime().scene().focused_widget() == Some(id);
         let focused = focused
             || key.variant == "formula-v1" && self.formula_draft.is_some()
-            || key.variant == "number-v1"
+            || matches!(key.variant.as_str(), "number-v1" | "slider-v1")
                 && ui.runtime().scene().with_widget(id, |widget| {
                     widget
                         .as_any()
@@ -654,11 +788,12 @@ impl UiWidgetInspector {
         } else {
             ""
         };
-        let placeholder_changed = if key.variant != "number-v1" {
+        let placeholder_changed = if !matches!(key.variant.as_str(), "number-v1" | "slider-v1") {
             self.replace_placeholder(key, placeholder) != Some(placeholder)
         } else {
             false
         };
+        let slider_id = self.rows.row(key).and_then(|row| row.id("ui-row-slider"));
         let submission = self.row_submitted(key);
         let rejected = submission.and_then(|item| item.rejected.as_ref());
         let value = rejected
@@ -670,8 +805,31 @@ impl UiWidgetInspector {
             .or_else(|| {
                 ((!focused && !self.has_draft_lease(key)) || accepted).then_some(display)
             });
-        if key.variant == "number-v1" {
+        if matches!(key.variant.as_str(), "number-v1" | "slider-v1") {
             let value = value.and_then(|value| value.parse::<f64>().ok());
+            // bounds/step 来自描述符元数据，随 spec 走，不再按字段名查表。
+            if key.variant == "slider-v1"
+                && let (Some(min), Some(max)) = (spec.min, spec.max)
+                && let Some(slider_id) = slider_id
+            {
+                updates.patch::<eui::Slider>(
+                    ui,
+                    slider_id,
+                    &key.field,
+                    |slider| {
+                        value.is_some_and(|value| slider.value() != value as f32)
+                            || slider.is_enabled() != editable
+                    },
+                    |slider| {
+                        slider.set_bounds(min as f32, max as f32);
+                        slider.set_step(spec.step.map(|step| step as f32));
+                        if let Some(value) = value {
+                            slider.set_value(value as f32);
+                        }
+                        slider.set_enabled(editable);
+                    },
+                );
+            }
             updates.patch::<eui::InputNumber>(
                 ui,
                 id,
@@ -683,6 +841,12 @@ impl UiWidgetInspector {
                         || accepted && input.error().is_some()
                 },
                 |input| {
+                    if spec.min.is_some() || spec.max.is_some() {
+                        input.set_bounds(spec.min, spec.max);
+                    }
+                    if let Some(step) = spec.step {
+                        input.set_step(step);
+                    }
                     if let Some(value) = value {
                         input.set_value(value);
                     }
@@ -721,4 +885,26 @@ impl UiWidgetInspector {
             },
         );
     }
+}
+
+/// 内置图标目录选项（引用选择器）：来自 cell_icons 内置包描述符，
+/// 与运行时图标注册同源；进程内只构建一次。
+fn icon_options() -> Vec<eui::SelectOption> {
+    thread_local! {
+        static OPTIONS: Vec<eui::SelectOption> = cell_icons::builtin::pack()
+            .map(|pack| {
+                let mut options: Vec<_> = pack
+                    .icons
+                    .iter()
+                    .map(|icon| {
+                        eui::SelectOption::new(icon.key.as_str(), icon.key.as_str())
+                    })
+                    .collect();
+                options.sort_by(|a, b| a.value().cmp(b.value()));
+                options.dedup_by(|a, b| a.value() == b.value());
+                options
+            })
+            .unwrap_or_default();
+    }
+    OPTIONS.with(|options| options.clone())
 }

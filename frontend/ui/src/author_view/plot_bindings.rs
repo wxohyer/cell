@@ -18,6 +18,11 @@ fn row(
         choices,
         attribute: None,
         mixed: false,
+        min: None,
+        max: None,
+        step: None,
+        unit: None,
+        tooltip: None,
     }
 }
 fn catalog(state: &State, target: UiNodeId) -> Option<Arc<PlotFunctionCatalog>> {

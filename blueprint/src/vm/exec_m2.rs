@@ -341,9 +341,9 @@ impl FastVm {
         let duration = checked_duration(raw)?;
         let module = self.module.clone();
         let desc = &module.chunk(chunk_idx).delays[desc_idx as usize];
-        self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
 
         if duration.is_zero() {
+            self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
             return Ok(M2Flow::Jump(desc.completed_pc as usize));
         }
 
@@ -351,14 +351,11 @@ impl FastVm {
         let has_other_paths =
             self.cont_stack.len() > cont_base || !self.frames[frame_idx].delayed_paths.is_empty();
 
-        let ordinal = {
-            let f = &mut self.frames[frame_idx];
-            f.ordinal = f
-                .ordinal
-                .checked_add(1)
-                .ok_or("execution ordinal overflow")?;
-            f.ordinal
-        };
+        // 先校验 ordinal 溢出、deadline 溢出与预算预留，全部成功后再提交 effect ready、ordinal 与延迟路径。
+        let next_ordinal = self.frames[frame_idx]
+            .ordinal
+            .checked_add(1)
+            .ok_or("execution ordinal overflow")?;
 
         if has_other_paths {
             let now = host
@@ -368,17 +365,21 @@ impl FastVm {
                 .checked_add(duration)
                 .ok_or("flow delay time overflow")?;
             self.budget.retain(desc.node_id.len() + 64)?;
+            self.frames[frame_idx].ordinal = next_ordinal;
+            self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
             self.frames[frame_idx]
                 .delayed_paths
                 .push(Reverse(VmDelayedPath {
                     deadline,
-                    ordinal,
+                    ordinal: next_ordinal,
                     node_id: desc.node_id.clone(),
                     route: VmDelayRoute::Completed(desc.completed_pc),
                 }));
             return Ok(M2Flow::EndBranch);
         }
 
+        self.frames[frame_idx].ordinal = next_ordinal;
+        self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
         self.frames[frame_idx].pc = desc.completed_pc;
         self.pending_suspend = Some(PendingSuspend::Delay {
             node_id: desc.node_id.clone(),
@@ -442,73 +443,106 @@ impl FastVm {
             )?
         };
 
-        // 预先校验播放分支将要压入的续体预算与采样有限性，避免修改播放状态后在续体压栈处半途失败。
-        let (sample_t, forward, next_pc, push_wait, crossed_pins) = match entry_kind {
-            ExecEntryKind::Stop => {
-                let t = state.timeline_time().clamp(0.0, length);
-                state.timeline_playing = false;
-                state.timeline_generation = state.timeline_generation.wrapping_add(1);
-                (
-                    t,
-                    state.timeline_forward,
-                    desc.fallthrough_pc,
-                    None,
-                    Vec::new(),
-                )
-            }
-            ExecEntryKind::SetNewTime => {
-                let t = new_time_raw.clamp(0.0, length);
-                state.set_timeline_time(t);
-                (t, state.timeline_forward, desc.update_pc, None, Vec::new())
-            }
-            ExecEntryKind::Play
-            | ExecEntryKind::Main
-            | ExecEntryKind::PlayFromStart
-            | ExecEntryKind::Reverse
-            | ExecEntryKind::ReverseFromEnd => {
-                let forward = matches!(
-                    entry_kind,
-                    ExecEntryKind::Play | ExecEntryKind::Main | ExecEntryKind::PlayFromStart
-                );
-                let t = match entry_kind {
-                    ExecEntryKind::PlayFromStart => 0.0,
-                    ExecEntryKind::ReverseFromEnd => length,
-                    _ => state.timeline_time().clamp(0.0, length),
-                };
-                let crossed = desc.def.crossed_events(t, t, forward, true);
-                let needed_conts = 1usize.saturating_add(crossed.len());
-                let needed_bytes = self
-                    .cont_stack
-                    .len()
-                    .saturating_add(needed_conts)
-                    .saturating_mul(std::mem::size_of::<VmCont>());
-                if needed_bytes > self.cont_charged_bytes {
-                    let delta = needed_bytes - self.cont_charged_bytes;
-                    self.budget.retain(delta)?;
-                    self.cont_charged_bytes = needed_bytes;
+        // 两阶段事务准备：先只读计算目标时间、采样有限性与续体预算，全部通过后再原子提交持久状态与寄存器。
+        let (sample_t, forward, next_pc, state_update, crossed_pins, needed_bytes) =
+            match entry_kind {
+                ExecEntryKind::Stop => {
+                    let t = state.timeline_time().clamp(0.0, length);
+                    let next_gen = state.timeline_generation.wrapping_add(1);
+                    (
+                        t,
+                        state.timeline_forward,
+                        desc.fallthrough_pc,
+                        Some((None, None, Some(false), Some(next_gen))),
+                        Vec::new(),
+                        0usize,
+                    )
                 }
+                ExecEntryKind::SetNewTime => {
+                    let t = new_time_raw.clamp(0.0, length);
+                    (
+                        t,
+                        state.timeline_forward,
+                        desc.update_pc,
+                        Some((Some(t), None, None, None)),
+                        Vec::new(),
+                        0usize,
+                    )
+                }
+                ExecEntryKind::Play
+                | ExecEntryKind::Main
+                | ExecEntryKind::PlayFromStart
+                | ExecEntryKind::Reverse
+                | ExecEntryKind::ReverseFromEnd => {
+                    let forward = matches!(
+                        entry_kind,
+                        ExecEntryKind::Play | ExecEntryKind::Main | ExecEntryKind::PlayFromStart
+                    );
+                    let t = match entry_kind {
+                        ExecEntryKind::PlayFromStart => 0.0,
+                        ExecEntryKind::ReverseFromEnd => length,
+                        _ => state.timeline_time().clamp(0.0, length),
+                    };
+                    let crossed = desc.def.crossed_events(t, t, forward, true);
+                    let needed_conts = 1usize.saturating_add(crossed.len());
+                    let needed_bytes = self
+                        .cont_stack
+                        .len()
+                        .saturating_add(needed_conts)
+                        .saturating_mul(std::mem::size_of::<VmCont>());
+                    let next_gen = state.timeline_generation.wrapping_add(1);
+                    (
+                        t,
+                        forward,
+                        desc.update_pc,
+                        Some((Some(t), Some(forward), Some(true), Some(next_gen))),
+                        crossed,
+                        needed_bytes,
+                    )
+                }
+                _ => {
+                    let t = state.timeline_time().clamp(0.0, length);
+                    (
+                        t,
+                        state.timeline_forward,
+                        desc.fallthrough_pc,
+                        None,
+                        Vec::new(),
+                        0usize,
+                    )
+                }
+            };
+
+        // 1. 先执行无副作用轨道采样校验（任意轨道非有限/异常时直接报错，不脏改任何持久状态）。
+        let staged_samples = prepare_timeline_samples(desc, sample_t)?;
+        // 2. 再预留续体高水位预算（预算不足时同样零状态污染）。
+        if needed_bytes > self.cont_charged_bytes {
+            let delta = needed_bytes - self.cont_charged_bytes;
+            self.budget.retain(delta)?;
+            self.cont_charged_bytes = needed_bytes;
+        }
+        // 3. 全部可失败校验通过，原子提交持久 FlowNodeState、寄存器与续体。
+        let mut push_wait = None;
+        if let Some((new_t, new_fwd, new_playing, new_gen)) = state_update {
+            if let Some(t) = new_t {
                 state.set_timeline_time(t);
-                state.timeline_forward = forward;
-                state.timeline_playing = true;
-                state.timeline_generation = state.timeline_generation.wrapping_add(1);
-                let generation = state.timeline_generation;
-                (t, forward, desc.update_pc, Some(generation), crossed)
             }
-            _ => {
-                let t = state.timeline_time().clamp(0.0, length);
-                (
-                    t,
-                    state.timeline_forward,
-                    desc.fallthrough_pc,
-                    None,
-                    Vec::new(),
-                )
+            if let Some(fwd) = new_fwd {
+                state.timeline_forward = fwd;
             }
-        };
+            if let Some(playing) = new_playing {
+                state.timeline_playing = playing;
+            }
+            if let Some(gen_id) = new_gen {
+                state.timeline_generation = gen_id;
+                if new_playing == Some(true) {
+                    push_wait = Some(gen_id);
+                }
+            }
+        }
         drop(host_state);
 
-        // 将采样结果直接写入 Timeline 的持久化寄存器（预解析轨道索引，零 HashMap 构造与 O(1) 采样）。
-        self.write_timeline_samples(desc, base, sample_t, forward)?;
+        self.commit_timeline_samples(desc, base, forward, staged_samples);
         self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
 
         if let Some(generation) = push_wait {
@@ -599,20 +633,18 @@ impl FastVm {
         let deadline = sample_at
             .checked_add(step.duration)
             .ok_or("flow delay time overflow")?;
-        let ordinal = {
-            let f = &mut self.frames[frame_idx];
-            f.ordinal = f
-                .ordinal
-                .checked_add(1)
-                .ok_or("execution ordinal overflow")?;
-            f.ordinal
-        };
+        let next_ordinal = self.frames[frame_idx]
+            .ordinal
+            .checked_add(1)
+            .ok_or("execution ordinal overflow")?;
+        // 先完成 retained 预留，成功后再推进 ordinal 与入队，防止预算不足时留下脏 ordinal。
         self.budget.retain(desc.node_id.len() + 64)?;
+        self.frames[frame_idx].ordinal = next_ordinal;
         self.frames[frame_idx]
             .delayed_paths
             .push(Reverse(VmDelayedPath {
                 deadline,
-                ordinal,
+                ordinal: next_ordinal,
                 node_id: desc.node_id.clone(),
                 route: VmDelayRoute::Timeline {
                     desc_idx,
@@ -701,6 +733,8 @@ impl FastVm {
             .len()
             .saturating_add(needed_conts)
             .saturating_mul(std::mem::size_of::<VmCont>());
+        // 两阶段提交：先完成无副作用采样与预算预留，全部通过后再提交时间状态、ordinal 与寄存器。
+        let staged_samples = prepare_timeline_samples(desc, next_time)?;
         if needed_bytes > self.cont_charged_bytes {
             let delta = needed_bytes - self.cont_charged_bytes;
             self.budget.retain(delta)?;
@@ -710,7 +744,7 @@ impl FastVm {
         drop(host_state);
 
         self.frames[frame_idx].ordinal = next_ordinal;
-        self.write_timeline_samples(desc, base, next_time, forward)?;
+        self.commit_timeline_samples(desc, base, forward, staged_samples);
         self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
 
         self.push_cont_checked(VmCont::TimelineWait {
@@ -802,18 +836,13 @@ impl FastVm {
         Ok(Some(M2Flow::SuspendOrYield))
     }
 
-    fn write_timeline_samples(
+    fn commit_timeline_samples(
         &mut self,
         desc: &TimelineDesc,
         base: usize,
-        time: f64,
         forward: bool,
-    ) -> Result<(), String> {
-        let mut staged = Vec::with_capacity(desc.track_regs.len());
-        for &(track_idx, reg) in desc.track_regs.iter() {
-            let val = sample_timeline_track(&desc.def.tracks[track_idx], time)?;
-            staged.push((reg, val));
-        }
+        staged: Vec<(u16, VmVal)>,
+    ) {
         if let Some(reg) = desc.direction_reg {
             self.value_stack[base + reg as usize] = VmVal::from_value(Value::Name(
                 if forward { "Forward" } else { "Backward" }.into(),
@@ -822,7 +851,6 @@ impl FastVm {
         for (reg, val) in staged {
             self.value_stack[base + reg as usize] = val;
         }
-        Ok(())
     }
 
     /// 执行 `HostQuery` / `HostCommand` / `HostTask`。
@@ -1168,7 +1196,20 @@ impl FastVm {
                     Value::Name(_) | Value::Str(_) => None,
                     _ => return Err(format!("Print String expects name on {}.key", desc.node_id)),
                 };
-                self.budget.retain(message.len().saturating_mul(2))?;
+                // 按实际开启的输出通道数量及屏幕通道 key 长度精准计费，避免双关通道虚扣或漏算长 key。
+                let active_channels = usize::from(print_to_screen) + usize::from(print_to_log);
+                let screen_key_bytes = if print_to_screen {
+                    key.as_ref().map_or(0, String::len)
+                } else {
+                    0
+                };
+                let retain_bytes = message
+                    .len()
+                    .saturating_mul(active_channels)
+                    .saturating_add(screen_key_bytes);
+                if retain_bytes > 0 {
+                    self.budget.retain(retain_bytes)?;
+                }
                 if print_to_screen {
                     messages.push(RuntimeMessage {
                         scope: self.scope,
@@ -1283,16 +1324,30 @@ impl FastVm {
                 if item_regs.len() > 256 {
                     return Err("array make bound exceeded".into());
                 }
+                crate::validate_type_table(table)?;
+                let Some(crate::CompiledTypeDeclaration::Array { max_items, .. }) = table.get(ty)
+                else {
+                    return Err("array type/bound is invalid".into());
+                };
+                if item_regs.len() > *max_items as usize || item_regs.len() > 4096 {
+                    return Err("array type/bound is invalid".into());
+                }
+                // 先以零克隆借用方式计算与 `TypedArrayValue::preflight` 等价的访问成本并完成收费，
+                // 杜绝预算不足时提前触发大字符串/复合值的堆克隆。
+                let preflight_cost = preflight_vm_children(
+                    item_regs
+                        .iter()
+                        .map(|&r| self.value_stack[base + r as usize].visit_cost()),
+                    std::mem::size_of::<Value>() + std::mem::size_of::<crate::TypeKey>(),
+                )?;
                 reserve_refs(item_regs.len(), false)?;
+                charge(preflight_cost, Some(ty))?;
+                #[cfg(test)]
+                crate::controlled_value::record_composite_copy_attempt();
                 let mut owned_raw = Vec::with_capacity(item_regs.len());
                 for &r in item_regs.iter() {
                     owned_raw.push(self.value_stack[base + r as usize].to_value_cloned());
                 }
-                let refs: Vec<&Value> = owned_raw.iter().collect();
-                let cost = TypedArrayValue::preflight(table, ty, &refs)?;
-                charge(cost, Some(ty))?;
-                #[cfg(test)]
-                crate::controlled_value::record_composite_copy_attempt();
                 Value::Array(TypedArrayValue::new(table, ty.clone(), owned_raw)?)
             }
             CollectionOpKind::ArrayGet {
@@ -1312,13 +1367,10 @@ impl FastVm {
                         .ok_or("array index must be integer")?,
                 )
                 .map_err(|_| "array index must be nonnegative")?;
-                let item = array
-                    .items()
-                    .get(idx)
-                    .ok_or("array index out of bounds")?
-                    .clone();
-                charge(cost_of(&item)?, None)?;
-                item
+                let item_ref = array.items().get(idx).ok_or("array index out of bounds")?;
+                // 先对借用引用计费，通过后再克隆，避免超预算前白白复制大元素。
+                charge(cost_of(item_ref)?, None)?;
+                item_ref.clone()
             }
             CollectionOpKind::ArraySet {
                 ty,
@@ -1342,31 +1394,55 @@ impl FastVm {
                 if idx >= array.items().len() {
                     return Err("array index out of bounds".into());
                 }
-                let replacement = self.value_stack[base + *value_reg as usize].to_value_cloned();
+                crate::validate_type_table(table)?;
+                let repl_cost = self.value_stack[base + *value_reg as usize].visit_cost();
+                let preflight_cost = preflight_vm_children(
+                    array.items().iter().enumerate().map(|(i, item)| {
+                        if i == idx {
+                            repl_cost
+                        } else {
+                            value_visit_cost_borrowed(item)
+                        }
+                    }),
+                    std::mem::size_of::<Value>() + std::mem::size_of::<crate::TypeKey>(),
+                )?;
                 reserve_refs(array.items().len(), false)?;
-                let mut refs = Vec::new();
-                refs.try_reserve_exact(array.items().len())
-                    .map_err(|_| "array snapshot allocation failed")?;
-                refs.extend(
-                    array
-                        .items()
-                        .iter()
-                        .enumerate()
-                        .map(|(i, item)| if i == idx { &replacement } else { item }),
-                );
-                charge(TypedArrayValue::preflight(table, ty, &refs)?, Some(ty))?;
+                charge(preflight_cost, Some(ty))?;
+                let replacement = self.value_stack[base + *value_reg as usize].to_value_cloned();
                 Value::Array(array.with_item(table, idx, replacement)?)
             }
             CollectionOpKind::StructMake { ty, field_regs } => {
+                crate::validate_type_table(table)?;
+                let Some(crate::CompiledTypeDeclaration::Struct { fields: declared }) =
+                    table.get(ty)
+                else {
+                    return Err("struct fields must match declaration exactly".into());
+                };
+                if field_regs.len() != declared.len() || field_regs.len() > 256 {
+                    return Err("struct fields must match declaration exactly".into());
+                }
+                for ((fid, _), (expected_id, _)) in field_regs.iter().zip(declared.iter()) {
+                    if fid != expected_id {
+                        return Err("struct fields must match declaration exactly".into());
+                    }
+                }
+                let preflight_cost = preflight_vm_children(
+                    field_regs
+                        .iter()
+                        .map(|&(_, r)| self.value_stack[base + r as usize].visit_cost()),
+                    std::mem::size_of::<Value>()
+                        + std::mem::size_of::<crate::TypeKey>()
+                        + field_regs.len()
+                            * (std::mem::size_of::<blueprint_definition::FieldId>() + 32),
+                )?;
                 reserve_refs(field_regs.len(), true)?;
+                charge(preflight_cost, Some(ty))?;
+                #[cfg(test)]
+                crate::controlled_value::record_composite_copy_attempt();
                 let mut owned_pairs = Vec::with_capacity(field_regs.len());
                 for &(fid, r) in field_regs.iter() {
                     owned_pairs.push((fid, self.value_stack[base + r as usize].to_value_cloned()));
                 }
-                let borrowed: Vec<_> = owned_pairs.iter().map(|(f, v)| (*f, v)).collect();
-                charge(TypedStructValue::preflight(table, ty, &borrowed)?, Some(ty))?;
-                #[cfg(test)]
-                crate::controlled_value::record_composite_copy_attempt();
                 Value::Struct(TypedStructValue::new(
                     table,
                     ty.clone(),
@@ -1384,13 +1460,9 @@ impl FastVm {
                 if value.ty() != ty {
                     return Err("struct exact type differs".into());
                 }
-                let item = value
-                    .fields()
-                    .get(field)
-                    .ok_or("struct field undeclared")?
-                    .clone();
-                charge(cost_of(&item)?, None)?;
-                item
+                let item_ref = value.fields().get(field).ok_or("struct field undeclared")?;
+                charge(cost_of(item_ref)?, None)?;
+                item_ref.clone()
             }
             CollectionOpKind::StructSet {
                 ty,
@@ -1408,19 +1480,24 @@ impl FastVm {
                 if !value.fields().contains_key(field) {
                     return Err("struct field undeclared".into());
                 }
-                let replacement = self.value_stack[base + *value_reg as usize].to_value_cloned();
+                crate::validate_type_table(table)?;
+                let repl_cost = self.value_stack[base + *value_reg as usize].visit_cost();
+                let preflight_cost = preflight_vm_children(
+                    value.fields().iter().map(|(id, item)| {
+                        if id == field {
+                            repl_cost
+                        } else {
+                            value_visit_cost_borrowed(item)
+                        }
+                    }),
+                    std::mem::size_of::<Value>()
+                        + std::mem::size_of::<crate::TypeKey>()
+                        + value.fields().len()
+                            * (std::mem::size_of::<blueprint_definition::FieldId>() + 32),
+                )?;
                 reserve_refs(value.fields().len(), true)?;
-                let mut borrowed = Vec::new();
-                borrowed
-                    .try_reserve_exact(value.fields().len())
-                    .map_err(|_| "struct snapshot allocation failed")?;
-                borrowed.extend(
-                    value
-                        .fields()
-                        .iter()
-                        .map(|(id, item)| (*id, if id == field { &replacement } else { item })),
-                );
-                charge(TypedStructValue::preflight(table, ty, &borrowed)?, Some(ty))?;
+                charge(preflight_cost, Some(ty))?;
+                let replacement = self.value_stack[base + *value_reg as usize].to_value_cloned();
                 Value::Struct(value.with_field(table, *field, replacement)?)
             }
             CollectionOpKind::EnumConst { ty, variant } => {
@@ -1493,19 +1570,32 @@ impl FastVm {
         if array.items().is_empty() {
             if let Some(reg) = desc.count_reg {
                 self.value_stack[base + reg as usize] = VmVal::Int(0);
+                if self.frames[frame_idx].reg_written_tracked {
+                    self.frames[frame_idx].reg_written.mark_ready(reg);
+                }
             }
             self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
             return Ok(M2Flow::Jump(desc.completed_pc as usize));
         }
 
-        // 启动第 0 号迭代体计费 1 步。
-        if *remaining > 0 {
-            *remaining -= 1;
-        } else {
-            self.budget.step()?;
+        // 严守当前切片边界：余额为 0 时回退至 ForEachEnter 指令 PC 并立即让出，禁止借全局预算突破切片。
+        if *remaining == 0 {
+            self.frames[frame_idx].pc = self.frames[frame_idx].pc.saturating_sub(1);
+            self.state = InvocationState::Yielded;
+            return Ok(M2Flow::SuspendOrYield);
         }
 
-        // 将遍历状态压入续体栈，并立即调度第 0 号元素的子帧。
+        // 先在修改父帧 PC 与续体栈之前完成调用深度、体入口与子帧预检，消除建帧失败导致的半提交状态。
+        if self.frames.len() >= self.limits.depth {
+            return Err("ForEach call depth exhausted".into());
+        }
+        let _ = self.prepared.entry_directory(desc.body_entry)?;
+
+        let item0 = array.items()[0].clone();
+        // 先压入子帧（若预算/参数校验失败，父帧 PC、续体与切片余量均未被污染）。
+        let saved_parent_pc = self.frames[frame_idx].pc;
+        let parent_resume_pc = self.module.chunk(chunk_idx).code.len() as u32;
+        let saved_cont_len = self.cont_stack.len();
         self.push_cont_checked(VmCont::ForEach {
             array,
             body_entry: desc.body_entry,
@@ -1515,19 +1605,20 @@ impl FastVm {
             effect_slot: desc.effect_slot,
             completed_pc: desc.completed_pc,
         })?;
-        // 返回父帧后应落在 common_end_pc（触发 EndBranch 继续弹出 ForEach 续体推进下个元素）。
-        let parent_resume_pc = self.module.chunk(chunk_idx).code.len() as u32;
         self.frames[frame_idx].pc = parent_resume_pc;
-
-        let item = match self.cont_stack.last() {
-            Some(VmCont::ForEach { array, .. }) => array.items()[0].clone(),
-            _ => unreachable!(),
-        };
-        self.push_foreach_body_frame(frame_idx, desc.body_entry, desc.body_chunk, item, 0)?;
+        if let Err(err) =
+            self.push_foreach_body_frame(frame_idx, desc.body_entry, desc.body_chunk, item0, 0)
+        {
+            self.cont_stack.truncate(saved_cont_len);
+            self.frames[frame_idx].pc = saved_parent_pc;
+            return Err(err);
+        }
+        *remaining -= 1;
         Ok(M2Flow::FramePushed)
     }
 
-    /// 压入单个 `ForEach` 迭代体调用帧（直接将 `item`/`index` 写入连续寄存器，零 HashMap）。
+    /// 压入单个 `ForEach` 迭代体调用帧（直接将 `item`/`index` 写入连续寄存器，零 HashMap；
+    /// 任何校验失败时回滚已扩容的 `value_stack`，保证无半提交脏栈）。
     pub(super) fn push_foreach_body_frame(
         &mut self,
         parent_idx: usize,
@@ -1548,19 +1639,26 @@ impl FastVm {
         let callee = self.module.chunk(body_chunk);
         self.budget.retain(callee.frame_retained_bytes)?;
 
-        let new_base = self.value_stack.len();
-        let new_reg_count = callee.reg_count as usize;
-        self.value_stack
-            .resize(new_base + new_reg_count, VmVal::None);
-
-        for (slot, port) in entry.inputs.iter().enumerate() {
+        // 先完成全部端口校验、输入值准备与 retained 计费，再扩容 `value_stack`，避免中途失败留下孤儿寄存器槽。
+        let mut prepared_inputs = Vec::with_capacity(entry.inputs.len());
+        let mut total_input_bytes = 0usize;
+        for port in &entry.inputs {
             let (val, charge_bytes) = match port.name.as_str() {
                 "item" => (VmVal::from_value(item.clone()), value_bytes(&item)),
                 "index" => (VmVal::Int(ordinal as i64), std::mem::size_of::<i64>()),
                 _ => return Err("ForEach body needs item/index ports".into()),
             };
-            self.budget.retain(charge_bytes)?;
-            self.value_stack[new_base + slot] = val;
+            total_input_bytes = total_input_bytes.saturating_add(charge_bytes);
+            prepared_inputs.push(val);
+        }
+        self.budget.retain(total_input_bytes)?;
+
+        let new_base = self.value_stack.len();
+        let new_reg_count = callee.reg_count as usize;
+        self.value_stack
+            .resize(new_base + new_reg_count, VmVal::None);
+        for (slot, vm_val) in prepared_inputs.into_iter().enumerate() {
+            self.value_stack[new_base + slot] = vm_val;
         }
         let local_base = new_base + callee.local_base as usize;
         for (i, default_val) in callee.local_defaults.iter().enumerate() {
@@ -2604,6 +2702,84 @@ fn extract_public_target(val: &VmVal) -> Result<RuntimeHandle, String> {
         Value::Handle(h @ (RuntimeHandle::Owner(_) | RuntimeHandle::Instance(_))) => Ok(h),
         _ => Err("public target must be a typed Owner/Instance handle".into()),
     }
+}
+
+/// 无副作用预采样全部绑定轨道并校验有限性；全部成功后再提交至持久状态与寄存器。
+fn prepare_timeline_samples(desc: &TimelineDesc, time: f64) -> Result<Vec<(u16, VmVal)>, String> {
+    let mut staged = Vec::with_capacity(desc.track_regs.len());
+    for &(track_idx, reg) in desc.track_regs.iter() {
+        let val = sample_timeline_track(&desc.def.tracks[track_idx], time)?;
+        staged.push((reg, val));
+    }
+    Ok(staged)
+}
+
+/// 零克隆借用版 `ValueVisitCost` 计算，与 `controlled_value::preflight_children` 完全一致。
+fn value_visit_cost_borrowed(value: &Value) -> crate::ValueVisitCost {
+    match value {
+        Value::Array(a) => a.cost(),
+        Value::Struct(s) => s.cost(),
+        Value::Enum(e) => e.cost(),
+        Value::Str(s) | Value::Text(s) | Value::Name(s) | Value::Object(s) => {
+            crate::ValueVisitCost {
+                bytes: std::mem::size_of::<Value>().saturating_add(s.len()),
+                logical_bytes: 0,
+                nodes: 1,
+                depth: 1,
+            }
+        }
+        Value::Bytes(b) => crate::ValueVisitCost {
+            bytes: std::mem::size_of::<Value>(),
+            logical_bytes: b.len(),
+            nodes: 1,
+            depth: 1,
+        },
+        _ => crate::ValueVisitCost {
+            bytes: std::mem::size_of::<Value>(),
+            logical_bytes: 0,
+            nodes: 1,
+            depth: 1,
+        },
+    }
+}
+
+/// 零克隆预检受控集合子项总成本（与 `controlled_value::preflight_children` 字节级等价）。
+fn preflight_vm_children(
+    children: impl Iterator<Item = crate::ValueVisitCost>,
+    root_bytes: usize,
+) -> Result<crate::ValueVisitCost, String> {
+    let limits = crate::ValueVisitLimits::default();
+    let mut cost = crate::ValueVisitCost {
+        bytes: root_bytes,
+        nodes: 1,
+        depth: 1,
+        logical_bytes: 0,
+    };
+    for child in children {
+        cost.logical_bytes = cost
+            .logical_bytes
+            .checked_add(child.logical_bytes)
+            .filter(|n| *n <= 16 * 1024 * 1024)
+            .ok_or("composite Bytes logical budget exceeded")?;
+        cost.bytes = cost
+            .bytes
+            .checked_add(child.bytes)
+            .ok_or("composite bytes overflow")?;
+        cost.nodes = cost
+            .nodes
+            .checked_add(child.nodes)
+            .ok_or("composite nodes overflow")?;
+        cost.depth = cost.depth.max(
+            child
+                .depth
+                .checked_add(1)
+                .ok_or("composite depth overflow")?,
+        );
+        if cost.bytes > limits.bytes || cost.nodes > limits.nodes || cost.depth > limits.depth {
+            return Err("composite construction budget exceeded".into());
+        }
+    }
+    Ok(cost)
 }
 
 fn sample_timeline_track(

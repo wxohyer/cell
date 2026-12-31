@@ -51,7 +51,9 @@ impl InputNumber {
         self.field_drag_enabled()
             && matches!(
                 self.gesture,
-                GestureState::PressedField { origin } if (position.x - origin.x).abs() >= 3.0
+                GestureState::PressedField { origin }
+                    if (position.x - origin.x).abs()
+                        >= crate::widgets::gesture::current_gesture_config().drag_threshold
             )
     }
 
@@ -451,7 +453,8 @@ impl InputNumber {
             // 单击仍定位文本光标，横移达到一个完整步长才开始调值。
             if let GestureState::PressedField { origin } = self.gesture
                 && self.field_drag_enabled()
-                && (pointer.position.x - origin.x).abs() >= 3.0
+                && (pointer.position.x - origin.x).abs()
+                    >= crate::widgets::gesture::current_gesture_config().drag_threshold
             {
                 result = self.commit_edit_buffer().unwrap_or(result);
                 self.gesture = GestureState::ScrubbingField {
@@ -631,11 +634,13 @@ impl InputNumber {
             self.advance_motion(*delta_seconds, ctx.motion_theme());
             return;
         }
-        let cancelled = matches!(&event.kind,crate::UiEventKind::Pointer(p) if p.kind==crate::PointerEventKind::Cancel)
-            || matches!(&event.kind,crate::UiEventKind::Key(k) if k.key==crate::UiKey::Escape)
-            || matches!(&event.kind,crate::UiEventKind::Focus(f) if f.kind==crate::UiFocusEventKind::Out&&!ctx.is_window_focused());
-        if cancelled {
+        if ctx.cancels_edit(event) {
             let had_edit = self.edit.edit_session;
+            if matches!(event.kind, crate::UiEventKind::Focus(_)) {
+                self.edit.focused = false;
+                self.edit.focus_visible = false;
+                self.model.dirty = true;
+            }
             if had_edit {
                 self.model.value = self.edit.edit_session_value;
             }
@@ -818,7 +823,11 @@ impl InputNumber {
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
-        if target != self.id || !self.model.enabled || self.model.read_only {
+        if target != self.id
+            || !self.model.enabled
+            || self.model.read_only
+            || self.gesture.is_dragging()
+        {
             return None;
         }
         let crate::SemanticsAction::SetValue(text) = action else {
@@ -850,6 +859,10 @@ impl InputNumber {
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let mut interaction = interaction;
+        // 步进按钮与字段拖动独占当前编辑；按键不能提前确认指针草稿。
+        if self.gesture.is_dragging() {
+            interaction.text_edit = None;
+        }
         let field_drag_begin = interaction
             .pointer
             .is_some_and(|p| self.starts_field_drag(p.position));
@@ -881,9 +894,6 @@ impl InputNumber {
         if begin {
             self.edit.edit_session = true;
             self.edit.edit_session_value = self.model.value;
-        }
-        if self.gesture.is_field_scrubbing() {
-            interaction.text_edit = None;
         }
         let confirm = self.edit.edit_session
             && (interaction.pointer.is_some_and(|p| p.released)

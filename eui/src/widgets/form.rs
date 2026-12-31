@@ -3,16 +3,21 @@
 //! 负责统一标签对齐（水平/垂直）、必填星号、辅助说明与校验错误文案展示，
 //! 并提供 `validate_with` / `set_error` / `clear_errors` API；不包含业务提交或作品事务逻辑。
 
+use std::sync::{Arc, RwLock};
+
 use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
 use super::widget::{
-    BoundedSemanticsWidget, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetPolicy,
+    BoundedSemanticsWidget, EventContext, PointerButton, PointerEventKind, SemanticsRole,
+    UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetPolicy,
     WidgetRef, WidgetSemantics, WidgetSurface,
 };
 use crate::{
+    geometry::rect_contains,
     layout::{LayoutSupport, MeasureInput},
     renderer::Renderer,
+    semantics::FieldLabel,
     style::Theme,
 };
 
@@ -74,18 +79,46 @@ pub struct FormItem {
     pub error: Option<String>,
     pub child: WidgetRef,
     row_bounds: Rect,
+    label_bounds: Rect,
+    label_caption: Arc<RwLock<String>>,
+    dirty: bool,
+    touched: bool,
 }
 
 impl FormItem {
     pub fn new(key: impl Into<String>, label: impl Into<String>, child: WidgetRef) -> Self {
+        let label = label.into();
+        let label_caption = Arc::new(RwLock::new(label.clone()));
         Self {
             key: key.into(),
-            label: label.into(),
+            label,
             required: false,
             help: None,
             error: None,
             child,
             row_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            label_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            label_caption,
+            dirty: false,
+            touched: false,
+        }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn is_touched(&self) -> bool {
+        self.touched
+    }
+
+    fn sync_label_caption(&self) {
+        let mut caption = self
+            .label_caption
+            .write()
+            .unwrap_or_else(|err| err.into_inner());
+        if *caption != self.label {
+            caption.clone_from(&self.label);
         }
     }
 
@@ -175,7 +208,11 @@ impl Form {
         }
     }
 
-    pub fn push_item(&mut self, item: FormItem) {
+    pub fn push_item(&mut self, mut item: FormItem) {
+        item.sync_label_caption();
+        let _ = item
+            .child
+            .set_field_label(FieldLabel::new(&item.label_caption));
         self.items.push(item);
         self.dirty = true;
         self.layout_dirty = true;
@@ -236,6 +273,94 @@ impl Form {
         self.items
             .iter()
             .any(|item| item.error.as_deref().is_some_and(|s| !s.is_empty()))
+    }
+
+    /// 是否有任一字段被标记为已修改（Dirty）。
+    pub fn is_dirty(&self) -> bool {
+        self.items.iter().any(|item| item.dirty)
+    }
+
+    /// 是否有任一字段被访问过（Touched）。
+    pub fn is_touched(&self) -> bool {
+        self.items.iter().any(|item| item.touched)
+    }
+
+    /// 设置指定字段的 Dirty 状态；字段不存在返回 `false`。
+    pub fn set_dirty(&mut self, key: &str, dirty: bool) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
+            return false;
+        };
+        item.dirty = dirty;
+        true
+    }
+
+    /// 设置指定字段的 Touched 状态；字段不存在返回 `false`。
+    pub fn set_touched(&mut self, key: &str, touched: bool) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
+            return false;
+        };
+        item.touched = touched;
+        true
+    }
+
+    /// 返回所有处于 Dirty 状态的字段 key。
+    pub fn dirty_keys(&self) -> Vec<&str> {
+        self.items
+            .iter()
+            .filter(|item| item.dirty)
+            .map(|item| item.key.as_str())
+            .collect()
+    }
+
+    /// 返回所有处于 Touched 状态的字段 key。
+    pub fn touched_keys(&self) -> Vec<&str> {
+        self.items
+            .iter()
+            .filter(|item| item.touched)
+            .map(|item| item.key.as_str())
+            .collect()
+    }
+
+    /// 重置表单所有字段的错误、Dirty 与 Touched 状态（不修改子控件自身值）。
+    pub fn reset_state(&mut self) {
+        let mut changed = false;
+        for item in &mut self.items {
+            if item.error.take().is_some() {
+                changed = true;
+            }
+            item.dirty = false;
+            item.touched = false;
+        }
+        if changed {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    /// 重置表单状态，并逐项回调调用方以恢复子控件初始值。
+    pub fn reset_with(&mut self, mut reset_child: impl FnMut(&str, &mut dyn Widget)) {
+        self.reset_state();
+        for item in &mut self.items {
+            reset_child(&item.key, item.child.as_mut());
+        }
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+
+    /// 返回第一个存在非空错误信息的字段 key。
+    pub fn first_error_key(&self) -> Option<&str> {
+        self.items
+            .iter()
+            .find(|item| item.error.as_deref().is_some_and(|s| !s.is_empty()))
+            .map(|item| item.key.as_str())
+    }
+
+    /// 返回第一个存在非空错误信息的字段控件 ID，供调用方聚焦或滚动定位。
+    pub fn first_error_widget(&self) -> Option<WidgetId> {
+        self.items
+            .iter()
+            .find(|item| item.error.as_deref().is_some_and(|s| !s.is_empty()))
+            .map(|item| item.child.id())
     }
 
     /// 使用调用方提供的纯校验函数逐项校验；全部通过返回 `true`。
@@ -333,8 +458,13 @@ impl Form {
             match self.layout_mode {
                 FormLayout::Vertical => {
                     let child_y = if item.label.is_empty() {
+                        item.label_bounds = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
                         y
                     } else {
+                        item.label_bounds = Rect::from_min_max(
+                            Vec2::new(inner_x, y),
+                            Vec2::new(inner_x + inner_w, y + label_line_h),
+                        );
                         y + label_line_h + self.style.label_gap
                     };
                     item.child
@@ -346,11 +476,20 @@ impl Form {
                     let control_x = inner_x + label_col.min(inner_w);
                     let control_w = (inner_w - label_col).max(0.0);
                     let control_h = child_pref.y.max(label_line_h);
+                    item.label_bounds = if item.label.is_empty() {
+                        Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+                    } else {
+                        Rect::from_min_max(
+                            Vec2::new(inner_x, y),
+                            Vec2::new((inner_x + self.style.label_width).min(inner_x + inner_w), y + control_h),
+                        )
+                    };
                     item.child
                         .layout(Vec2::new(control_x, y), Vec2::new(control_w, child_pref.y));
                     y += control_h + feedback_h;
                 }
             }
+            item.sync_label_caption();
             item.row_bounds = Rect::from_min_max(
                 Vec2::new(inner_x, row_start_y),
                 Vec2::new(inner_x + inner_w, y),
@@ -368,6 +507,41 @@ impl Default for Form {
 impl Widget for Form {
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Bubble {
+            if let UiEventKind::Focus(focus) = &event.kind
+                && focus.kind == crate::UiFocusEventKind::Out
+            {
+                let target = event.target;
+                for item in &mut self.items {
+                    if item.child.id() == target {
+                        item.touched = true;
+                        break;
+                    }
+                }
+            }
+            return;
+        }
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.button == PointerButton::Primary
+            && pointer.kind == PointerEventKind::Down
+        {
+            for item in &self.items {
+                if !item.label.is_empty()
+                    && rect_contains(item.label_bounds, pointer.position)
+                    && !rect_contains(item.child.bounds(), pointer.position)
+                {
+                    ctx.request_focus_for(item.child.id());
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -580,7 +754,25 @@ impl WidgetSurface for Form {
 
 impl BoundedSemanticsWidget for Form {
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group)
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        let first_error = self
+            .first_error_key()
+            .and_then(|key| self.item(key))
+            .and_then(|item| item.error.as_deref());
+        let error_message = budget.copy_optional_text(first_error)?;
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Group,
+            invalid: error_message.is_some(),
+            error_message,
+            ..WidgetSemantics::default()
+        })
     }
 }
 
@@ -656,5 +848,115 @@ mod tests {
         ui.runtime_mut().update(Vec2::new(400.0, 200.0));
         assert!(ui.runtime().widget_by_test_id("login").is_some());
         assert!(ui.runtime().widget_by_test_id("login_user").is_some());
+    }
+
+    #[test]
+    fn form_label_click_focuses_child_and_first_error_locates_invalid_field() {
+        let mut form = Form::with_layout(FormLayout::Horizontal);
+        form.set_label_width(96.0);
+        let user = TextInput::new();
+        let user_id = user.id();
+        let email = TextInput::new();
+        let email_id = email.id();
+        form.push_item(FormItem::new("user", "用户名", Box::new(user)));
+        form.push_item(FormItem::new("email", "邮箱", Box::new(email)).with_required(true));
+        let form_id = form.id();
+
+        let mut runtime = crate::UiRuntime::new(UiScene::new(form));
+        runtime.update(Vec2::new(480.0, 240.0));
+
+        // Semantics association exposes the FormItem label as the child's accessible name.
+        let tree = runtime.scene().semantics_tree().unwrap();
+        assert_eq!(
+            tree.find(user_id).unwrap().semantics.label.as_deref(),
+            Some("用户名")
+        );
+        assert_eq!(
+            tree.find(email_id).unwrap().semantics.label.as_deref(),
+            Some("邮箱")
+        );
+
+        // Clicking the label transfers focus to the corresponding field.
+        let label_point = runtime
+            .scene()
+            .with_widget(form_id, |w| {
+                let f = w.as_any().downcast_ref::<Form>().unwrap();
+                let b = f.item("email").unwrap().label_bounds;
+                (b.min + b.max) * 0.5
+            })
+            .unwrap();
+        runtime.pointer_moved(label_point);
+        runtime.pointer_pressed();
+        runtime.pointer_released();
+        runtime.update(Vec2::new(480.0, 240.0));
+        assert_eq!(runtime.scene().focused_widget(), Some(email_id));
+
+        // First error helpers point to the first invalid field and semantics exposes invalid/error_message.
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(form_id, |w| {
+                let f = w.as_any_mut().downcast_mut::<Form>().unwrap();
+                assert_eq!(f.first_error_key(), None);
+                assert_eq!(f.first_error_widget(), None);
+                assert!(!f.semantics().invalid);
+                f.set_error("email", Some("邮箱必填".into()));
+                assert_eq!(f.first_error_key(), Some("email"));
+                assert_eq!(f.first_error_widget(), Some(email_id));
+                let sem = f.semantics();
+                assert!(sem.invalid);
+                assert_eq!(sem.error_message.as_deref(), Some("邮箱必填"));
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn form_tracks_dirty_touched_and_resets_state_and_children() {
+        let mut form = Form::with_layout(FormLayout::Horizontal);
+        let mut user = TextInput::new();
+        user.set_text("initial");
+        let user_id = user.id();
+        let email = TextInput::new();
+        let email_id = email.id();
+        form.push_item(FormItem::new("user", "用户名", Box::new(user)));
+        form.push_item(FormItem::new("email", "邮箱", Box::new(email)));
+        let form_id = form.id();
+
+        let mut runtime = crate::UiRuntime::new(UiScene::new(form));
+        runtime.update(Vec2::new(480.0, 240.0));
+
+        // Visiting user and moving focus to email automatically marks user as touched.
+        runtime.focus_widget(user_id);
+        runtime.update(Vec2::new(480.0, 240.0));
+        runtime.focus_widget(email_id);
+        runtime.update(Vec2::new(480.0, 240.0));
+
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(form_id, |w| {
+                let f = w.as_any_mut().downcast_mut::<Form>().unwrap();
+                assert!(f.is_touched());
+                assert_eq!(f.touched_keys(), vec!["user"]);
+                assert!(!f.is_dirty());
+                assert!(f.set_dirty("user", true));
+                assert!(f.is_dirty());
+                assert_eq!(f.dirty_keys(), vec!["user"]);
+                f.set_error("user", Some("invalid".into()));
+                f.reset_with(|key, child| {
+                    if key == "user" {
+                        child
+                            .as_any_mut()
+                            .downcast_mut::<TextInput>()
+                            .unwrap()
+                            .set_text("initial");
+                    }
+                });
+                assert!(!f.is_dirty());
+                assert!(!f.is_touched());
+                assert!(!f.has_errors());
+                assert!(f.dirty_keys().is_empty());
+                assert!(f.touched_keys().is_empty());
+                assert!(!f.semantics().invalid);
+            })
+            .unwrap();
     }
 }

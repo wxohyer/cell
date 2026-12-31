@@ -112,7 +112,7 @@ fn composed_color_fields_preserve_every_glyph_inside_real_shader_clips() {
     let mut evidence = Vec::new();
     let mut checks = 0;
     for (font_name, mut font) in fonts {
-        for dpi in [1., 1.25, 1.5, 2.] {
+        for dpi in [1., 1.25, 1.5, 1.75, 2., 2.5, 3.] {
             font.set_scale_factor(dpi);
             for inline in [false, true] {
                 for light in [false, true] {
@@ -277,7 +277,7 @@ fn runtime_font_scope_keeps_maximum_color_field_ink_visible() {
     let mut checks = 0;
     for (font_name, atlas) in fonts {
         let shared = Rc::new(RefCell::new(atlas));
-        for dpi in [1., 1.25, 1.5, 2.] {
+        for dpi in [1., 1.25, 1.5, 1.75, 2., 2.5, 3.] {
             shared.borrow_mut().set_scale_factor(dpi);
             for inline in [false, true] {
                 for light in [false, true] {

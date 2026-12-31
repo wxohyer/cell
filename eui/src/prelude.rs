@@ -7,8 +7,8 @@
 pub use crate::declarative::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
     DeclarativeImageResource, DeclarativeUi, DeclarativeUiResources, ResolvedStyle, StyleSheet,
-    UiBinding, UiDocument, UiElement, UiValue, WidgetChildPolicy, WidgetDescriptor,
-    WidgetFactoryRegistry,
+    PropertyKind, UiBinding, UiDocument, UiElement, UiValue, WidgetChildPolicy,
+    WidgetDescriptor, WidgetFactoryRegistry, WidgetPropertyMeta,
 };
 pub use crate::font::{
     FontFamily, FontFamilyList, FontManager, FontRequest, FontResolutionStatus, FontRole,

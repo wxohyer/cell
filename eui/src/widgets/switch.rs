@@ -91,7 +91,6 @@ pub struct Switch {
     interaction: PressableState,
     space_pressed: bool,
     enter_pressed: bool,
-    key_repeat: bool,
     interaction_motion: InteractionMotion,
     selection_motion: SelectionPositionMotion,
     spinner_phase: f32,
@@ -142,7 +141,6 @@ impl Switch {
             interaction: PressableState::default(),
             space_pressed: false,
             enter_pressed: false,
-            key_repeat: false,
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionPositionMotion::default(),
             spinner_phase: 0.,
@@ -578,22 +576,7 @@ impl Widget for Switch {
             }
             return;
         }
-        if let UiEventKind::KeyState {
-            key,
-            pressed: true,
-            repeat,
-            ..
-        } = &event.kind
-            && matches!(key, input::UiInputKey::Enter | input::UiInputKey::Space)
-        {
-            self.key_repeat = *repeat;
-            return;
-        }
-        let key_repeat = if matches!(event.kind, UiEventKind::Key(_)) {
-            std::mem::take(&mut self.key_repeat)
-        } else {
-            false
-        };
+        let key_repeat = self.interaction.activation_repeat(event);
         if let UiEventKind::Pointer(pointer) = &event.kind {
             if pointer.button != super::PointerButton::Primary {
                 return;

@@ -16,7 +16,8 @@ impl TimePicker {
         input.set_submit_on_blur(false);
         input.set_max_length(Some(256));
         input.set_allow_clear(true);
-        input.set_placeholder("请选择时间");
+        let placeholder = crate::locale::current_text(crate::UiTextKey::TimePlaceholder);
+        input.set_placeholder(placeholder.clone());
         input.set_suffix_icon(Some(crate::IconRef::from_static("cell/widgets/clock")));
         let mut result = Self {
             id: Uuid::new_v4(),
@@ -28,7 +29,7 @@ impl TimePicker {
             format: "HH:mm:ss".into(),
             parsed_format: TimeFormat::parse("HH:mm:ss").expect("default format"),
             explicit_format: false,
-            placeholder: "请选择时间".into(),
+            placeholder,
             hour_step: 1,
             minute_step: 1,
             second_step: 1,

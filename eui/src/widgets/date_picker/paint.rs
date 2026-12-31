@@ -42,6 +42,7 @@ pub(crate) fn render_date_picker_popup(picker: &DatePicker, renderer: &mut Rende
         picker.style.icon_color,
         picker.style.font_size,
     );
+    let locale = crate::locale::current_locale();
     if picker.panel_mode == DatePanelMode::Year {
         let decade = picker.panel_year / 10 * 10;
         draw_centered(
@@ -59,14 +60,19 @@ pub(crate) fn render_date_picker_popup(picker: &DatePicker, renderer: &mut Rende
         draw_centered(
             renderer,
             picker.year_title_bounds,
-            &format!("{}年", picker.panel_year),
+            &format!(
+                "{}{}",
+                picker.panel_year,
+                locale.text(crate::UiTextKey::DateYearSuffix)
+            ),
             picker.style.text_color,
             picker.style.header_font_size,
         );
+        let month_label = locale.months()[usize::from(picker.panel_month.clamp(1, 12) - 1)].as_ref();
         draw_centered(
             renderer,
             picker.month_title_bounds,
-            &format!("{}月", picker.panel_month),
+            month_label,
             picker.style.text_color,
             picker.style.header_font_size,
         );
@@ -89,7 +95,7 @@ pub(crate) fn render_date_picker_popup(picker: &DatePicker, renderer: &mut Rende
                 );
             }
             let label = if picker.panel_mode == DatePanelMode::Month {
-                format!("{}月", index + 1)
+                locale.months()[index].to_string()
             } else {
                 picker
                     .cell_year(index)
@@ -113,10 +119,10 @@ pub(crate) fn render_date_picker_popup(picker: &DatePicker, renderer: &mut Rende
     }
     let grid = picker.grid_bounds();
     let weekday_y = grid.min.y - picker.style.weekday_height;
-    for (column, label) in ["一", "二", "三", "四", "五", "六", "日"]
-        .iter()
-        .enumerate()
-    {
+    let weekdays = locale.weekdays_short();
+    // 日历网格以周一为首列，locale.weekdays_short() 以周日为索引 0。
+    for (column, day_index) in [1usize, 2, 3, 4, 5, 6, 0].iter().enumerate() {
+        let label = weekdays[*day_index].as_ref();
         let rect = Rect::from_min_max(
             Vec2::new(grid.min.x + column as f32 * picker.cell_width(), weekday_y),
             Vec2::new(
@@ -212,7 +218,7 @@ fn render_footer(picker: &DatePicker, renderer: &mut Renderer) {
         draw_centered(
             renderer,
             picker.today_bounds,
-            "今天",
+            &crate::locale::current_text(crate::UiTextKey::DateToday),
             if picker.date_is_enabled(DateValue::today()) {
                 picker.style.accent_color
             } else {
@@ -245,7 +251,7 @@ fn render_footer(picker: &DatePicker, renderer: &mut Renderer) {
         draw_centered(
             renderer,
             rect,
-            "确定",
+            &crate::locale::current_text(crate::UiTextKey::CommonOk),
             if enabled {
                 picker.style.selected_text_color
             } else {

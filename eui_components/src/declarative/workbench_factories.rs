@@ -102,6 +102,7 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         "editor-min-width",
         "editor-min-height",
         "splitter-size",
+        "splitter-style",
         "splitter-hit-extend",
         "splitter-collapse-threshold",
         "region-border-width",

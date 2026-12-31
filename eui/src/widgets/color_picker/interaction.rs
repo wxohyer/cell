@@ -202,7 +202,7 @@ impl ColorPicker {
                         let part = part.expect("matched interactive color part");
                         self.begin_edit();
                         self.active_part = part;
-                        self.gesture = GestureState::Dragging(part);
+                        self.gesture = GestureState::Dragging(part, pointer.position);
                         if let Some(color) = self.apply_pointer(part, pointer.position) {
                             return ColorPickerEvent::Changed { color, part };
                         }
@@ -226,7 +226,7 @@ impl ColorPicker {
                             pointer.position.x,
                         )) {
                             let part = ColorPickerPart::Stop(self.model.active_stop);
-                            self.gesture = GestureState::Dragging(part);
+                            self.gesture = GestureState::Dragging(part, pointer.position);
                             self.active_part = part;
                             return ColorPickerEvent::Changed {
                                 color: self.color(),
@@ -238,7 +238,7 @@ impl ColorPicker {
                         self.begin_edit();
                         self.set_active_stop(index);
                         let part = ColorPickerPart::Stop(index);
-                        self.gesture = GestureState::Dragging(part);
+                        self.gesture = GestureState::Dragging(part, pointer.position);
                         self.active_part = part;
                         return ColorPickerEvent::Changed {
                             color: self.color(),
@@ -291,13 +291,20 @@ impl ColorPicker {
                 }
             }
         }
-        let before_drag = self.model.picker_value.clone();
-        if pointer.pressed
-            && let Some(part) = self.gesture.dragging_part()
-            && let Some(color) = self.apply_pointer(part, pointer.position)
-            && before_drag != self.model.picker_value
+        // Up 可能携带最后一段位移；未移动时不要将色标吸到手柄的按下位置。
+        if (pointer.pressed || just_released)
+            && let GestureState::Dragging(part, last) = self.gesture
+            && (last.x != pointer.position.x
+                || (part == ColorPickerPart::Palette && last.y != pointer.position.y))
         {
-            return ColorPickerEvent::Changed { color, part };
+            self.gesture = GestureState::Dragging(part, pointer.position);
+            let before_drag = self.model.picker_value.clone();
+            if let Some(color) = self.apply_pointer(part, pointer.position)
+                && !just_released
+                && before_drag != self.model.picker_value
+            {
+                return ColorPickerEvent::Changed { color, part };
+            }
         }
         if just_released && self.gesture.dragging_part().is_some() {
             self.gesture = GestureState::Idle;
@@ -334,10 +341,7 @@ impl ColorPicker {
                 self.model.dirty = true;
             }
         }
-        let cancel = matches!(&event.kind,E::Pointer(p)if p.kind==P::Cancel)
-            || matches!(&event.kind,E::Key(k)if k.key==crate::UiKey::Escape)
-            || matches!(&event.kind,E::Focus(f)if f.kind==crate::UiFocusEventKind::Out&&!ctx.is_window_focused());
-        if cancel && ctx.phase() != Phase::Bubble {
+        if ctx.cancels_edit(event) && ctx.phase() != Phase::Bubble {
             let update = self.cancel_edit();
             ctx.apply_widget_update(update);
             ctx.release_pointer();
@@ -544,6 +548,10 @@ impl ColorPicker {
             ColorPickerEvent::Cleared => update.actions.push(
                 UiAction::new(self.id, UiActionKind::Cleared)
                     .with_value(self.action_value(Some(UiColorSource::Clear))),
+            ),
+            ColorPickerEvent::Completed(_) if changed => update.actions.push(
+                UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(self.action_value(previous_drag.map(color_action_source))),
             ),
             ColorPickerEvent::Changed { part, .. } if changed => update.actions.push(
                 UiAction::new(self.id, UiActionKind::ValueChanged)

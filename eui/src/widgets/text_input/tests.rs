@@ -119,6 +119,65 @@ fn slot_multiline_measure_uses_known_width_for_auto_height() {
 }
 
 #[test]
+fn paste_filters_before_replacing_selection_or_recording_undo() {
+    for (multiline, pasted, expected) in [
+        (false, "\r\n", "abc"),
+        (false, "\u{2028}\u{2029}", "abc"),
+        (false, "x\r\ny", "xy"),
+        (true, "\n", "\n"),
+    ] {
+        let mut input = TextInput::new();
+        input.set_multiline(multiline);
+        input.set_text("abc");
+        input.select_all();
+        let target = crate::ClipboardTarget {
+            widget: input.id(),
+            edit_revision: input.edit.edit_revision,
+            focus_generation: 0,
+        };
+        let update = input
+            .apply_clipboard_edit(&crate::ClipboardEdit {
+                target,
+                operation: crate::ClipboardOperation::Paste,
+                text: Some(pasted.into()),
+            })
+            .unwrap();
+        assert_eq!(input.text(), expected);
+        let changed = expected != "abc";
+        assert_eq!(input.can_undo(), changed);
+        assert_eq!(update.actions.len(), usize::from(changed));
+        if !changed {
+            assert_eq!(input.selection_range(), Some(0..3));
+            assert_eq!(input.edit.edit_revision, target.edit_revision);
+        }
+    }
+}
+
+#[test]
+fn filtered_insert_is_not_a_delete_but_explicit_empty_value_clears() {
+    let mut input = TextInput::new();
+    input.set_text("abc");
+    input.select_all();
+    let event = input.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            insert: Some("\n".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert!(!event.changed);
+    assert_eq!(input.text(), "abc");
+    assert_eq!(input.selection_range(), Some(0..3));
+    assert!(!input.can_undo());
+    input
+        .perform_semantics_action(input.id(), &crate::SemanticsAction::SetValue(String::new()))
+        .unwrap();
+    assert_eq!(input.text(), "");
+    assert!(input.can_undo());
+}
+
+#[test]
 fn selected_text_is_replaced_by_insert() {
     let mut input = TextInput::new();
     input.set_text("中文 abc");
@@ -540,6 +599,46 @@ mod host_edit_tests {
             MotionTheme::default(),
         )
     }
+    #[test]
+    fn locking_edits_retires_ime_and_clipboard_but_only_disable_clears_selection() {
+        for disable in [false, true] {
+            let mut input = TextInput::new();
+            input.set_text("abc");
+            focused(
+                &mut input,
+                Some(TextEditState {
+                    preedit: Some("拼音".into()),
+                    preedit_cursor: Some((0, 6)),
+                    select_all: true,
+                    ..Default::default()
+                }),
+            );
+            assert!(input.has_pending_composition());
+            let pending = crate::ClipboardEdit {
+                target: crate::ClipboardTarget {
+                    widget: input.id(),
+                    edit_revision: input.clipboard_snapshot().unwrap().edit_revision,
+                    focus_generation: 0,
+                },
+                operation: crate::ClipboardOperation::Paste,
+                text: Some("late".into()),
+            };
+            if disable {
+                input.set_enabled(false);
+            } else {
+                input.set_read_only(true);
+            }
+            assert!(!input.has_pending_composition());
+            assert_eq!(input.edit.preedit_cursor, None);
+            assert_eq!(input.selection_range(), (!disable).then_some(0..3));
+            assert!(!input.clipboard_snapshot().unwrap().can_paste);
+            input.set_enabled(true);
+            input.set_read_only(false);
+            assert!(input.apply_clipboard_edit(&pending).is_none());
+            assert_eq!(input.text(), "abc");
+        }
+    }
+
     #[test]
     fn silent_write_clears_same_value_composition_and_retires_selection_clipboard_without_actions()
     {
@@ -1052,6 +1151,9 @@ mod clipboard_and_context_menu_tests {
             assert!(enabled_of("copy"));
             assert!(enabled_of("paste"));
             assert!(enabled_of("select_all"));
+            assert!(enabled_of("delete"));
+            assert!(!enabled_of("undo"));
+            assert!(!enabled_of("redo"));
         });
 
         // 只读模式：禁止剪切和粘贴，保留复制与全选
@@ -1077,6 +1179,9 @@ mod clipboard_and_context_menu_tests {
             assert!(!enabled_of("cut"));
             assert!(enabled_of("copy"));
             assert!(!enabled_of("paste"));
+            assert!(!enabled_of("delete"));
+            assert!(!enabled_of("undo"));
+            assert!(!enabled_of("redo"));
             assert!(enabled_of("select_all"));
         });
 
@@ -1104,8 +1209,71 @@ mod clipboard_and_context_menu_tests {
             assert!(!enabled_of("cut"));
             assert!(!enabled_of("copy"));
             assert!(enabled_of("paste"));
+            assert!(enabled_of("delete"));
             assert!(enabled_of("select_all"));
         });
+    }
+
+    #[test]
+    fn context_menu_delete_undo_and_redo_roundtrip_in_runtime() {
+        let mut input = TextInput::new();
+        input.set_text("hello cell");
+        input.select_all();
+        let id = input.id();
+        let mut runtime = UiRuntime::new(UiScene::new(input));
+        runtime.update(scene_size());
+
+        let click_menu = |runtime: &mut UiRuntime, key: &str| {
+            let mut collector = UiInputCollector::default();
+            right_click(&mut collector, Vec2::new(40.0, 16.0));
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+            let pos = menu_item_center(runtime, id, key);
+            let mut collector = UiInputCollector::default();
+            left_click(&mut collector, pos);
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+        };
+
+        click_menu(&mut runtime, "delete");
+        runtime.scene().with_widget(id, |w| {
+            assert_eq!(w.as_any().downcast_ref::<TextInput>().unwrap().text(), "");
+        });
+
+        click_menu(&mut runtime, "undo");
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            assert_eq!(input.text(), "hello cell");
+        });
+
+        click_menu(&mut runtime, "redo");
+        runtime.scene().with_widget(id, |w| {
+            assert_eq!(w.as_any().downcast_ref::<TextInput>().unwrap().text(), "");
+        });
+    }
+
+    #[test]
+    fn changing_read_only_retires_menu_with_stale_edit_permissions() {
+        let mut input = TextInput::new();
+        input.set_text("hello");
+        input.select_all();
+        let id = input.id();
+        let mut runtime = UiRuntime::new(UiScene::new(input));
+        runtime.update(scene_size());
+        let mut collector = UiInputCollector::default();
+        for read_only in [true, false] {
+            right_click(&mut collector, Vec2::new(40.0, 16.0));
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+            runtime
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    let input = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
+                    assert!(input.context_menu().unwrap().is_visible());
+                    input.set_read_only(read_only);
+                    assert!(!input.context_menu().unwrap().is_visible());
+                    assert_eq!(input.selection_range(), Some(0..5));
+                })
+                .unwrap();
+            runtime.update(scene_size());
+        }
     }
 
     #[test]

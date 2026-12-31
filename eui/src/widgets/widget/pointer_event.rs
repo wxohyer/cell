@@ -15,6 +15,10 @@ pub enum PointerEventKind {
     Cancel,
 }
 
+pub use input::{
+    UiPointerId as PointerId, UiPointerMeta as PointerMeta, UiPointerSource as PointerSource,
+};
+
 /// 平台无关的指针按钮分类。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerButton {
@@ -22,6 +26,8 @@ pub enum PointerButton {
     Primary,
     Secondary,
     Middle,
+    Back,
+    Forward,
 }
 
 /// 指针事件负载，描述鼠标或触摸的细节。

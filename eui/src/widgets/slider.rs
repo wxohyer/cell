@@ -88,12 +88,12 @@ pub struct Slider {
     last_axis: f32,
     drag_origin: f32,
     default_value: Option<f32>,
-    last_click_at: Option<web_time::Instant>,
-    last_click_pos: Vec2,
+    click_tracker: super::gesture::MultiClickTracker,
     drag_alt_fine: bool,
     fine_anchor: Option<(f32, f32)>,
     baseline: [f32; 2],
     keyboard_key: Option<crate::UiKey>,
+    repeated_key: Option<crate::UiKey>,
     hovered: bool,
     focus_visible: bool,
     motion: InteractionMotion,
@@ -283,4 +283,3 @@ impl SliderHandleShape {
         }
     }
 }
-

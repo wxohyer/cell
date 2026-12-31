@@ -300,6 +300,7 @@ pub(super) fn builtin_descriptor(
         .iter()
         .map(|value| (*value).to_owned())
         .collect(),
+        property_meta: Vec::new(),
         actions: actions.to_vec(),
         child_policy,
         builtin: true,

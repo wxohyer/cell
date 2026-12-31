@@ -383,6 +383,7 @@ fn custom_descriptor_preserves_editor_contract() {
         binding_properties: vec![BindingProperty::Text],
         properties: vec!["title".into(), "price".into()],
         style_properties: vec!["background".into()],
+        property_meta: Vec::new(),
         actions: vec![UiActionKind::Activated],
         child_policy: WidgetChildPolicy::OptionalSingle,
         builtin: true,

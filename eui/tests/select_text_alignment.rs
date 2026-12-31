@@ -100,7 +100,7 @@ fn selected_label_and_arrow_share_the_actual_field_vertical_center() {
     let mut failures = Vec::new();
     for (font_name, atlas) in fonts() {
         let shared = Rc::new(RefCell::new(atlas));
-        for dpi in [1., 1.25, 1.5, 2.] {
+        for dpi in [1., 1.25, 1.5, 1.75, 2., 2.5, 3.] {
             shared.borrow_mut().set_scale_factor(dpi);
             for light in [false, true] {
                 let theme = if light { Theme::light() } else { Theme::dark() };

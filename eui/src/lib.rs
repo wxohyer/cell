@@ -66,6 +66,9 @@ mod texture_state;
 pub use texture_state::TextureVersion;
 /// 布局系统与节点测量逻辑。
 pub mod layout;
+/// 通用国际化文案注册表与区域格式化元数据。
+pub mod locale;
+pub use locale::{UiLocale, UiLocaleRegistry, UiTextDirection, UiTextKey, current_locale, with_locale};
 /// 控件交互状态使用的统一缓动参数和进度通道。
 pub mod motion;
 /// 预导出模块，聚合常用类型。
@@ -80,6 +83,13 @@ mod surface;
 mod widget_api;
 /// 各种交互控件与复合组件。
 pub mod widgets;
+pub use widgets::gesture::{
+    GestureConfig, LongPressTracker, current_gesture_config, with_gesture_config,
+};
+pub use widgets::drag_drop::{
+    DragEvent, DragSession, DragSessionState, DropZoneVisualState, FileDropZone, FileDropZoneStyle,
+};
+pub use widgets::pagination::{Pagination, PaginationStyle};
 
 pub use cell_graphics::paint_image::ExternalImageId;
 pub use cell_graphics::post_process::{
@@ -92,8 +102,9 @@ pub use declarative::{
     LayoutChildTopology, LayoutDiagnostic, LayoutUnit, LayoutValidationReport, PreparedOutputTheme,
     ResolvedStyle, SlotFieldDescriptor, SlotFieldType, SlotParentKind, SourceElementKey,
     StyleSheet, UiBinding, UiDocument, UiElement, UiValue, ValidatedLayoutNode, ValidatedSlot,
-    WidgetAuthoringContract, WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy,
-    WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
+    PropertyKind, WidgetAuthoringContract, WidgetBindingAdapter, WidgetBuildContext,
+    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability,
+    WidgetLayoutDescriptor, WidgetPropertyMeta,
     validate_layout_document,
 };
 pub use export::{

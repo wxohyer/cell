@@ -418,6 +418,12 @@ impl Workbench {
         }
     }
 
+    /// Returns the instant at which a pending hovered splitter should highlight.
+    pub fn pending_splitter_hover_deadline(&self) -> Option<Instant> {
+        self.splitter_hover_started
+            .map(|(_, started)| started + self.splitter_hover_delay)
+    }
+
     /// Promotes a pending hovered splitter to highlighted once `splitter_hover_delay` elapses.
     pub fn advance_splitter_hover(&mut self, now: Instant) -> bool {
         let Some((kind, started)) = self.splitter_hover_started else {

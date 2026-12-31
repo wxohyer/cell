@@ -234,7 +234,12 @@ impl TextInput {
             self.cache_geometry(&base_layout, base_origin);
         }
         let translate = |rect: Rect| Rect::from_min_max(rect.min + origin, rect.max + origin);
-        renderer.push_clip(content);
+        let content_clip = super::super::text_helpers::snap_text_clip_x(
+            content,
+            self.geometry.field_bounds,
+            renderer.paint_device_scale(),
+        );
+        renderer.push_clip(content_clip);
         if visual_text.is_empty() {
             if let Some(placeholder) = self.model.placeholder.as_deref() {
                 let result = self.layout_text_at_field(renderer, placeholder, available_width);

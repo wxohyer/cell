@@ -757,3 +757,63 @@ fn splitter_explicit_style_survives_theme_and_stable_hover_is_paint_only() {
     pointer(&mut s, PointerEventKind::Move, p + Vec2::new(0., 1.), false);
     assert_eq!(s.invalidation(), WidgetInvalidation::Clean);
 }
+
+#[test]
+fn splitter_runtime_cancelled_keyboard_edit_ignores_auto_repeat() {
+    let (mut rt, mut input, id) = runtime(make(2));
+    rt.focus_widget(id);
+    rt.update(Vec2::new(600., 240.));
+    input.key_input(UiInputKey::ArrowRight, true, false);
+    input.key_input(UiInputKey::ArrowRight, true, true);
+    let held = step(&mut rt, &mut input);
+    assert_eq!(
+        held.actions
+            .iter()
+            .filter(|a| a.source == id && a.kind == UiActionKind::EditStarted)
+            .count(),
+        1
+    );
+    assert!(
+        rt.scene()
+            .with_widget(id, |w| w.as_any().downcast_ref::<Splitter>().unwrap().sizes()[0])
+            .unwrap()
+            > 300.
+    );
+    input.key_input(UiInputKey::Escape, true, false);
+    let cancelled = step(&mut rt, &mut input);
+    assert_eq!(
+        cancelled
+            .actions
+            .iter()
+            .filter(|a| a.source == id && a.kind == UiActionKind::EditCancelled)
+            .count(),
+        1
+    );
+    input.key_input(UiInputKey::Escape, false, false);
+    input.key_input(UiInputKey::ArrowRight, true, true);
+    input.key_input(UiInputKey::ArrowRight, false, false);
+    let late = step(&mut rt, &mut input);
+    assert!(!late.actions.iter().any(|a| a.source == id));
+    let sizes = rt
+        .scene()
+        .with_widget(id, |w| {
+            w.as_any()
+                .downcast_ref::<Splitter>()
+                .unwrap()
+                .sizes()
+                .to_vec()
+        })
+        .unwrap();
+    near(&sizes, &[300., 300.]);
+    input.key_input(UiInputKey::ArrowRight, true, false);
+    input.key_input(UiInputKey::ArrowRight, false, false);
+    let fresh = step(&mut rt, &mut input);
+    assert_eq!(
+        fresh
+            .actions
+            .iter()
+            .filter(|a| a.source == id && a.kind == UiActionKind::EditConfirmed)
+            .count(),
+        1
+    );
+}

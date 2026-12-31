@@ -445,6 +445,8 @@ pub struct TreeGrid {
     marker_mode: crate::ThemeMode,
     bounds: Rect,
     offset: f32,
+    h_offset: f32,
+    frozen_columns: usize,
     selected: Option<TreeGridRowId>,
     active: Option<TreeGridRowId>,
     sort: Option<(usize, TreeGridSortOrder)>,
@@ -489,6 +491,8 @@ impl TreeGrid {
             marker_mode: crate::ThemeMode::Dark,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             offset: 0.0,
+            h_offset: 0.0,
+            frozen_columns: 0,
             selected: None,
             active: None,
             sort: None,
@@ -743,20 +747,105 @@ impl TreeGrid {
         )
     }
 
-    pub(super) fn column_rects(&self, row: Rect) -> impl Iterator<Item = (usize, Rect)> + '_ {
+    /// 返回当前冻结在左侧的前导列数量。
+    pub fn frozen_columns(&self) -> usize {
+        self.frozen_columns.min(self.columns.len())
+    }
+
+    /// 设置冻结在左侧的前导列数量（自动钳制到 `0..=columns.len()`）。
+    pub fn set_frozen_columns(&mut self, count: usize) {
+        let clamped = count.min(self.columns.len());
+        if self.frozen_columns != clamped {
+            self.frozen_columns = clamped;
+            self.cancel_row_drag();
+            self.hover = None;
+            self.hovered_divider = None;
+            let max_h = self.max_horizontal_scroll_offset();
+            if self.h_offset > max_h {
+                self.h_offset = max_h;
+            }
+            self.request_paint();
+        }
+    }
+
+    /// 全部列宽之和（逻辑像素）。
+    pub fn total_column_width(&self) -> f32 {
+        self.columns.iter().map(|c| c.width).sum()
+    }
+
+    /// 当前冻结前导列的总宽度（逻辑像素）。
+    pub fn frozen_column_width(&self) -> f32 {
         self.columns
             .iter()
-            .enumerate()
-            .scan(row.min.x, move |left, (index, column)| {
-                if *left >= row.max.x {
-                    return None;
+            .take(self.frozen_columns())
+            .map(|c| c.width)
+            .sum()
+    }
+
+    /// 当前横向逻辑像素偏移。
+    pub fn horizontal_scroll_offset(&self) -> f32 {
+        self.h_offset
+    }
+
+    /// 当前视口的最大横向逻辑像素偏移。
+    pub fn max_horizontal_scroll_offset(&self) -> f32 {
+        (self.total_column_width() - self.row_viewport().width()).max(0.0)
+    }
+
+    /// 静默横向滚动并钳制到视口范围；非有限偏移忽略。仅偏移变化时标记重绘。
+    pub fn set_horizontal_scroll_offset(&mut self, offset: f32) -> bool {
+        if !offset.is_finite() {
+            return false;
+        }
+        let next = offset.clamp(0.0, self.max_horizontal_scroll_offset());
+        if next == self.h_offset {
+            return false;
+        }
+        self.cancel_row_drag();
+        self.h_offset = next;
+        self.hover = None;
+        self.hovered_divider = None;
+        self.request_paint();
+        true
+    }
+
+    pub(super) fn column_rects(&self, row: Rect) -> Vec<(usize, Rect)> {
+        let frozen = self.frozen_columns();
+        let mut rects = Vec::with_capacity(self.columns.len());
+        let mut frozen_right = row.min.x;
+        for (index, column) in self.columns.iter().enumerate().take(frozen) {
+            if frozen_right >= row.max.x {
+                break;
+            }
+            let right = (frozen_right + column.width).min(row.max.x);
+            rects.push((
+                index,
+                Rect::from_min_max(Vec2::new(frozen_right, row.min.y), Vec2::new(right, row.max.y)),
+            ));
+            frozen_right = right;
+        }
+        let mut left = frozen_right - self.h_offset;
+        for (index, column) in self.columns.iter().enumerate().skip(frozen) {
+            let right = left + column.width;
+            if right > frozen_right && left < row.max.x {
+                let clipped_left = left.max(frozen_right);
+                let clipped_right = right.min(row.max.x);
+                if clipped_right > clipped_left {
+                    rects.push((
+                        index,
+                        Rect::from_min_max(
+                            Vec2::new(clipped_left, row.min.y),
+                            Vec2::new(clipped_right, row.max.y),
+                        ),
+                    ));
                 }
-                let right = (*left + column.width).min(row.max.x);
-                let rect =
-                    Rect::from_min_max(Vec2::new(*left, row.min.y), Vec2::new(right, row.max.y));
-                *left = right;
-                Some((index, rect))
-            })
+            }
+            left = right;
+            if left >= row.max.x {
+                break;
+            }
+        }
+        rects
     }
 
     /// 表头下方的滚动体，含滚动条占用的区域。
@@ -1165,13 +1254,20 @@ impl WidgetSurface for TreeGrid {
     }
 
     fn accepts_wheel_input(&self) -> bool {
-        self.inline.is_none() && self.enabled && (self.focused || self.max_scroll_offset() > 0.0)
+        self.inline.is_none()
+            && self.enabled
+            && (self.focused
+                || self.max_scroll_offset() > 0.0
+                || self.max_horizontal_scroll_offset() > 0.0)
     }
 
     fn handle_scroll(&mut self, delta: Vec2) -> bool {
-        self.inline.is_none()
-            && self.enabled
-            && delta.y.is_finite()
-            && self.set_scroll_offset(self.offset + delta.y)
+        if self.inline.is_some() || !self.enabled {
+            return false;
+        }
+        let v_scrolled = delta.y.is_finite() && self.set_scroll_offset(self.offset + delta.y);
+        let h_scrolled =
+            delta.x.is_finite() && self.set_horizontal_scroll_offset(self.h_offset + delta.x);
+        v_scrolled || h_scrolled
     }
 }

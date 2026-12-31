@@ -221,7 +221,7 @@ impl ImageViewportGestureAction {
             Some(PointerButton::Primary) => GESTURE_PRIMARY,
             Some(PointerButton::Secondary) => GESTURE_SECONDARY,
             Some(PointerButton::Middle) => GESTURE_MIDDLE,
-            None => GESTURE_HOVER,
+            Some(PointerButton::Back | PointerButton::Forward) | None => GESTURE_HOVER,
         };
         UiAction::new(viewport, kind).with_value(UiActionValue::Property {
             key: key.into(),

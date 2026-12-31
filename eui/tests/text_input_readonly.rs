@@ -2,6 +2,39 @@ use eui::*;
 use math::Vec2;
 
 #[test]
+fn editability_changes_break_typing_groups_without_discarding_history() {
+    for disable in [false, true] {
+        let mut input = TextInput::new();
+        let insert = |input: &mut TextInput, text: &str| {
+            input.update_interaction(EventState {
+                focus: true,
+                text_edit: Some(TextEditState {
+                    insert: Some(text.into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        };
+        insert(&mut input, "a");
+        if disable {
+            input.set_enabled(false);
+        } else {
+            input.set_read_only(true);
+        }
+        assert!(!input.undo());
+        assert_eq!(input.is_focused(), !disable);
+        input.set_enabled(true);
+        input.set_read_only(false);
+        insert(&mut input, "b");
+        assert_eq!(input.text(), "ab");
+        assert!(input.undo());
+        assert_eq!(input.text(), "a", "disable={disable}");
+        assert!(input.undo());
+        assert_eq!(input.text(), "");
+    }
+}
+
+#[test]
 fn readonly_navigation_and_copy_keep_text_intact() {
     let mut input = TextInput::new();
     input.set_text("a中b");

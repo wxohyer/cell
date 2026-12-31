@@ -198,7 +198,7 @@ impl DatePicker {
             min_date: None,
             max_date: None,
             format: "YYYY-MM-DD".to_string(),
-            placeholder: "请选择日期".to_string(),
+            placeholder: crate::locale::current_text(crate::UiTextKey::DatePlaceholder),
             allow_clear: true,
             show_today: true,
             enabled: true,

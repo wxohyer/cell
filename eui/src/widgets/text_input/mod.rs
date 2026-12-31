@@ -267,6 +267,7 @@ impl crate::widgets::widget::BoundedSemanticsWidget for TextInput {
         } else {
             Vec::new()
         };
+        let error_text = budget.copy_optional_text(self.model.error.as_deref())?;
         Ok(WidgetSemantics {
             role: SemanticsRole::TextInput,
             actions: if self.model.read_only {
@@ -284,7 +285,9 @@ impl crate::widgets::widget::BoundedSemanticsWidget for TextInput {
             text_runs,
             label: budget
                 .field_name(self.field_label.as_ref(), self.model.placeholder.as_deref())?,
-            description: budget.copy_optional_text(self.model.error.as_deref())?,
+            description: error_text.clone(),
+            invalid: error_text.as_deref().is_some_and(|s| !s.is_empty()),
+            error_message: error_text,
             value,
             sensitive: self.model.password,
             read_only: self.model.read_only,

@@ -300,7 +300,14 @@ impl InputNumber {
                 text_origin.x -= scroll;
             }
             self.cache_geometry(&display_value, &text_layout, text_origin, prefix_reusable);
-            renderer.push_clip(text_rect);
+            // 数字按物理像素吸附；裁剪边缘也向外对齐，避免分数列宽切掉首尾字形。
+            // 只借用字段内边距，不侵入步进按钮或前缀。
+            let text_clip = super::super::text_helpers::snap_text_clip_x(
+                text_rect,
+                self.geometry.field_bounds,
+                renderer.paint_device_scale(),
+            );
+            renderer.push_clip(text_clip);
             if self.edit.focused
                 && self.model.enabled
                 && let Some(range) = self.selection_range()

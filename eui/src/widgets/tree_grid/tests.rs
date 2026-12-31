@@ -970,3 +970,53 @@ fn clicking_header_column_toggles_sort_without_stealing_divider_drag() {
     );
     assert_eq!(grid(&ui).rows.visible, vec![0, 1]);
 }
+
+#[test]
+fn horizontal_scroll_and_frozen_columns_pin_leading_column_and_clip_scrolled_cells() {
+    use crate::widgets::widget::{Widget, WidgetSurface};
+    let mut tree = TreeGrid::new(vec![
+        TreeGridColumn::new("Name", 120.0),
+        TreeGridColumn::new("ColA", 140.0),
+        TreeGridColumn::new("ColB", 140.0),
+        TreeGridColumn::new("ColC", 140.0),
+    ]);
+    tree.set_rows(vec![TreeGridRow::new(id(1), ["root", "a", "b", "c"])])
+        .unwrap();
+    tree.set_frozen_columns(1);
+    tree.layout(Vec2::ZERO, Vec2::new(300.0, 180.0));
+
+    assert_eq!(tree.frozen_columns(), 1);
+    assert_eq!(tree.frozen_column_width(), 120.0);
+    assert_eq!(tree.total_column_width(), 540.0);
+    assert_eq!(tree.max_horizontal_scroll_offset(), 240.0);
+    assert!(!tree.set_horizontal_scroll_offset(f32::NAN));
+    assert!(tree.set_horizontal_scroll_offset(200.0));
+    assert_eq!(tree.horizontal_scroll_offset(), 200.0);
+
+    let rects = tree.column_rects(tree.row_viewport());
+    // Column 0 stays pinned at [0, 120].
+    assert_eq!(rects[0].0, 0);
+    assert_eq!(rects[0].1.min.x, 0.0);
+    assert_eq!(rects[0].1.max.x, 120.0);
+    // Column 1 is scrolled out completely; columns 2 and 3 occupy [120, 300].
+    assert!(rects.iter().all(|(col, _)| *col != 1));
+    assert!(rects.iter().any(|(col, r)| *col == 2 && r.min.x == 120.0 && r.max.x == 200.0));
+    assert!(rects.iter().any(|(col, r)| *col == 3 && r.min.x == 200.0 && r.max.x == 300.0));
+
+    // Wheel delta.x scrolls horizontally and clamps to max offset.
+    assert!(tree.handle_scroll(Vec2::new(100.0, 0.0)));
+    assert_eq!(tree.horizontal_scroll_offset(), 240.0);
+    // Header divider between frozen column 0 and non-adjacent column 2 cannot be resized.
+    let header_y = (tree.header_bounds().min.y + tree.header_bounds().max.y) * 0.5;
+    assert_eq!(tree.divider_hit(Vec2::new(120.0, header_y)), None);
+    // Divider between adjacent scrolled columns 2 and 3 remains resizable.
+    let col2_right = tree
+        .column_rects(tree.header_content_bounds())
+        .into_iter()
+        .find(|(col, _)| *col == 2)
+        .unwrap()
+        .1
+        .max
+        .x;
+    assert_eq!(tree.divider_hit(Vec2::new(col2_right, header_y)), Some((2, 3)));
+}

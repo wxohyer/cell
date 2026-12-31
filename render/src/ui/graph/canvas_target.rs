@@ -86,8 +86,11 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {
         vec2<f32>( 3.0, -1.0),
         vec2<f32>(-1.0,  3.0),
     );
-    // Place at wire-layer depth (0.62) so hardware Early-Z skips compositing under opaque nodes.
-    return vec4<f32>(pos[vid], 0.62, 1.0);
+    // Place at depth 0.49: behind all opaque nodes (0.25..=0.48) so hardware Early-Z still
+    // skips compositing under node cards, and strictly in front of all wire layers
+    // (error 0.50..0.54, selected 0.55..0.60, normal 0.62..0.78) so Sub-pass A core depth
+    // writes never self-cull selected/error wires during compositing.
+    return vec4<f32>(pos[vid], 0.49, 1.0);
 }
 
 @fragment

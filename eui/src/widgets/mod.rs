@@ -64,6 +64,7 @@ pub mod date_picker;
 #[cfg(feature = "descriptions")]
 pub mod descriptions;
 pub mod divider;
+pub mod drag_drop;
 pub mod drawer;
 pub mod dropdown;
 pub(crate) mod edit_context_menu;
@@ -72,6 +73,7 @@ pub mod external_image;
 pub mod focus;
 pub mod form;
 pub mod frame_container;
+pub(crate) mod gesture;
 pub mod icon;
 pub mod image;
 pub mod input_number;
@@ -88,6 +90,7 @@ pub mod menu;
 pub mod message;
 pub mod modal;
 pub mod overlay;
+pub mod pagination;
 pub mod popconfirm;
 pub mod popover;
 mod pressable;
@@ -167,6 +170,9 @@ pub use descriptions::{
     DescriptionsError, DescriptionsStyle,
 };
 pub use divider::{Divider, DividerOrientation, DividerStyle};
+pub use drag_drop::{
+    DragEvent, DragSession, DragSessionState, DropZoneVisualState, FileDropZone, FileDropZoneStyle,
+};
 pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle};
 pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
@@ -208,6 +214,7 @@ pub use overlay::{
     OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason, OverlayEntry, OverlayKind,
     OverlayLayer, OverlayManager, OverlayPointerPolicy,
 };
+pub use pagination::{Pagination, PaginationStyle};
 pub use popconfirm::{Popconfirm, PopconfirmStyle};
 pub use popover::{Popover, PopoverStyle};
 pub use progress_bar::{

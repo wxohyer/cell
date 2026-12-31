@@ -1,10 +1,13 @@
 //! Public author property contracts from the same registered EUI allowlists as validation.
 use crate::layout_document::bypass_attribute_for;
-use eui::{WidgetDescriptor, WidgetFactoryRegistry};
+use eui::{PropertyKind, WidgetDescriptor, WidgetFactoryRegistry, WidgetPropertyMeta};
 use serde_json::{Value, json};
 
 /// 控件属性的单一事实元数据；供语义发现 JSON 与前端属性检查器共同消费。
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `kind` 与数值边界来自描述符 `meta_for`（覆盖条目优先、其余按名推导）；
+/// `literal_type` 保留旧四值折叠（Enum/Boolean/Color/Text）供既有消费方，
+/// 新消费方应读 `kind`。含 `f64` 边界，故只有 `PartialEq` 没有 `Eq`。
+#[derive(Clone, Debug, PartialEq)]
 pub struct AuthorPropertySpec {
     pub key: String,
     pub style: bool,
@@ -13,32 +16,21 @@ pub struct AuthorPropertySpec {
     pub default: &'static str,
     pub token_allowed: bool,
     pub literal_text: bool,
+    pub kind: PropertyKind,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub unit: Option<String>,
+    pub category: Option<String>,
+    pub label: Option<String>,
+    pub tooltip: Option<String>,
+    pub resettable: bool,
 }
 
 /// 统一的颜色属性判定，供 `property_discovery` 与 `inspector_schema` 共享。
+/// 分类表已下沉 eui 推导（梯度/颜色列表三键不是 `Color`），此处只转调。
 pub fn is_color_property(key: &str) -> bool {
-    if key == "color-gradient" || key == "stroke-colors" || key == "stroke-gradient" {
-        return false;
-    }
-    key.contains("color")
-        || matches!(
-            key,
-            "background"
-                | "hover-background"
-                | "focus-background"
-                | "pressed-background"
-                | "background-hover"
-                | "background-focus"
-                | "background-disabled"
-                | "background-read-only"
-                | "background-filled"
-                | "background-filled-hover"
-                | "focus-ring-error"
-                | "focus-ring-warning"
-                | "border-disabled"
-                | "text-disabled"
-                | "text-read-only"
-        )
+    WidgetPropertyMeta::derive(key).kind == PropertyKind::Color
 }
 
 pub fn property_choices(tag: &str, key: &str) -> Option<Vec<&'static str>> {
@@ -95,32 +87,10 @@ pub fn property_choices(tag: &str, key: &str) -> Option<Vec<&'static str>> {
 }
 
 fn is_boolean_property(tag: &str, key: &str) -> bool {
-    matches!(
-        key,
-        "enabled"
-            | "disabled"
-            | "password"
-            | "read-only"
-            | "submit-on-blur"
-            | "multiline"
-            | "allow-clear"
-            | "show-count"
-            | "password-reveal"
-            | "password-visible"
-            | "checked"
-            | "loading"
-            | "autoplay"
-            | "loop"
-            | "use-12-hours"
-            | "show-now"
-            | "need-confirm"
-            | "open"
-            | "input-read-only"
-            | "change-on-scroll"
-            | "hide-disabled-options"
-            | "shadow-show-behind"
-            | "glass-enabled"
-    ) || (tag == "ProgressBar" && matches!(key, "show-info" | "show-value" | "animate"))
+    // 布尔名表已下沉 eui 推导（ProgressBar 三键在 eui 中为全局布尔名），
+    // 标签不再参与判定；保留签名供 contract() 既有调用点使用。
+    let _ = tag;
+    WidgetPropertyMeta::derive(key).kind == PropertyKind::Boolean
 }
 
 fn property_default(tag: &str, key: &str) -> &'static str {
@@ -192,6 +162,9 @@ fn is_literal_text_property(tag: &str, key: &str) -> bool {
     )
 }
 
+/// 注意：本 JSON 合同本步暂不读描述符 `property_meta`，仍由本地
+/// choices/boolean/color 表与逐控件特判生成；与 `allowed_property_specs`
+/// 的 meta 视图并存，待覆盖表迁入描述符后再统一。
 fn contract(tag: &str, key: &str, style: bool) -> Value {
     let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
     let choices = property_choices(tag, key);
@@ -344,42 +317,72 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
 }
 
 /// 返回单个控件可作者化属性的去重列表（按注册顺序），供前端检查器直接消费。
+/// `kind`/边界/单位/分类/标签/提示由描述符 `meta_for` 直填（覆盖条目优先、
+/// 其余按名推导）；choices/default/literal_text 优先 meta 覆盖，其次本地旧表
+/// （旧表尚未迁入描述符，见 `property_choices`/`property_default`/
+/// `is_literal_text_property`）。无覆盖且旧表给出 choices 时 kind 提升为 Enum，
+/// 与旧 `literal_type` 语义保持一致。
 pub fn allowed_property_specs(
     registry: &WidgetFactoryRegistry,
     tag: &str,
 ) -> Vec<AuthorPropertySpec> {
-    if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG
-        || registry.descriptor_ref(tag).is_none()
-    {
+    if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG {
         return Vec::new();
     }
+    let Some(descriptor) = registry.descriptor_ref(tag) else {
+        return Vec::new();
+    };
     let mut seen = std::collections::BTreeMap::<String, usize>::new();
     let mut specs = Vec::<AuthorPropertySpec>::new();
     visit_allowed_fields(registry, tag, |key, style| {
-        let choices = if let Some(values) = property_choices(tag, key) {
+        let over = descriptor
+            .property_meta
+            .iter()
+            .find(|meta| meta.name == key);
+        let meta = descriptor.meta_for(key);
+        let old_choices = property_choices(tag, key);
+        let kind = if over.is_none() && old_choices.is_some() {
+            PropertyKind::Enum
+        } else {
+            meta.kind
+        };
+        let choices = if let Some(over) = over.filter(|meta| !meta.choices.is_empty()) {
+            over.choices.iter().map(|(value, _)| *value).collect()
+        } else if (over.is_none() || kind == PropertyKind::Enum)
+            && let Some(values) = old_choices
+        {
             values
-        } else if is_boolean_property(tag, key) {
+        } else if kind == PropertyKind::Boolean {
             vec!["false", "true"]
         } else {
             Vec::new()
         };
-        let literal_type = if property_choices(tag, key).is_some() {
-            "Enum"
-        } else if is_boolean_property(tag, key) {
-            "Boolean"
-        } else if is_color_property(key) {
-            "Color"
-        } else {
-            "Text"
+        let literal_type = match kind {
+            PropertyKind::Enum => "Enum",
+            PropertyKind::Boolean => "Boolean",
+            PropertyKind::Color => "Color",
+            _ => "Text",
         };
+        let literal_text = meta.literal_text || is_literal_text_property(tag, key);
         let spec = AuthorPropertySpec {
             key: key.to_owned(),
             style,
             literal_type,
             choices,
-            default: property_default(tag, key),
-            token_allowed: style && !is_literal_text_property(tag, key),
-            literal_text: is_literal_text_property(tag, key),
+            default: over
+                .and_then(|meta| meta.default)
+                .unwrap_or_else(|| property_default(tag, key)),
+            token_allowed: meta.token_allowed.unwrap_or(style && !literal_text),
+            literal_text,
+            kind,
+            min: meta.min,
+            max: meta.max,
+            step: meta.step,
+            unit: meta.unit.map(str::to_owned),
+            category: meta.category.map(str::to_owned),
+            label: meta.label.map(str::to_owned),
+            tooltip: meta.tooltip.map(str::to_owned),
+            resettable: meta.resettable,
         };
         if let Some(&idx) = seen.get(key) {
             specs[idx] = spec;
@@ -1067,5 +1070,108 @@ mod author_tests {
         );
         assert!(bad.is_err());
         assert_eq!(a.encode_layout(&saved).unwrap(), bytes);
+    }
+}
+
+#[cfg(test)]
+mod meta_spec_tests {
+    use super::*;
+    use eui::WidgetPropertyMeta;
+
+    fn spec<'a>(specs: &'a [AuthorPropertySpec], key: &str) -> &'a AuthorPropertySpec {
+        specs
+            .iter()
+            .find(|spec| spec.key == key)
+            .unwrap_or_else(|| panic!("missing spec {key}"))
+    }
+
+    #[test]
+    fn specs_carry_derived_kind_and_bounds_with_legacy_literal_type() {
+        let registry = WidgetFactoryRegistry::new();
+        let label = allowed_property_specs(&registry, "Label");
+        let font_size = spec(&label, "font-size");
+        assert_eq!(font_size.kind, PropertyKind::Number);
+        assert_eq!(
+            (font_size.min, font_size.max, font_size.step),
+            (Some(6.0), Some(256.0), Some(1.0))
+        );
+        assert_eq!(font_size.unit.as_deref(), Some("px"));
+        // 旧 literal_type 折叠不变，细分类只出现在 kind。
+        assert_eq!(font_size.literal_type, "Text");
+        assert_eq!(spec(&label, "color").kind, PropertyKind::Color);
+        assert_eq!(spec(&label, "color").literal_type, "Color");
+        assert_eq!(spec(&label, "background").kind, PropertyKind::Color);
+
+        let vbox = allowed_property_specs(&registry, "VBox");
+        let spacing = spec(&vbox, "spacing");
+        assert_eq!(spacing.kind, PropertyKind::Length);
+        assert_eq!(spacing.min, Some(0.0));
+        assert_eq!(spacing.unit.as_deref(), Some("px"));
+
+        let button = allowed_property_specs(&registry, "Button");
+        let enabled = spec(&button, "enabled");
+        assert_eq!(enabled.kind, PropertyKind::Boolean);
+        assert_eq!(enabled.choices, vec!["false", "true"]);
+        assert_eq!(enabled.default, "true");
+        // 无覆盖时旧 choices 表把 kind 提升为 Enum。
+        let button_type = spec(&button, "type");
+        assert_eq!(button_type.kind, PropertyKind::Enum);
+        assert_eq!(button_type.literal_type, "Enum");
+        assert!(!button_type.choices.is_empty());
+
+        let switch = allowed_property_specs(&registry, "Switch");
+        assert_eq!(spec(&switch, "size").kind, PropertyKind::Enum);
+        assert_eq!(spec(&switch, "checked").kind, PropertyKind::Boolean);
+
+        let progress = allowed_property_specs(&registry, "ProgressBar");
+        assert_eq!(spec(&progress, "show-info").kind, PropertyKind::Boolean);
+        assert_eq!(
+            spec(&progress, "stroke-colors").kind,
+            PropertyKind::ColorList
+        );
+        assert_eq!(spec(&progress, "stroke-colors").literal_type, "Text");
+    }
+
+    #[test]
+    fn color_predicate_matches_derivation() {
+        assert!(is_color_property("background"));
+        assert!(is_color_property("border-color"));
+        assert!(!is_color_property("color-gradient"));
+        assert!(!is_color_property("stroke-colors"));
+        assert!(!is_color_property("stroke-gradient"));
+        assert!(!is_color_property("font-size"));
+    }
+
+    #[test]
+    fn registered_meta_override_wins_over_legacy_tables() {
+        let mut registry = WidgetFactoryRegistry::new();
+        let mut descriptor = WidgetDescriptor::custom("MetaCard");
+        descriptor.properties = vec!["mode".into(), "accent-color".into()];
+        let mut mode = WidgetPropertyMeta::new("mode", PropertyKind::Enum);
+        mode.choices = &[("a", "甲"), ("b", "乙")];
+        mode.default = Some("b");
+        mode.label = Some("模式");
+        mode.category = Some("外观");
+        mode.tooltip = Some("选择模式");
+        mode.token_allowed = Some(false);
+        mode.literal_text = true;
+        mode.resettable = false;
+        descriptor.property_meta = vec![mode];
+        registry
+            .register_descriptor(descriptor, |_, _| Ok(Box::new(eui::Label::new("x"))))
+            .unwrap();
+        let specs = allowed_property_specs(&registry, "MetaCard");
+        let mode = spec(&specs, "mode");
+        assert_eq!(mode.kind, PropertyKind::Enum);
+        assert_eq!(mode.choices, vec!["a", "b"]);
+        assert_eq!(mode.default, "b");
+        assert_eq!(mode.label.as_deref(), Some("模式"));
+        assert_eq!(mode.category.as_deref(), Some("外观"));
+        assert_eq!(mode.tooltip.as_deref(), Some("选择模式"));
+        assert!(!mode.token_allowed);
+        assert!(mode.literal_text);
+        assert!(!mode.resettable);
+        // 未覆盖的属性仍按名推导。
+        assert_eq!(spec(&specs, "accent-color").kind, PropertyKind::Color);
     }
 }

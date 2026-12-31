@@ -140,7 +140,7 @@ impl UiWidgetInspector {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
-        if !matches!(key.variant.as_str(), "text-v1" | "color-v1" | "number-v1")
+        if !matches!(key.variant.as_str(), "text-v1" | "color-v1" | "number-v1" | "slider-v1")
             || !self.current.contains(&key)
             || self.rows.row(&key).and_then(|row| row.id("ui-row-text")) != Some(source)
         {
@@ -158,7 +158,7 @@ impl UiWidgetInspector {
         });
         self.prune_empty_submitted();
         self.take_draft_lease(&key);
-        if key.variant == "number-v1" {
+        if matches!(key.variant.as_str(), "number-v1" | "slider-v1") {
             views.clear_inspector_number_preview();
             views.invalidate_changed_views(ui.runtime_mut().scene_mut());
         }
@@ -406,9 +406,66 @@ impl UiWidgetInspector {
         let Some(spec) = views.inspector_field(&key.field) else {
             return true;
         };
+        // 向量行：任一分量确认时组合四值（上 右 下 左）一次提交。
+        let vector_confirmation;
+        let action = if key.variant == "vector-v1" {
+            match (action.kind, &action.value) {
+                (UiActionKind::EditStarted, _) => {
+                    let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
+                    self.ensure_draft_lease(&key, || frozen);
+                    return true;
+                }
+                (UiActionKind::EditCancelled, _) => {
+                    self.take_draft_lease(&key);
+                    return true;
+                }
+                (UiActionKind::EditConfirmed, UiActionValue::Number(confirmed)) => {
+                    let mut values = [0.0f64; 4];
+                    for (index, slot) in values.iter_mut().enumerate() {
+                        let id = self
+                            .rows
+                            .row(&key)
+                            .and_then(|row| row.id(&format!("ui-row-v{index}")));
+                        *slot = if id == Some(action.source) {
+                            *confirmed
+                        } else {
+                            id.and_then(|id| {
+                                ui.runtime().scene().with_widget(id, |widget| {
+                                    widget
+                                        .as_any()
+                                        .downcast_ref::<eui::InputNumber>()
+                                        .map(|input| input.value())
+                                })
+                            })
+                            .flatten()
+                            .unwrap_or(0.0)
+                        };
+                    }
+                    let text = values
+                        .iter()
+                        .map(|value| {
+                            if value.fract() == 0.0 {
+                                format!("{}", *value as i64)
+                            } else {
+                                value.to_string()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    vector_confirmation = UiAction::new(action.source, UiActionKind::Submitted)
+                        .with_value(UiActionValue::Text(text));
+                    &vector_confirmation
+                }
+                _ => return true,
+            }
+        } else {
+            action
+        };
         let numeric_confirmation;
-        let action = if key.variant == "number-v1"
-            && self.rows.row(&key).and_then(|row| row.id("ui-row-text")) == Some(action.source)
+        let action = if matches!(key.variant.as_str(), "number-v1" | "slider-v1")
+            && (self.rows.row(&key).and_then(|row| row.id("ui-row-text")) == Some(action.source)
+                || self.rows.row(&key).and_then(|row| row.id("ui-row-slider"))
+                    == Some(action.source))
         {
             match (action.kind, &action.value) {
                 (UiActionKind::EditStarted, _) => {
@@ -470,18 +527,59 @@ impl UiWidgetInspector {
                 &formula_forwarded
             }
         };
+        // 字段级复制/粘贴：复制当前值到内部缓冲，粘贴经统一提交通道写回。
+        if action.kind == UiActionKind::Activated
+            && self.rows.row(&key).and_then(|row| row.id("ui-row-copy")) == Some(action.source)
+        {
+            if spec.mixed {
+                views.set_error(Some(format!("{}：多个值不同，无法复制", spec.label)));
+            } else {
+                self.field_clipboard = Some((spec.key.clone(), spec.value.clone()));
+                self.repaint.extend(self.current.iter().cloned());
+            }
+            return true;
+        }
+        if action.kind == UiActionKind::Activated
+            && self.rows.row(&key).and_then(|row| row.id("ui-row-paste")) == Some(action.source)
+        {
+            match self.field_clipboard.clone() {
+                Some((_, value)) => {
+                    let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
+                    match views.submit_inspector_field(frozen, &spec.key, &value) {
+                        Ok(true) => {}
+                        Ok(false) => views.set_error(Some(format!(
+                            "{}：粘贴值未被接受，原值未变",
+                            spec.label
+                        ))),
+                        Err(error) => views
+                            .set_error(Some(format!("{}：粘贴失败，{error}", spec.label))),
+                    }
+                }
+                None => views.set_error(Some("尚未复制任何字段值".into())),
+            }
+            return true;
+        }
         if action.kind == UiActionKind::Activated
             && spec.attribute.is_some()
             && self.rows.row(&key).and_then(|row| row.id("ui-row-reset")) == Some(action.source)
         {
             let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
-            if let Ok(true) = views.reset_inspector_attribute(frozen, &spec.key) {
-                let text = self.rows.row(&key).and_then(|row| row.id("ui-row-text"));
-                if text.is_some() && ui.runtime().scene().focused_widget() == text {
-                    self.cancel_focused_draft(ui, views);
+            match views.reset_inspector_attribute(frozen, &spec.key) {
+                Ok(true) => {
+                    let text = self.rows.row(&key).and_then(|row| row.id("ui-row-text"));
+                    if text.is_some() && ui.runtime().scene().focused_widget() == text {
+                        self.cancel_focused_draft(ui, views);
+                    }
+                    self.remove_row_submitted(&key);
+                    self.take_draft_lease(&key);
                 }
-                self.remove_row_submitted(&key);
-                self.take_draft_lease(&key);
+                Ok(false) => views.set_error(Some(format!(
+                    "{}：重置未被接受，原值未变",
+                    spec.label
+                ))),
+                Err(error) => {
+                    views.set_error(Some(format!("{}：重置失败，{error}", spec.label)))
+                }
             }
             return true;
         }
@@ -489,7 +587,7 @@ impl UiWidgetInspector {
             (UiActionKind::Submitted, UiActionValue::Text(value))
                 if matches!(
                     key.variant.as_str(),
-                    "text-v1" | "color-v1" | "formula-v1" | "number-v1"
+                    "text-v1" | "color-v1" | "formula-v1" | "number-v1" | "slider-v1" | "vector-v1"
                 ) =>
             {
                 value.clone()
@@ -518,7 +616,7 @@ impl UiWidgetInspector {
                     key: Some(UiSelectionKey::Text(value)),
                     ..
                 },
-            ) if key.variant == "choice-v1" => value.clone(),
+            ) if matches!(key.variant.as_str(), "choice-v1" | "icon-v1") => value.clone(),
             (
                 UiActionKind::SelectionChanged,
                 UiActionValue::Selection {
@@ -529,7 +627,17 @@ impl UiWidgetInspector {
                 if value == font_catalog::INHERIT_THEME_VALUE {
                     if spec.attribute.as_ref().is_some_and(|attribute| attribute.resettable) {
                         let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
-                        let _ = views.reset_inspector_attribute(frozen, &spec.key);
+                        match views.reset_inspector_attribute(frozen, &spec.key) {
+                            Ok(true) => {}
+                            Ok(false) => views.set_error(Some(format!(
+                                "{}：重置未被接受，原值未变",
+                                spec.label
+                            ))),
+                            Err(error) => views.set_error(Some(format!(
+                                "{}：重置失败，{error}",
+                                spec.label
+                            ))),
+                        }
                     }
                     return true;
                 }
@@ -610,14 +718,14 @@ impl UiWidgetInspector {
             {
                 self.take_draft_lease(&key);
                 self.remove_row_submitted(&key);
-                if key.variant == "number-v1" {
+                if matches!(key.variant.as_str(), "number-v1" | "slider-v1") {
                     views.clear_inspector_number_preview();
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
                 return true;
             }
             if self.submitted_count() >= MAX_SUBMISSION_FIELDS && self.row_submitted(&key).is_none() {
-                if key.variant == "number-v1" {
+                if matches!(key.variant.as_str(), "number-v1" | "slider-v1") {
                     views.clear_inspector_number_preview();
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
@@ -649,7 +757,7 @@ impl UiWidgetInspector {
                 }
             }
             result @ (Ok(false) | Err(_)) if action.kind == UiActionKind::Submitted => {
-                if key.variant == "number-v1" {
+                if matches!(key.variant.as_str(), "number-v1" | "slider-v1") {
                     views.clear_inspector_number_preview();
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
@@ -673,7 +781,31 @@ impl UiWidgetInspector {
                     ui.runtime_mut().scene_mut().request_focus(id);
                 }
             }
-            _ => {}
+            // 即时提交类控件（布尔/Select/对齐/锚点/分段/开关）失败不得静默：
+            // 记录 Rejected 回执并上抛宿主错误，值回弹时用户能看到原因。
+            Ok(true) => {
+                if let Some(submission) = self.row_submitted_mut(&key) {
+                    submission.rejected = None;
+                }
+                self.prune_empty_submitted();
+            }
+            result @ (Ok(false) | Err(_)) => {
+                let error = if snapshot.busy {
+                    "项目正在处理前一笔修改；此字段尚未接受，请稍后重试".to_owned()
+                } else if !snapshot.editable {
+                    "当前界面不可编辑；此字段尚未接受".to_owned()
+                } else if frozen.revision != snapshot.revision {
+                    "编辑基线已变化；此字段尚未接受，请重试".to_owned()
+                } else if let Err(error) = result {
+                    format!("{error}；此字段尚未接受")
+                } else {
+                    "字段格式或目标无效；原值未变".to_owned()
+                };
+                self.row_submitted_or_default(&key).rejected =
+                    Some((value.clone(), error.clone()));
+                self.repaint.insert(key.clone());
+                views.set_error(Some(format!("{}：{error}", spec.label)));
+            }
         }
         true
     }
@@ -779,7 +911,14 @@ pub(super) fn variant(field: &UiInspectorFieldSpec, single_selection: bool) -> &
         UiInspectorEditorKind::FontFamily => "font-family-v1",
         UiInspectorEditorKind::Segmented => "segmented-v1",
         UiInspectorEditorKind::Toggle => "toggle-v1",
+        UiInspectorEditorKind::Vector4 => "vector-v1",
+        UiInspectorEditorKind::IconRef => "icon-v1",
         UiInspectorEditorKind::ReadOnly | UiInspectorEditorKind::Heading => "label-v1",
+        UiInspectorEditorKind::Number
+            if single_selection && field.min.is_some() && field.max.is_some() =>
+        {
+            "slider-v1"
+        }
         UiInspectorEditorKind::Number if single_selection => "number-v1",
         _ => "text-v1",
     }

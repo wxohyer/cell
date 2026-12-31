@@ -60,6 +60,7 @@ impl Select {
             show_search: false,
             show_selected_group_icon: false,
             search_query: String::new(),
+            search_preedit: String::new(),
             popup_row_limit: None,
             first_visible_row: 0,
             visible_rows: 0,
@@ -384,6 +385,7 @@ impl Select {
             self.show_search = show_search;
             if !show_search {
                 self.search_query.clear();
+                self.search_preedit.clear();
             }
             let highlighted_id = self.highlighted.map(|row| self.row_semantic_id(row));
             self.refresh_popup_rows(highlighted_id);
@@ -438,6 +440,7 @@ impl Select {
                     .or_else(|| self.first_visible_enabled());
             } else {
                 self.search_query.clear();
+                self.search_preedit.clear();
                 self.rows.clear();
                 self.highlighted = None;
             }
@@ -900,6 +903,12 @@ impl Select {
         if !self.show_search || !self.open {
             return false;
         }
+        if let Some(preedit) = &edit.preedit
+            && self.search_preedit != *preedit
+        {
+            self.search_preedit.clone_from(preedit);
+            self.dirty = true;
+        }
         let before = self.search_query.clone();
         for _ in 0..edit.backspace {
             self.search_query.pop();
@@ -909,6 +918,7 @@ impl Select {
         }
         if let Some(insert) = &edit.insert {
             self.search_query.push_str(insert);
+            self.search_preedit.clear();
         }
         if self.search_query == before {
             return false;
@@ -1027,25 +1037,35 @@ impl Select {
         if self.focused != interaction.focus || self.focus_visible != interaction.focus_visible {
             self.focused = interaction.focus;
             self.focus_visible = interaction.focus_visible;
+            if !self.focused && !self.search_preedit.is_empty() {
+                self.search_preedit.clear();
+            }
             self.dirty = true;
         }
         if !self.enabled {
+            self.search_preedit.clear();
             self.pointer_down = interaction.pointer.is_some_and(|pointer| pointer.pressed);
             return SelectEvent::None;
         }
 
         if let Some(edit) = interaction.text_edit.as_ref() {
             self.apply_search_edit(edit);
-            self.navigate_options(edit);
-            if edit.submit
-                && self.open
-                && let Some(row) = self.highlighted.or_else(|| self.first_visible_enabled())
-            {
-                return self.activate_row(row);
+            let composing = self.show_search && self.open && !self.search_preedit.is_empty();
+            if !composing {
+                self.navigate_options(edit);
+                if edit.submit
+                    && self.open
+                    && let Some(row) = self.highlighted.or_else(|| self.first_visible_enabled())
+                {
+                    return self.activate_row(row);
+                }
             }
         }
 
-        if interaction.activate && self.focused {
+        let block_space_activate = self.open
+            && self.show_search
+            && (!self.search_preedit.is_empty() || !self.search_query.is_empty());
+        if interaction.activate && self.focused && !block_space_activate {
             if self.open {
                 if let Some(row) = self.highlighted.or_else(|| self.first_visible_enabled()) {
                     return self.activate_row(row);
@@ -1145,8 +1165,20 @@ impl Select {
     }
 
     pub(super) fn display_text(&self) -> (Cow<'_, str>, Color32) {
-        if self.open && self.show_search && !self.search_query.is_empty() {
-            (Cow::Borrowed(&self.search_query), self.style.text_color)
+        if self.open
+            && self.show_search
+            && (!self.search_query.is_empty() || !self.search_preedit.is_empty())
+        {
+            if self.search_preedit.is_empty() {
+                (Cow::Borrowed(&self.search_query), self.style.text_color)
+            } else if self.search_query.is_empty() {
+                (Cow::Borrowed(&self.search_preedit), self.style.text_color)
+            } else {
+                (
+                    Cow::Owned(format!("{}{}", self.search_query, self.search_preedit)),
+                    self.style.text_color,
+                )
+            }
         } else if let Some(summary) = self.selected_summary_text() {
             (summary, self.style.text_color)
         } else {

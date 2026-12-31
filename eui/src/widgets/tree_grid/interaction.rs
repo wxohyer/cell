@@ -42,14 +42,9 @@ pub(super) enum Press {
     },
 }
 
-const DIVIDER_HIT_HALF_WIDTH: f32 = 4.5;
-const DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(450);
-const DRAG_THRESHOLD: f32 = 4.0;
+use crate::widgets::gesture::{current_gesture_config, within_click_distance};
 
-fn within_click_distance(a: Vec2, b: Vec2) -> bool {
-    let delta = a - b;
-    delta.x * delta.x + delta.y * delta.y <= DRAG_THRESHOLD * DRAG_THRESHOLD
-}
+const DIVIDER_HIT_HALF_WIDTH: f32 = 4.5;
 
 pub(super) struct RowDrag {
     start: Vec2,
@@ -320,6 +315,7 @@ impl TreeGrid {
                 } else if contains(self.header_bounds(), point) {
                     let clicked_column = self
                         .column_rects(self.row_viewport())
+                        .into_iter()
                         .find(|(_, rect)| point.x >= rect.min.x && point.x < rect.max.x)
                         .map(|(index, _)| index);
                     if let Some(column) = clicked_column {
@@ -443,7 +439,7 @@ impl TreeGrid {
                                         && col == column
                                         && within_click_distance(at, scene_point)
                                         && now.saturating_duration_since(time)
-                                            <= DOUBLE_CLICK_INTERVAL
+                                            <= current_gesture_config().multi_click_interval
                                 }) {
                                     let value = self.keyed_row_action(
                                         hit.id,
@@ -467,6 +463,7 @@ impl TreeGrid {
 
     fn activation_column(&self, point: Vec2) -> Option<usize> {
         self.column_rects(self.row_viewport())
+            .into_iter()
             .find_map(|(index, bounds)| {
                 (self.columns[index].double_click_key.is_some() && contains(bounds, point))
                     .then_some(index)
@@ -487,19 +484,23 @@ impl TreeGrid {
         }
     }
 
-    fn divider_hit(&self, point: Vec2) -> Option<(usize, usize)> {
+    pub(super) fn divider_hit(&self, point: Vec2) -> Option<(usize, usize)> {
         let content = self.header_content_bounds();
         if point.y < content.min.y || point.y >= content.max.y {
             return None;
         }
         let visible: Vec<(usize, Rect)> = self
             .column_rects(content)
+            .into_iter()
             .filter(|(_, rect)| rect.width() > 0.0)
             .collect();
         let mut best: Option<(f32, usize, usize)> = None;
         for pair in visible.windows(2) {
             let (left, left_rect) = pair[0];
             let (right, _) = pair[1];
+            if right != left + 1 {
+                continue;
+            }
             let distance = (point.x - left_rect.max.x).abs();
             if distance <= DIVIDER_HIT_HALF_WIDTH
                 && best.is_none_or(|(best_distance, _, _)| distance < best_distance)

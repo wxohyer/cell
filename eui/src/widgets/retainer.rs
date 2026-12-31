@@ -671,29 +671,27 @@ mod tests {
         }
         // 进入 ScrollView 会正常触发滚动条淡入；待此可见反馈稳定后，
         // 再测量本应不产生变化的指针移动。
+        let mut pointer = crate::PointerState {
+            position: Vec2::new(10., 20.),
+            pressed: false,
+            released: false,
+        };
         for _ in 0..20 {
             scene.update(
                 size,
                 crate::UiInput {
-                    pointer: Some(crate::PointerState {
-                        position: Vec2::new(10., 20.),
-                        pressed: false,
-                        released: false,
-                    }),
+                    pointer: Some(pointer),
                     delta_seconds: 1. / 60.,
                     ..Default::default()
                 },
             );
         }
         for step in 0..8 {
+            pointer.position.x = 10. + step as f32;
             let frame = scene.update(
                 size,
                 crate::UiInput {
-                    pointer: Some(crate::PointerState {
-                        position: Vec2::new(10. + step as f32, 20.),
-                        pressed: false,
-                        released: false,
-                    }),
+                    pointer: Some(pointer),
                     ..Default::default()
                 },
             );
@@ -714,10 +712,21 @@ mod tests {
                 .unwrap()
                 .set_scroll_offset(Vec2::new(0., 1000.));
         });
-        let exposed = scene.update(size, crate::UiInput::default());
+        // 保持指针静止，只改变滚动位置。传入 None 会同时派发 Leave，触发滚动条淡出。
+        let exposed = scene.update(
+            size,
+            crate::UiInput {
+                pointer: Some(pointer),
+                ..Default::default()
+            },
+        );
         assert_eq!(exposed.timings.layout_passes, 0);
         assert!(!exposed.animations_active);
         assert!(exposed.mesh.glyphs.iter().any(|glyph| glyph.color == color));
+        assert_eq!(
+            scene.with_widget(retainer_id, |w| w.needs_frame()),
+            Some(false)
+        );
         assert_eq!(
             scene.with_widget(retainer_id, Widget::invalidation),
             Some(crate::WidgetInvalidation::Clean)

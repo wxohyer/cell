@@ -538,11 +538,16 @@ impl Widget for Button {
             ctx.release_pointer();
             return;
         }
+        let key_repeat = self.interaction.activation_repeat(event);
         match &event.kind {
             UiEventKind::Key(key) if matches!(key.key, UiKey::Space | UiKey::Enter) => {
                 if ctx.is_semantic_activation() {
                     ctx.emit_action(UiActionKind::Activated);
                 } else if self.interaction.focused() || ctx.is_focused() {
+                    if key_repeat {
+                        ctx.stop_propagation();
+                        return;
+                    }
                     if key.key == UiKey::Space && !self.keyboard_pressed {
                         self.keyboard_pressed = true;
                         ctx.emit_action(UiActionKind::Pressed);

@@ -28,6 +28,8 @@ pub enum UiInspectorEditorKind {
     AnchorPreset,
     Unit,
     Toggle,
+    Vector4,
+    IconRef,
     Heading,
     ReadOnly,
 }
@@ -52,8 +54,10 @@ pub struct UiInspectorAttribute {
     pub literal_text: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 /// 单个属性行的只读展示描述；字段键由前端映射到现有领域编辑入口。
+/// 数值边界来自描述符元数据（`meta_for`），供滑杆/数值行取 bounds，
+/// 不再按字段名查表。含 `f64`，故只有 `PartialEq`。
 pub struct UiInspectorFieldSpec {
     pub choices: Vec<(String, String)>,
     pub key: String,
@@ -62,6 +66,11 @@ pub struct UiInspectorFieldSpec {
     pub editor: UiInspectorEditorKind,
     pub attribute: Option<UiInspectorAttribute>,
     pub mixed: bool,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub unit: Option<String>,
+    pub tooltip: Option<String>,
 }
 
 fn field(
@@ -78,6 +87,11 @@ fn field(
         editor,
         attribute: None,
         mixed: false,
+        min: None,
+        max: None,
+        step: None,
+        unit: None,
+        tooltip: None,
     }
 }
 
@@ -826,24 +840,45 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             };
             values.push((value, source, own.is_some()));
         }
+        // 编辑器种类由描述符元数据 kind 决定，不再按字段名猜测：
+        // 布尔走开关、数值/长度走数值行（有界时滑杆）、颜色走取色器。
+        let editor = if spec.key == "padding"
+            || spec.key.ends_with("-padding")
+            || spec.key == "margin"
+            || spec.key.ends_with("-margin")
+        {
+            Editor::Vector4
+        } else if spec.kind == eui::PropertyKind::IconRef {
+            Editor::IconRef
+        } else if spec.key == "font-family" {
+            Editor::FontFamily
+        } else if spec.key == "text-align" && !spec.choices.is_empty() {
+            Editor::Segmented
+        } else {
+            match spec.kind {
+                eui::PropertyKind::Color => Editor::Color,
+                eui::PropertyKind::Boolean => Editor::Boolean,
+                eui::PropertyKind::Number
+                | eui::PropertyKind::Integer
+                | eui::PropertyKind::Length => Editor::Number,
+                eui::PropertyKind::Enum if !spec.choices.is_empty() => Editor::Choice,
+                _ if !spec.choices.is_empty() => Editor::Choice,
+                _ => Editor::Text,
+            }
+        };
         let mut row = field(
             format!("attribute.{}", spec.key),
-            attribute_label(selected_tag, &spec.key),
+            spec.label
+                .clone()
+                .unwrap_or_else(|| attribute_label(selected_tag, &spec.key).to_owned()),
             "",
-            if is_color_attribute(&spec.key) {
-                Editor::Color
-            } else if spec.key == "font-family" {
-                Editor::FontFamily
-            } else if spec.key == "font-size" {
-                Editor::Number
-            } else if spec.key == "text-align" && !spec.choices.is_empty() {
-                Editor::Segmented
-            } else if spec.choices.is_empty() {
-                Editor::Text
-            } else {
-                Editor::Choice
-            },
+            editor,
         );
+        row.min = spec.min;
+        row.max = spec.max;
+        row.step = spec.step;
+        row.unit = spec.unit.clone();
+        row.tooltip = spec.tooltip.clone();
         let mut source = Source::Default;
         if let Some(first) = values.first() {
             row.mixed = values.iter().any(|value| value.0 != first.0);

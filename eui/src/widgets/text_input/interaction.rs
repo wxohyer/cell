@@ -26,6 +26,10 @@ impl TextInput {
     /// 用户变更共用一个准入入口；宿主投影有意不走此入口。
     pub(super) fn replace_selection(&mut self, insert: &str) -> bool {
         let insert = self.normalize_insert(insert);
+        // 插入不是删除；显式清空由删除命令（含 SetValue 的 backspace）处理。
+        if insert.is_empty() {
+            return false;
+        }
         let range = self.composition_range();
         // UTF-16 长度可相加，而字素边界取决于完整拼接结果；
         // 区域指示符与 ZWJ 可能与任一侧邻接文本合并。
@@ -278,19 +282,7 @@ impl TextInput {
                 && decoration.is_none()
                 && self.gesture == GestureState::Idle
             {
-                let now = web_time::Instant::now();
-                let is_multi_click = self.edit.last_click_at.is_some_and(|prev| {
-                    now.saturating_duration_since(prev).as_secs_f32() <= 0.45
-                        && (pointer.position - self.edit.last_click_pos).length() <= 6.0
-                });
-                let click_count = if is_multi_click {
-                    (self.edit.click_count % 3) + 1
-                } else {
-                    1
-                };
-                self.edit.last_click_at = Some(now);
-                self.edit.last_click_pos = pointer.position;
-                self.edit.click_count = click_count;
+                let click_count = self.edit.click_tracker.register(pointer.position, 3);
 
                 let cursor = self.cursor_from_pointer(pointer.position);
                 self.break_undo_coalesce();
@@ -1021,9 +1013,8 @@ impl TextInput {
                 self.delete_selection()
             }
             crate::ClipboardOperation::Paste => {
-                let text = edit.text.clone()?;
-                // An empty clipboard read (including a non-text platform fallback)
-                // must not act like Delete on the current selection.
+                // 过滤后没有可粘贴内容时，不进入编辑流程，也不打断组合输入。
+                let text = self.normalize_insert(edit.text.as_deref()?);
                 if text.is_empty() {
                     return Some(WidgetUpdate::default());
                 }
@@ -1068,6 +1059,11 @@ impl TextInput {
             !self.model.password && has_selection,
             !self.model.read_only,
             !self.model.text.is_empty(),
+        )
+        .with_history(
+            !self.model.read_only && !self.edit.undo_stack.is_empty(),
+            !self.model.read_only && !self.edit.redo_stack.is_empty(),
+            !self.model.read_only && has_selection,
         );
         self.context_menu.open(
             self.id,
@@ -1137,7 +1133,9 @@ impl TextInput {
         }
         if matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == crate::UiFocusEventKind::Out)
         {
+            self.edit.suppress_blur_once |= ctx.focus_invalidated;
             self.edit.enter_pressed = false;
+            self.edit.click_tracker.reset();
             self.close_context_menu();
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {
@@ -1179,6 +1177,7 @@ impl TextInput {
                     PointerEventKind::Up => ctx.release_pointer(),
                     PointerEventKind::Cancel => {
                         self.gesture = GestureState::Idle;
+                        self.edit.click_tracker.reset();
                         self.edit.hovered = false;
                         self.model.dirty = true;
                         ctx.release_pointer();

@@ -986,6 +986,15 @@ impl BlueprintGraphCanvasRuntime {
             node_depths: &self.node_batch.node_depths,
             pins: &self.node_batch.pins,
             static_batch_revision: None,
+            elastic_pull: [self.camera.stretch.pull.x, self.camera.stretch.pull.y],
+            elastic_tint_weight: if self.camera.config.elastic_tint_enabled {
+                self.camera.config.elastic_tint_weight.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            elastic_tint_slope: self.camera.config.elastic_tint_slope.clamp(0.5, 6.0),
+            elastic_tint_outer_rgb: self.camera.config.elastic_tint_outer_color,
+            elastic_tint_inner_rgb: self.camera.config.elastic_tint_inner_color,
         };
 
         let stats = self.gpu_target.encode(

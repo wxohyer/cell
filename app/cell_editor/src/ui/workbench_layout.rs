@@ -68,6 +68,7 @@ impl LayoutRestore {
             activity_bar_visible,
             primary_side_bar_visible,
             secondary_side_bar_visible,
+            secondary_side_bar_maximized,
             panel_visible,
             panel_maximized,
             status_bar_visible,

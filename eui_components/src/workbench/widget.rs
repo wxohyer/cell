@@ -1,3 +1,4 @@
+use super::WorkbenchSplitterStyle;
 use eui::OverlayWidget;
 use eui::widgets::widget::text_measure::active_font_measurement_stamp;
 use eui::{
@@ -351,20 +352,53 @@ impl Widget for Workbench {
             let active = self
                 .dragging_splitter
                 .is_some_and(|drag| drag.kind == splitter.kind);
-            let hovered = self.hovered_splitter == Some(splitter.kind);
+            let hovered = self.splitter_hover_highlighted == Some(splitter.kind);
             if splitter.collapsed && !active && !hovered {
                 continue;
             }
-            let color = if active {
-                self.style.splitter_active
-            } else if hovered {
-                self.style.splitter_hover
-            } else {
-                self.style.background
-            };
-            renderer.draw_rect(splitter.visual, Some(color), None);
-            if !splitter.collapsed {
-                self.render_splitter_handle(renderer, splitter, self.style.text);
+            match self.style.splitter_style {
+                WorkbenchSplitterStyle::Line => {
+                    if !splitter.collapsed {
+                        renderer.draw_rect(splitter.visual, Some(self.style.background), None);
+                    }
+                    if active || hovered {
+                        let color = if active {
+                            self.style.splitter_active
+                        } else {
+                            self.style.splitter_hover
+                        };
+                        let bar = match splitter.cursor {
+                            CursorIcon::NsResize => {
+                                let cy = (splitter.visual.min.y + splitter.visual.max.y) * 0.5;
+                                Rect::from_min_max(
+                                    Vec2::new(splitter.visual.min.x, cy - 0.5),
+                                    Vec2::new(splitter.visual.max.x, cy + 0.5),
+                                )
+                            }
+                            _ => {
+                                let cx = (splitter.visual.min.x + splitter.visual.max.x) * 0.5;
+                                Rect::from_min_max(
+                                    Vec2::new(cx - 0.5, splitter.visual.min.y),
+                                    Vec2::new(cx + 0.5, splitter.visual.max.y),
+                                )
+                            }
+                        };
+                        renderer.draw_rect(bar, Some(color), None);
+                    }
+                }
+                WorkbenchSplitterStyle::Dots => {
+                    let color = if active {
+                        self.style.splitter_active
+                    } else if hovered {
+                        self.style.splitter_hover
+                    } else {
+                        self.style.background
+                    };
+                    renderer.draw_rect(splitter.visual, Some(color), None);
+                    if !splitter.collapsed {
+                        self.render_splitter_handle(renderer, splitter, self.style.text);
+                    }
+                }
             }
         }
         if let Some(child) = &self.overlay {
@@ -387,9 +421,11 @@ impl Widget for Workbench {
         }
         if let UiEventKind::Key(key) = &event.kind
             && key.key == UiKey::Escape
-            && self.cancel_side_bar_drag()
+            && self.keymap.escape_enabled
+            && self.handle_escape_cascade()
         {
             ctx.release_pointer();
+            ctx.request_layout();
             ctx.request_paint();
             ctx.stop_propagation();
             return;

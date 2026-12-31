@@ -101,6 +101,16 @@ impl Default for WorkbenchChrome {
     }
 }
 
+/// Visual appearance of workbench region splitters (sashes).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum WorkbenchSplitterStyle {
+    /// Default 3-dot grip handle inside the gutter.
+    #[default]
+    Dots,
+    /// Minimal VS Code-style 1px hairline accent on hover or active drag (no dots).
+    Line,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorkbenchStyle {
     pub preferred_size: Vec2,
@@ -119,6 +129,7 @@ pub struct WorkbenchStyle {
     pub splitter_size: f32,
     pub splitter_hit_extend: f32,
     pub splitter_collapse_threshold: f32,
+    pub splitter_style: WorkbenchSplitterStyle,
     pub region_border_width: f32,
     pub region_corner_radius: f32,
     pub background: Color32,
@@ -160,6 +171,7 @@ impl WorkbenchStyle {
             && self.splitter_size == other.splitter_size
             && self.splitter_hit_extend == other.splitter_hit_extend
             && self.splitter_collapse_threshold == other.splitter_collapse_threshold
+            && self.splitter_style == other.splitter_style
             && self.region_border_width == other.region_border_width
             && self.region_corner_radius == other.region_corner_radius
             && self.layout_control_width == other.layout_control_width
@@ -189,6 +201,7 @@ impl WorkbenchStyle {
             splitter_size: 4.0,
             splitter_hit_extend: 3.0,
             splitter_collapse_threshold: 72.0,
+            splitter_style: WorkbenchSplitterStyle::Dots,
             region_border_width: 1.0,
             region_corner_radius: 5.0,
             background: theme.palette.canvas,
@@ -241,6 +254,7 @@ impl WorkbenchStyle {
             splitter_size,
             splitter_hit_extend,
             splitter_collapse_threshold,
+            splitter_style,
             region_border_width,
             region_corner_radius,
             background,
@@ -291,6 +305,7 @@ pub struct WorkbenchStylePatch {
     pub splitter_size: Option<f32>,
     pub splitter_hit_extend: Option<f32>,
     pub splitter_collapse_threshold: Option<f32>,
+    pub splitter_style: Option<WorkbenchSplitterStyle>,
     pub region_border_width: Option<f32>,
     pub region_corner_radius: Option<f32>,
     pub background: Option<Color32>,
@@ -338,6 +353,7 @@ impl WorkbenchStylePatch {
             splitter_size,
             splitter_hit_extend,
             splitter_collapse_threshold,
+            splitter_style,
             region_border_width,
             region_corner_radius,
             background,

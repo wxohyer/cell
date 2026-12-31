@@ -843,6 +843,53 @@ impl Default for WorkbenchBottomBarStyle {
     }
 }
 
+/// Alignment edge for structured status bar entries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StatusBarAlignment {
+    Left,
+    Right,
+}
+
+/// Optional structured status bar item matching VS Code's status bar model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusBarItem {
+    pub id: String,
+    pub text: String,
+    pub alignment: StatusBarAlignment,
+    /// Higher priority items remain visible longer when the bar narrows.
+    pub priority: i32,
+    pub tooltip: Option<String>,
+    pub action: Option<String>,
+}
+
+impl StatusBarItem {
+    pub fn new(id: impl Into<String>, text: impl Into<String>, alignment: StatusBarAlignment) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+            alignment,
+            priority: 0,
+            tooltip: None,
+            action: None,
+        }
+    }
+
+    pub fn with_priority(mut self, priority: i32) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    pub fn with_action(mut self, action: impl Into<String>) -> Self {
+        self.action = Some(action.into());
+        self
+    }
+}
+
 pub struct WorkbenchBottomBar {
     id: WidgetId,
     bounds: Rect,
@@ -852,6 +899,9 @@ pub struct WorkbenchBottomBar {
     fallback_left: String,
     fallback_center: String,
     fallback_right: String,
+    items: Vec<StatusBarItem>,
+    item_bounds: Vec<(String, Rect)>,
+    hovered_item: Option<String>,
     style: WorkbenchBottomBarStyle,
     theme_managed: bool,
     dirty: bool,
@@ -875,6 +925,9 @@ impl WorkbenchBottomBar {
             fallback_left: "main".into(),
             fallback_center: String::new(),
             fallback_right: "Ln 1, Col 1   UTF-8".into(),
+            items: Vec::new(),
+            item_bounds: Vec::new(),
+            hovered_item: None,
             style: WorkbenchBottomBarStyle::default(),
             theme_managed: true,
             dirty: true,
@@ -946,6 +999,95 @@ impl WorkbenchBottomBar {
         self.fallback_center = text;
         self.dirty = true;
         true
+    }
+
+    pub fn items(&self) -> &[StatusBarItem] {
+        &self.items
+    }
+
+    pub fn set_items(&mut self, items: Vec<StatusBarItem>) {
+        self.items = items;
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn add_item(&mut self, item: StatusBarItem) {
+        self.items.push(item);
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    pub fn clear_items(&mut self) {
+        if !self.items.is_empty() {
+            self.items.clear();
+            self.item_bounds.clear();
+            self.hovered_item = None;
+            self.layout_dirty = true;
+            self.dirty = true;
+        }
+    }
+
+    pub fn hovered_item(&self) -> Option<&StatusBarItem> {
+        let id = self.hovered_item.as_deref()?;
+        self.items.iter().find(|item| item.id == id)
+    }
+
+    /// Computes which structured items fit within `total_width`, collapsing lowest priority first.
+    pub fn layout_items(&self, origin: Vec2, total_width: f32, height: f32) -> Vec<(String, Rect)> {
+        if self.items.is_empty() {
+            return Vec::new();
+        }
+        let pad_x = 10.0;
+        let gap = 12.0;
+        let available = (total_width - pad_x * 2.0).max(0.0);
+        let mut measured: Vec<(usize, f32)> = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| {
+                let w = eui::widgets::widget::estimate_text_size(&item.text, 9.5).x + 8.0;
+                (idx, w)
+            })
+            .collect();
+        // Keep highest priority items first when space is constrained.
+        measured.sort_by(|(a, _), (b, _)| {
+            self.items[*b]
+                .priority
+                .cmp(&self.items[*a].priority)
+                .then_with(|| a.cmp(b))
+        });
+        let mut used = 0.0;
+        let mut keep = vec![false; self.items.len()];
+        let mut kept_count = 0usize;
+        for (idx, w) in measured {
+            let extra = if kept_count == 0 { w } else { w + gap };
+            if used + extra <= available {
+                used += extra;
+                keep[idx] = true;
+                kept_count += 1;
+            }
+        }
+        let mut out = Vec::with_capacity(kept_count);
+        let mut left_x = origin.x + pad_x;
+        let mut right_x = origin.x + total_width - pad_x;
+        for (idx, item) in self.items.iter().enumerate() {
+            if !keep[idx] {
+                continue;
+            }
+            let w = eui::widgets::widget::estimate_text_size(&item.text, 9.5).x + 8.0;
+            match item.alignment {
+                StatusBarAlignment::Left => {
+                    out.push((item.id.clone(), rect_xywh(left_x, origin.y, w, height)));
+                    left_x += w + gap;
+                }
+                StatusBarAlignment::Right => {
+                    right_x -= w;
+                    out.push((item.id.clone(), rect_xywh(right_x, origin.y, w, height)));
+                    right_x -= gap;
+                }
+            }
+        }
+        out
     }
 
     fn layout_slot(slot: &mut Option<WidgetRef>, bounds: Rect, max_width: f32) {
@@ -1026,6 +1168,7 @@ impl Widget for WorkbenchBottomBar {
                 size,
             );
         }
+        self.item_bounds = self.layout_items(self.bounds.min, self.bounds.width(), max_size.y);
         self.layout_dirty = false;
         self.dirty = true;
     }
@@ -1063,7 +1206,26 @@ impl Widget for WorkbenchBottomBar {
             );
             renderer.pop_clip();
         };
-        if self.left.is_none() {
+        if !self.items.is_empty() {
+            for (id, rect) in &self.item_bounds {
+                if let Some(item) = self.items.iter().find(|it| it.id == *id) {
+                    if self.hovered_item.as_deref() == Some(id.as_str()) {
+                        renderer.draw_rect(
+                            *rect,
+                            Some(Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                            None,
+                        );
+                    }
+                    renderer.draw_text(
+                        Vec2::new(rect.min.x + 4.0, self.bounds.min.y + 6.0),
+                        &item.text,
+                        self.style.text,
+                        9.5,
+                        None,
+                    );
+                }
+            }
+        } else if self.left.is_none() {
             let end = if center_text {
                 center_left - 8.0
             } else {
@@ -1086,7 +1248,7 @@ impl Widget for WorkbenchBottomBar {
                 center_right,
             );
         }
-        if self.right.is_none() {
+        if self.items.is_empty() && self.right.is_none() {
             let start = if center_text {
                 center_right + 8.0
             } else {
@@ -1155,6 +1317,47 @@ impl Widget for WorkbenchBottomBar {
             self.style = WorkbenchBottomBarStyle::from_theme(theme);
             self.layout_dirty = true;
             self.dirty = true;
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &mut eui::EventContext<'_>, event: &eui::UiEvent) {
+        if self.items.is_empty() || ctx.phase() != eui::UiEventPhase::Target {
+            return;
+        }
+        if let eui::UiEventKind::Pointer(pointer) = &event.kind {
+            let hit = self
+                .item_bounds
+                .iter()
+                .find(|(_, rect)| rect_contains(*rect, pointer.position))
+                .map(|(id, _)| id.clone());
+            match pointer.kind {
+                eui::PointerEventKind::Leave | eui::PointerEventKind::Cancel => {
+                    if self.hovered_item.take().is_some() {
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
+                }
+                eui::PointerEventKind::Enter | eui::PointerEventKind::Move => {
+                    if self.hovered_item != hit {
+                        self.hovered_item = hit;
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
+                }
+                eui::PointerEventKind::Down if pointer.button == eui::PointerButton::Primary => {
+                    if let Some(id) = hit
+                        && let Some(item) = self.items.iter().find(|it| it.id == id)
+                    {
+                        let value = item.action.clone().unwrap_or_else(|| item.id.clone());
+                        ctx.emit_action_value(
+                            eui::UiActionKind::Activated,
+                            eui::UiActionValue::Text(value),
+                        );
+                        ctx.stop_propagation();
+                    }
+                }
+                _ => {}
+            }
         }
     }
 

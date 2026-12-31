@@ -1,12 +1,14 @@
 mod chrome;
 mod dragging;
 mod layout;
+mod shortcuts;
 mod types;
 mod widget;
 
+pub use shortcuts::{WorkbenchKeyChord, WorkbenchKeymap, WorkbenchShortcut};
 pub use types::{
     WorkbenchChrome, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchRegion, WorkbenchSide,
-    WorkbenchStyle, WorkbenchStylePatch,
+    WorkbenchSplitterStyle, WorkbenchStyle, WorkbenchStylePatch,
 };
 
 use eui::font::MeasurementStamp;
@@ -15,6 +17,7 @@ use eui::{
 };
 use math::{Rect, Vec2};
 use uuid::Uuid;
+use web_time::{Duration, Instant};
 
 use crate::SideBarPage;
 use crate::activity_bar::ActivityTarget;
@@ -64,6 +67,11 @@ pub struct Workbench {
     arranged_font: Option<MeasurementStamp>,
     splitters: Vec<WorkbenchSplitter>,
     hovered_splitter: Option<SplitterKind>,
+    splitter_hover_started: Option<(SplitterKind, Instant)>,
+    splitter_hover_highlighted: Option<SplitterKind>,
+    splitter_hover_delay: Duration,
+    last_splitter_click: Option<(SplitterKind, Instant)>,
+    keymap: WorkbenchKeymap,
     splitter_pointer: Option<Vec2>,
     dragging_splitter: Option<SplitterDrag>,
     side_bar_drag_candidate: Option<SideBarPageDragCandidate>,
@@ -181,6 +189,11 @@ impl Workbench {
             arranged_font: None,
             splitters: Vec::new(),
             hovered_splitter: None,
+            splitter_hover_started: None,
+            splitter_hover_highlighted: None,
+            splitter_hover_delay: Duration::from_millis(250),
+            last_splitter_click: None,
+            keymap: WorkbenchKeymap::default(),
             splitter_pointer: None,
             dragging_splitter: None,
             side_bar_drag_candidate: None,
@@ -398,6 +411,114 @@ impl Workbench {
             widget.layout(auxiliary.min, auxiliary.size());
         }
         runtime
+    }
+
+    pub fn keymap(&self) -> &WorkbenchKeymap {
+        &self.keymap
+    }
+
+    pub fn set_keymap(&mut self, keymap: WorkbenchKeymap) {
+        self.keymap = keymap;
+    }
+
+    pub fn splitter_hover_delay(&self) -> Duration {
+        self.splitter_hover_delay
+    }
+
+    pub fn set_splitter_hover_delay(&mut self, delay: Duration) {
+        self.splitter_hover_delay = delay;
+        if delay.is_zero() {
+            if let Some(kind) = self.hovered_splitter {
+                self.splitter_hover_highlighted = Some(kind);
+                self.splitter_hover_started = None;
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Dispatches a platform-neutral key chord through the active workbench keymap.
+    pub fn handle_key_chord(&mut self, chord: WorkbenchKeyChord) -> eui::WidgetUpdate {
+        let Some(shortcut) = self.keymap.match_chord(chord) else {
+            return eui::WidgetUpdate::default();
+        };
+        self.handle_shortcut(shortcut)
+    }
+
+    /// Executes a logical workbench shortcut, returning the resulting layout/action update.
+    pub fn handle_shortcut(&mut self, shortcut: WorkbenchShortcut) -> eui::WidgetUpdate {
+        let mut output = eui::WidgetUpdate::default();
+        match shortcut {
+            WorkbenchShortcut::TogglePrimarySideBar => {
+                self.toggle_primary_side_bar();
+                output.layout_requested = true;
+                output.actions.push(
+                    UiAction::new(self.id, UiActionKind::ViewChanged).with_value(
+                        UiActionValue::Text(format!(
+                            "primary-side-bar:{}",
+                            self.layout_state.primary_side_bar_visible
+                        )),
+                    ),
+                );
+            }
+            WorkbenchShortcut::TogglePanel => {
+                self.toggle_panel();
+                output.layout_requested = true;
+                output.actions.push(
+                    UiAction::new(self.id, UiActionKind::ViewChanged).with_value(
+                        UiActionValue::Text(format!(
+                            "panel:{}",
+                            self.layout_state.panel_visible
+                        )),
+                    ),
+                );
+            }
+            WorkbenchShortcut::ToggleSecondarySideBar => {
+                self.toggle_secondary_side_bar();
+                output.layout_requested = true;
+                output.actions.push(
+                    UiAction::new(self.id, UiActionKind::ViewChanged).with_value(
+                        UiActionValue::Text(format!(
+                            "secondary-side-bar:{}",
+                            self.layout_state.secondary_side_bar_visible
+                        )),
+                    ),
+                );
+            }
+            WorkbenchShortcut::Escape => {
+                if self.handle_escape_cascade() {
+                    output.layout_requested = true;
+                }
+            }
+        }
+        output
+    }
+
+    /// Escape cascade matching VS Code: cancel drag -> cancel splitter resize -> restore maximized.
+    pub(super) fn handle_escape_cascade(&mut self) -> bool {
+        if self.cancel_side_bar_drag() {
+            return true;
+        }
+        if self.dragging_splitter.is_some() {
+            self.cancel_splitter();
+            return true;
+        }
+        if self.editor_maximized {
+            self.set_editor_maximized(false);
+            return true;
+        }
+        if self.layout_state.panel_maximized {
+            self.layout_state.panel_maximized = false;
+            self.layout_dirty = true;
+            self.dirty = true;
+            return true;
+        }
+        if self.layout_state.secondary_side_bar_maximized {
+            self.layout_state.secondary_side_bar_maximized = false;
+            self.layout_dirty = true;
+            self.dirty = true;
+            return true;
+        }
+        false
     }
 
     pub fn has_exclusive_body(&self) -> bool {

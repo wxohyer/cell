@@ -222,6 +222,7 @@ impl Workbench {
             .downcast_mut::<SideBarHost>()
         {
             host.set_visible(secondary_visible);
+            host.set_maximized(self.layout_state.secondary_side_bar_maximized);
             host.set_view_axis(SideBarViewAxis::Vertical);
         }
         if let Some(host) = self.panel.as_any_mut().downcast_mut::<SideBarHost>() {

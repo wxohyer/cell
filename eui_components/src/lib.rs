@@ -83,8 +83,8 @@ pub use project_explorer::{
 pub use project_drag as drag;
 pub use scoped_message::ScopedMessageHost;
 pub use side_bar_host::{
-    SideBarHost, SideBarHostStyle, SideBarHostStylePatch, SideBarPage, SideBarPageInfo,
-    SideBarView, SideBarViewAxis, SideBarViewPlacement,
+    SideBarHeaderAction, SideBarHost, SideBarHostStyle, SideBarHostStylePatch, SideBarPage,
+    SideBarPageInfo, SideBarView, SideBarViewAxis, SideBarViewPlacement,
 };
 pub use stat_overlay::{
     ActiveStatGroups, StatOverlay, StatOverlayStyle, StatOverlayStylePatch, StatSnapshot,

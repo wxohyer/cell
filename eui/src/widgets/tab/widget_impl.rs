@@ -211,9 +211,11 @@ impl Widget for TabView {
                 )
             })
             .collect::<Vec<_>>();
-        let viewport_width = self.tab_bar_bounds.width().max(0.0);
+        let strip_bounds = self.tab_strip_bounds();
+        let viewport_width = strip_bounds.width().max(0.0);
         let total_width = tab_widths.iter().sum::<f32>()
             + self.style.tab_spacing * tab_widths.len().saturating_sub(1) as f32;
+        self.total_tabs_width = total_width;
         self.tab_scroll.max_scroll = (total_width - viewport_width).max(0.0);
         self.tab_scroll.clamp_offset();
         if (self.reveal_active_tab || self.reveal_focused_tab || bar_width_changed)
@@ -298,14 +300,14 @@ impl Widget for TabView {
             );
             let text_clip = Rect::from_min_max(
                 Vec2::new(
-                    text_area_min.max(self.tab_bar_bounds.min.x),
-                    tab_bounds.min.y.max(self.tab_bar_bounds.min.y),
+                    text_area_min.max(strip_bounds.min.x),
+                    tab_bounds.min.y.max(strip_bounds.min.y),
                 ),
                 Vec2::new(
                     text_area_max
-                        .min(self.tab_bar_bounds.max.x)
-                        .max(text_area_min.max(self.tab_bar_bounds.min.x)),
-                    tab_bounds.max.y.min(self.tab_bar_bounds.max.y),
+                        .min(strip_bounds.max.x)
+                        .max(text_area_min.max(strip_bounds.min.x)),
+                    tab_bounds.max.y.min(strip_bounds.max.y),
                 ),
             );
 
@@ -393,6 +395,7 @@ impl Widget for TabView {
     fn render(&self, renderer: &mut Renderer) {
         draw_container_background(renderer, self.bounds, &self.style.container);
 
+        let tab_strip_bounds = self.tab_strip_bounds();
         if self.tab_bar_visibility == TabBarVisibility::Visible {
             renderer.draw_rect(self.tab_bar_bounds, Some(self.style.bar_background), None);
             if self.style.appearance == TabBarAppearance::ConnectedFolder
@@ -408,7 +411,7 @@ impl Widget for TabView {
                     None,
                 );
             }
-            renderer.push_clip(self.tab_bar_bounds);
+            renderer.push_clip(tab_strip_bounds);
         }
         let cull_tabs = self.tab_bar_visibility == TabBarVisibility::Visible
             && !renderer.is_recording_widgets();
@@ -420,10 +423,10 @@ impl Widget for TabView {
                 }
                 let layout = &self.layouts[index];
                 if cull_tabs {
-                    if layout.bounds.max.x < self.tab_bar_bounds.min.x {
+                    if layout.bounds.max.x < tab_strip_bounds.min.x {
                         continue;
                     }
-                    if layout.bounds.min.x > self.tab_bar_bounds.max.x {
+                    if layout.bounds.min.x > tab_strip_bounds.max.x {
                         break;
                     }
                 }
@@ -498,9 +501,9 @@ impl Widget for TabView {
                 let layout = &self.layouts[active_index];
                 let in_view = !cull_tabs
                     || (layout.bounds.max.x + self.style.active_fillet_radius
-                        >= self.tab_bar_bounds.min.x
+                        >= tab_strip_bounds.min.x
                         && layout.bounds.min.x - self.style.active_fillet_radius
-                            <= self.tab_bar_bounds.max.x);
+                            <= tab_strip_bounds.max.x);
                 if in_view {
                     let is_dragged = self.dragged_tab == Some(page.id);
                     self.render_connected_folder_active_chrome(renderer, layout.bounds);
@@ -798,11 +801,12 @@ impl crate::widgets::widget::WidgetSurface for TabView {
     }
 
     fn accepts_wheel_input_at(&self, position: Vec2) -> bool {
+        let strip = self.tab_strip_bounds();
         self.tab_bar_visibility == TabBarVisibility::Visible
-            && self.tab_bar_bounds.width() > f32::EPSILON
-            && self.tab_bar_bounds.height() > f32::EPSILON
+            && strip.width() > f32::EPSILON
+            && strip.height() > f32::EPSILON
             && self.tab_scroll.max_scroll > f32::EPSILON
-            && rect_contains(self.tab_bar_bounds, position)
+            && rect_contains(strip, position)
     }
 
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {

@@ -1,14 +1,14 @@
 use eui::OverlayWidget;
 use eui::widgets::widget::text_measure::active_font_measurement_stamp;
 use eui::{
-    EventContext, EventState, IconRequestCollector, OverlayDescriptor, OverlayDismissPolicy,
-    OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind, Renderer, StrokeStyle,
-    Theme, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId,
-    WidgetInvalidation,
+    CursorIcon, EventContext, EventState, IconRequestCollector, OverlayDescriptor,
+    OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind,
+    Renderer, StrokeStyle, Theme, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
+    UiKey, Widget, WidgetId, WidgetInvalidation,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
-use crate::ActivityBar;
+use crate::{ActivityBar, SideBarHeaderAction, SideBarHost};
 use super::types::{
     SideBarPageDragCandidate, SideBarPageDragOutcome, SideBarSlot, WorkbenchGeometry,
     WorkbenchRegion, WorkbenchStyle, rect_contains, rect_xywh, zero_at,
@@ -306,13 +306,43 @@ impl Widget for Workbench {
         }
         if let Some(target) = &self.side_bar_drop_target {
             let accent = self.style.splitter_active;
-            let fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 38);
-            renderer.draw_rounded_rect(
-                target.bounds,
-                CornerRadii::same(self.style.region_corner_radius.max(0.0)),
-                Some(fill),
-                Some(StrokeStyle::new(accent, 2.0)),
-            );
+            if let Some(caret_x) = target.caret_x {
+                let top = target.bounds.min.y + 3.0;
+                let bottom = (target.bounds.max.y - 2.0).max(top + 4.0);
+                let cx = caret_x.round();
+                let halo = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 56);
+                renderer.draw_rect(
+                    Rect::from_min_max(Vec2::new(cx - 2.5, top), Vec2::new(cx + 2.5, bottom)),
+                    Some(halo),
+                    None,
+                );
+                renderer.draw_rect(
+                    Rect::from_min_max(Vec2::new(cx - 1.0, top), Vec2::new(cx + 1.0, bottom)),
+                    Some(accent),
+                    None,
+                );
+                renderer.draw_rect(
+                    Rect::from_min_max(Vec2::new(cx - 2.5, top), Vec2::new(cx + 2.5, top + 2.0)),
+                    Some(accent),
+                    None,
+                );
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(cx - 2.5, bottom - 2.0),
+                        Vec2::new(cx + 2.5, bottom),
+                    ),
+                    Some(accent),
+                    None,
+                );
+            } else {
+                let fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 38);
+                renderer.draw_rounded_rect(
+                    target.bounds,
+                    CornerRadii::same(self.style.region_corner_radius.max(0.0)),
+                    Some(fill),
+                    Some(StrokeStyle::new(accent, 2.0)),
+                );
+            }
         }
         // Sashes stay above child backgrounds so the structural gutter and
         // grip remain visible at fractional window scale factors.
@@ -352,6 +382,15 @@ impl Widget for Workbench {
             if self.exclusive_layout_controls().is_some() {
                 self.handle_layout_control_pointer(ctx, event);
             }
+            return;
+        }
+        if let UiEventKind::Key(key) = &event.kind
+            && key.key == UiKey::Escape
+            && self.cancel_side_bar_drag()
+        {
+            ctx.release_pointer();
+            ctx.request_paint();
+            ctx.stop_propagation();
             return;
         }
         if let UiEventKind::Pointer(pointer) = &event.kind
@@ -410,13 +449,17 @@ impl Widget for Workbench {
             && let Some((source, container, key, title, icon)) =
                 self.side_bar_view_header_at(ctx.target(), pointer.position)
         {
+            let width = (title.chars().count() as f32 * 7.2 + 28.0).clamp(88.0, 240.0);
             self.side_bar_drag_candidate = Some(SideBarPageDragCandidate {
                 source,
                 source_container: Some(container),
+                source_tab_id: None,
                 key,
                 title,
                 icon,
                 origin: pointer.position,
+                grab_offset: Vec2::new(width * 0.5, 15.0),
+                ghost_size: Vec2::new(width, 30.0),
             });
         }
         if let UiEventKind::Pointer(pointer) = &event.kind
@@ -496,6 +539,7 @@ impl Widget for Workbench {
                 match self.update_side_bar_page_drag(ctx.target(), pointer.kind, pointer.position) {
                     SideBarPageDragOutcome::Dragging => {
                         ctx.capture_pointer();
+                        ctx.set_cursor_icon(CursorIcon::Grabbing);
                         ctx.request_paint();
                     }
                     SideBarPageDragOutcome::Moved => {
@@ -546,8 +590,39 @@ impl Widget for Workbench {
                 ctx.apply_widget_update(self.update_splitters(*pointer));
             }
         }
-        if ctx.phase() == UiEventPhase::Bubble && self.sync_changed_activity_selection() {
-            ctx.request_layout();
+        if ctx.phase() == UiEventPhase::Bubble {
+            if self.sync_changed_activity_selection() {
+                ctx.request_layout();
+            }
+            if let Some(action) = self
+                .secondary_side_bar
+                .as_any_mut()
+                .downcast_mut::<SideBarHost>()
+                .and_then(SideBarHost::take_pending_header_action)
+            {
+                match action {
+                    SideBarHeaderAction::Maximize => {
+                        self.toggle_secondary_side_bar_maximized();
+                        ctx.request_layout();
+                        ctx.emit_action_value(
+                            UiActionKind::ViewChanged,
+                            UiActionValue::Text(format!(
+                                "secondary-side-bar-maximized:{}",
+                                self.layout_state.secondary_side_bar_maximized
+                            )),
+                        );
+                    }
+                    SideBarHeaderAction::Close => {
+                        self.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
+                        ctx.request_layout();
+                        ctx.emit_action_value(
+                            UiActionKind::ViewChanged,
+                            UiActionValue::Text("secondary-side-bar:false".to_owned()),
+                        );
+                    }
+                    SideBarHeaderAction::Overflow => {}
+                }
+            }
         }
         if let UiEventKind::Pointer(pointer) = &event.kind
             && pointer.button == PointerButton::Primary
@@ -557,6 +632,7 @@ impl Widget for Workbench {
             match self.update_side_bar_page_drag(ctx.target(), pointer.kind, pointer.position) {
                 SideBarPageDragOutcome::Dragging => {
                     ctx.capture_pointer();
+                    ctx.set_cursor_icon(CursorIcon::Grabbing);
                     ctx.request_paint();
                 }
                 SideBarPageDragOutcome::Moved => {
@@ -695,10 +771,10 @@ impl eui::OverlayWidget for Workbench {
 
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         let drag = self.side_bar_drag.as_ref()?;
-        let width = (drag.title.chars().count() as f32 * 7.0 + 42.0).clamp(120.0, 260.0);
+        let origin = drag.position - drag.grab_offset;
         Some(OverlayDescriptor {
             kind: OverlayKind::DragPreview,
-            bounds: rect_xywh(drag.position.x + 14.0, drag.position.y + 14.0, width, 30.0),
+            bounds: rect_xywh(origin.x, origin.y, drag.ghost_size.x, drag.ghost_size.y),
             pointer_policy: OverlayPointerPolicy::PassThrough,
             dismiss_policy: OverlayDismissPolicy::MANUAL,
             focus_scope: false,
@@ -713,28 +789,44 @@ impl eui::OverlayWidget for Workbench {
             return;
         };
         let ghost = descriptor.bounds;
-        renderer.draw_rounded_rect(
-            ghost,
-            CornerRadii::same(5.0),
-            Some(self.style.layout_control_hover_background),
-            Some(StrokeStyle::new(self.style.splitter_active, 1.0)),
+        let shadow = eui::Shadow {
+            offset: Vec2::new(0.0, 6.0),
+            spread: 0.0,
+            blur: 16.0,
+            color: Color32::from_rgba_unmultiplied(0, 0, 0, 88),
+        };
+        let bg = Color32::from_rgba_unmultiplied(
+            self.style.side_bar_background.r(),
+            self.style.side_bar_background.g(),
+            self.style.side_bar_background.b(),
+            235,
         );
-        let icon_bounds = rect_xywh(ghost.min.x + 7.0, ghost.min.y + 5.0, 20.0, 20.0);
-        if let Some(icon) = &drag.icon {
-            icon.render(renderer, icon_bounds, 16.0, self.style.text);
-        } else {
-            renderer.draw_rect(
-                rect_xywh(ghost.min.x + 9.0, ghost.min.y + 9.0, 11.0, 11.0),
-                None,
-                Some(StrokeStyle::new(self.style.text, 1.0)),
+        renderer.draw_rounded_rect_with_shadow(
+            ghost,
+            CornerRadii::same(6.0),
+            Some(bg),
+            Some(StrokeStyle::new(self.style.border, 1.0)),
+            Some(shadow),
+        );
+        let text_x = if let Some(icon) = &drag.icon {
+            let icon_bounds = rect_xywh(
+                ghost.min.x + 8.0,
+                ghost.min.y + (ghost.height() - 16.0) * 0.5,
+                16.0,
+                16.0,
             );
-        }
+            icon.render(renderer, icon_bounds, 16.0, self.style.text);
+            ghost.min.x + 28.0
+        } else {
+            ghost.min.x + 12.0
+        };
+        let text_y = ghost.min.y + (ghost.height() - 12.0) * 0.5;
         renderer.draw_text(
-            Vec2::new(ghost.min.x + 27.0, ghost.min.y + 9.0),
+            Vec2::new(text_x, text_y),
             &drag.title,
             self.style.text,
-            10.5,
-            Some((ghost.width() - 34.0).max(0.0)),
+            11.5,
+            Some((ghost.max.x - text_x - 10.0).max(0.0)),
         );
     }
 }

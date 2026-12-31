@@ -694,3 +694,177 @@ fn hidden_host_settles_layout_during_host_updates_and_reflows_retained_content_o
         0
     );
 }
+
+#[test]
+fn side_bar_host_uses_connected_folder_tabs_and_dynamic_overflow_menu() {
+    let mut host = SideBarHost::new();
+    host.set_tab_bar_visibility(eui::TabBarVisibility::Visible);
+    host.set_header_controls(true, true);
+    host.add_page("kimi", "Kimi Code", Box::new(Label::new("kimi")));
+    host.add_page("codex", "Codex", Box::new(Label::new("codex")));
+
+    let theme = eui::Theme::default();
+    assert_eq!(
+        host.tabs().style().appearance,
+        eui::TabBarAppearance::ConnectedFolder
+    );
+    assert_eq!(host.tabs().style().bar_background, theme.palette.shell);
+    assert_eq!(host.tabs().style().active_tab_color, theme.palette.surface);
+
+    let id = host.id();
+    let mut scene = UiScene::new(host);
+    // Wide enough for both tabs + [ ] and x controls -> no "..." button.
+    let wide = Vec2::new(420.0, 320.0);
+    scene.update(wide, UiInput::default());
+    scene
+        .with_widget(id, |widget| {
+            let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+            assert!(!host.has_overflow_button());
+            assert!(host.header_action_bounds(SideBarHeaderAction::Overflow).is_none());
+            assert!(host.header_action_bounds(SideBarHeaderAction::Maximize).is_some());
+            assert!(host.header_action_bounds(SideBarHeaderAction::Close).is_some());
+        })
+        .unwrap();
+
+    // Add more tabs so the strip overflows horizontally -> "..." appears dynamically.
+    scene
+        .with_widget_mut(id, |widget| {
+            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+            host.add_page("outline", "Outline Symbols", Box::new(Label::new("outline")));
+            host.add_page("inspector", "Node Inspector", Box::new(Label::new("inspector")));
+        })
+        .unwrap();
+    let narrow = Vec2::new(260.0, 320.0);
+    scene.update(narrow, UiInput::default());
+    let overflow_btn = scene
+        .with_widget(id, |widget| {
+            let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+            assert!(host.has_overflow_button());
+            assert!(!host.is_overflow_menu_open());
+            let bounds = host
+                .header_action_bounds(SideBarHeaderAction::Overflow)
+                .expect("overflow button bounds");
+            (bounds.min + bounds.max) * 0.5
+        })
+        .unwrap();
+
+    // Click "..." to open the overflow dropdown menu.
+    scene.update(
+        narrow,
+        UiInput {
+            pointer: Some(PointerState {
+                position: overflow_btn,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        narrow,
+        UiInput {
+            pointer: Some(PointerState {
+                position: overflow_btn,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let item_point = scene
+        .with_widget(id, |widget| {
+            let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+            assert!(host.is_overflow_menu_open());
+            let item = host
+                .overflow_menu_item_bounds(3)
+                .expect("fourth tab item in overflow menu");
+            (item.min + item.max) * 0.5
+        })
+        .unwrap();
+
+    // Click the 4th item ("inspector") in the overflow dropdown -> switches tab & closes menu.
+    scene.update(
+        narrow,
+        UiInput {
+            pointer: Some(PointerState {
+                position: item_point,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        narrow,
+        UiInput {
+            pointer: Some(PointerState {
+                position: item_point,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    scene
+        .with_widget(id, |widget| {
+            let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+            assert_eq!(host.active_key(), Some("inspector"));
+            assert!(!host.is_overflow_menu_open());
+        })
+        .unwrap();
+
+    // Re-open overflow menu and press Escape -> menu dismisses cleanly.
+    scene.update(
+        narrow,
+        UiInput {
+            pointer: Some(PointerState {
+                position: overflow_btn,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        narrow,
+        UiInput {
+            pointer: Some(PointerState {
+                position: overflow_btn,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(
+        scene.with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<SideBarHost>()
+                .unwrap()
+                .is_overflow_menu_open()
+        }),
+        Some(true)
+    );
+    scene.update(
+        narrow,
+        UiInput {
+            cancel: true,
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(
+        scene.with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<SideBarHost>()
+                .unwrap()
+                .is_overflow_menu_open()
+        }),
+        Some(false)
+    );
+}
+

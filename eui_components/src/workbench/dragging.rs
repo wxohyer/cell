@@ -151,6 +151,45 @@ impl Workbench {
         }
     }
 
+    pub(super) fn clear_side_bar_dragged_tabs(&mut self) {
+        for slot in [
+            SideBarSlot::Primary,
+            SideBarSlot::Secondary,
+            SideBarSlot::Panel,
+        ] {
+            if let Some(host) = self.side_bar_host_mut(slot) {
+                host.tabs_mut().set_dragged_tab(None);
+            }
+        }
+    }
+
+    pub(super) fn cancel_side_bar_drag(&mut self) -> bool {
+        let active = self.side_bar_drag.is_some()
+            || self.side_bar_drag_candidate.is_some()
+            || self.side_bar_drop_target.is_some();
+        self.side_bar_drag_candidate = None;
+        self.side_bar_drag = None;
+        self.side_bar_drop_target = None;
+        self.clear_side_bar_dragged_tabs();
+        if active {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        active
+    }
+
+    fn is_noop_side_bar_insert(&self, target: SideBarSlot, index: usize) -> bool {
+        let Some(drag) = &self.side_bar_drag else {
+            return false;
+        };
+        if drag.source != target || drag.source_container.is_some() {
+            return false;
+        }
+        self.side_bar_host(target)
+            .and_then(|host| host.pages().iter().position(|page| page.key == drag.key))
+            .is_some_and(|src| index == src || index == src + 1)
+    }
+
     pub(super) fn side_bar_drop_target_at(&self, position: Vec2) -> Option<SideBarPageDropTarget> {
         if self.layout_state.activity_bar_visible
             && rect_contains(self.geometry.activity_bar, position)
@@ -180,6 +219,7 @@ impl Workbench {
                 target: SideBarSlot::Primary,
                 mode: SideBarPageDropMode::Insert { index },
                 bounds: self.geometry.activity_bar,
+                caret_x: None,
             });
         }
         for target in [
@@ -194,20 +234,33 @@ impl Workbench {
                 continue;
             }
             let tab_bar = host.tab_bar_bounds();
-            if rect_contains(tab_bar, position) {
-                let index = host
-                    .page_tab_at(position)
-                    .map(|(index, key)| {
-                        let after = host.page_tab_bounds(key).is_some_and(|bounds| {
-                            position.x >= (bounds.min.x + bounds.max.x) * 0.5
-                        });
-                        index + usize::from(after)
-                    })
-                    .unwrap_or(host.pages().len());
+            let strip = host.tabs().tab_strip_bounds();
+            if tab_bar.height() > 0.0 && rect_contains(tab_bar, position) {
+                let (index, caret_x) = if let Some((idx, key)) = host.page_tab_at(position) {
+                    if let Some(bounds) = host.page_tab_bounds(key) {
+                        let after = position.x >= (bounds.min.x + bounds.max.x) * 0.5;
+                        let x = if after { bounds.max.x } else { bounds.min.x };
+                        (idx + usize::from(after), x.clamp(strip.min.x, strip.max.x))
+                    } else {
+                        (idx, strip.min.x)
+                    }
+                } else {
+                    let tail_x = host
+                        .pages()
+                        .last()
+                        .and_then(|page| host.page_tab_bounds(&page.key))
+                        .map(|bounds| bounds.max.x)
+                        .unwrap_or(strip.min.x + 2.0);
+                    (host.pages().len(), tail_x.clamp(strip.min.x, strip.max.x))
+                };
+                if self.is_noop_side_bar_insert(target, index) {
+                    return None;
+                }
                 return Some(SideBarPageDropTarget {
                     target,
                     mode: SideBarPageDropMode::Insert { index },
-                    bounds: tab_bar,
+                    bounds: strip,
+                    caret_x: Some(caret_x),
                 });
             }
             let content = host.content_bounds();
@@ -251,6 +304,7 @@ impl Workbench {
                         placement,
                     },
                     bounds,
+                    caret_x: None,
                 });
             }
             return Some(SideBarPageDropTarget {
@@ -259,6 +313,7 @@ impl Workbench {
                     index: host.pages().len(),
                 },
                 bounds: host.bounds(),
+                caret_x: None,
             });
         }
         None
@@ -618,6 +673,16 @@ impl Workbench {
                     return SideBarPageDragOutcome::None;
                 };
                 let key = key.to_owned();
+                let source_tab_id = self.side_bar_host(source).and_then(|host| {
+                    host.tabs()
+                        .pages()
+                        .iter()
+                        .find(|page| page.key() == Some(key.as_str()))
+                        .map(eui::TabPage::id)
+                });
+                let tab_bounds = self
+                    .side_bar_host(source)
+                    .and_then(|host| host.page_tab_bounds(&key));
                 let page = self
                     .side_bar_host(source)
                     .and_then(|host| host.pages().iter().find(|page| page.key == key))
@@ -626,13 +691,30 @@ impl Workbench {
                     .as_ref()
                     .map(|page| page.title.clone())
                     .unwrap_or_else(|| key.clone());
+                let (grab_offset, ghost_size) = if let Some(bounds) = tab_bounds {
+                    let size = Vec2::new(
+                        bounds.width().clamp(72.0, 240.0),
+                        bounds.height().clamp(26.0, 34.0),
+                    );
+                    let offset = Vec2::new(
+                        (position.x - bounds.min.x).clamp(8.0, size.x - 8.0),
+                        (position.y - bounds.min.y).clamp(6.0, size.y - 6.0),
+                    );
+                    (offset, size)
+                } else {
+                    let width = (title.chars().count() as f32 * 7.2 + 28.0).clamp(88.0, 240.0);
+                    (Vec2::new(width * 0.5, 15.0), Vec2::new(width, 30.0))
+                };
                 self.side_bar_drag_candidate = Some(SideBarPageDragCandidate {
                     source,
                     source_container: None,
+                    source_tab_id,
                     key,
                     title,
                     icon: page.and_then(|page| page.icon),
                     origin: position,
+                    grab_offset,
+                    ghost_size,
                 });
                 SideBarPageDragOutcome::None
             }
@@ -642,14 +724,23 @@ impl Workbench {
                     && let Some(candidate) = &self.side_bar_drag_candidate
                     && (position - candidate.origin).length_squared() >= 36.0
                 {
+                    let source = candidate.source;
+                    let source_tab_id = candidate.source_tab_id;
                     self.side_bar_drag = Some(SideBarPageDrag {
-                        source: candidate.source,
+                        source,
                         source_container: candidate.source_container.clone(),
                         key: candidate.key.clone(),
                         title: candidate.title.clone(),
                         icon: candidate.icon.clone(),
                         position,
+                        grab_offset: candidate.grab_offset,
+                        ghost_size: candidate.ghost_size,
                     });
+                    if let Some(tab_id) = source_tab_id
+                        && let Some(host) = self.side_bar_host_mut(source)
+                    {
+                        host.tabs_mut().set_dragged_tab(Some(tab_id));
+                    }
                     started = true;
                 }
                 if started {
@@ -677,12 +768,15 @@ impl Workbench {
                         title: candidate.title.clone(),
                         icon: candidate.icon.clone(),
                         position,
+                        grab_offset: candidate.grab_offset,
+                        ghost_size: candidate.ghost_size,
                     });
                     self.side_bar_drop_target = self.side_bar_drop_target_at(position);
                 }
                 let drag = self.side_bar_drag.take();
                 let drop_target = self.side_bar_drop_target.take();
                 self.side_bar_drag_candidate = None;
+                self.clear_side_bar_dragged_tabs();
                 self.dirty = true;
                 self.layout_dirty = true;
                 match (drag, drop_target) {
@@ -697,11 +791,7 @@ impl Workbench {
                 }
             }
             PointerEventKind::Cancel => {
-                self.side_bar_drag_candidate = None;
-                self.side_bar_drag = None;
-                self.side_bar_drop_target = None;
-                self.dirty = true;
-                self.layout_dirty = true;
+                self.cancel_side_bar_drag();
                 SideBarPageDragOutcome::None
             }
             PointerEventKind::Enter | PointerEventKind::Leave => SideBarPageDragOutcome::None,

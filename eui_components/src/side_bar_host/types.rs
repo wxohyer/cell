@@ -207,8 +207,33 @@ pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SideBarHeaderAction {
+    Overflow,
+    Maximize,
+    Close,
+}
+
 pub(super) fn side_bar_tab_style(theme: &eui::Theme) -> TabStyle {
     let mut style = TabStyle::from_theme(theme);
+    let hover_overlay = match theme.mode {
+        eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+        eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 12),
+    };
+    let close_hover_bg = match theme.mode {
+        eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+        eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 18),
+    };
+    let close_pressed_bg = match theme.mode {
+        eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(255, 255, 255, 38),
+        eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 28),
+    };
+    let divider_color = match theme.mode {
+        eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+        eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 26),
+    };
+    style.appearance = eui::TabBarAppearance::ConnectedFolder;
+    style.close_button_visibility = eui::TabCloseButtonVisibility::ActiveOrHover;
     style.container.background = None;
     style.container.border_color = None;
     style.container.border_width = 0.0;
@@ -216,23 +241,33 @@ pub(super) fn side_bar_tab_style(theme: &eui::Theme) -> TabStyle {
     style.outer_padding = Vec2::ZERO;
     style.content_padding = Vec2::ZERO;
     style.bar_content_gap = 0.0;
-    style.tab_padding = Vec2::new(9.0, 5.0);
-    style.tab_spacing = 2.0;
-    style.font_size = 10.5;
+    style.tab_padding = Vec2::new(12.0, 5.0);
+    style.tab_spacing = 0.0;
+    style.font_size = 11.5;
     style.tab_min_width = 0.0;
-    style.tab_bar_height = 35.0;
-    style.tab_vertical_inset = 4.0;
-    style.tab_corner_radii = CornerRadii::same(4.0);
-    style.bar_background = theme.palette.surface;
-    style.active_tab_color = theme.palette.selection_surface();
+    style.tab_bar_height = 34.0;
+    style.tab_vertical_inset = 3.0;
+    style.tab_corner_radii = CornerRadii::new(8.0, 8.0, 0.0, 0.0);
+    style.active_fillet_radius = 6.0;
+    style.bar_background = theme.palette.shell;
+    style.bar_border_color = theme.palette.border;
+    style.active_border_color = theme.palette.border;
+    style.divider_color = divider_color;
+    style.active_tab_color = theme.palette.surface;
     style.inactive_tab_color = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-    style.hover_tab_color = theme.palette.elevated;
-    style.active_text_color = match theme.mode {
-        eui::ThemeMode::Dark => theme.palette.accent,
-        eui::ThemeMode::Light => theme.palette.text,
-    };
+    style.hover_tab_color = hover_overlay;
+    style.active_text_color = theme.palette.text;
     style.inactive_text_color = theme.palette.muted;
     style.hover_text_color = theme.palette.text;
+    style.close_button_size = Vec2::new(18.0, 18.0);
+    style.close_button_padding = 6.0;
+    style.close_icon_thickness = 1.4;
+    style.close_icon_color = theme.palette.muted;
+    style.close_icon_hover_color = theme.palette.text;
+    style.close_icon_pressed_color = theme.palette.text;
+    style.close_hover_background = close_hover_bg;
+    style.close_pressed_background = close_pressed_bg;
+    style.close_corner_radius = 4.0;
     style
 }
 

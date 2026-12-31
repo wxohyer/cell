@@ -31,6 +31,8 @@ fn detached_drag_preview_declares_its_registered_icon_before_paint() {
         title: "Outline".to_owned(),
         icon: Some(ActivityIcon::Ref(eui::IconRef::from_static("test/outline"))),
         position: Vec2::new(600.0, 240.0),
+        grab_offset: Vec2::new(-14.0, -14.0),
+        ghost_size: Vec2::new(120.0, 30.0),
     });
     let mut requests = IconRequestCollector::new(workbench.bounds(), 2.0);
     workbench.collect_icon_requests(&mut requests);
@@ -1021,6 +1023,7 @@ fn primary_activity_presentation_tracks_top_view_and_container_remains_draggable
             target: SideBarSlot::Secondary,
             mode: SideBarPageDropMode::Insert { index: 0 },
             bounds: zero_rect(),
+            caret_x: None,
         },
     ));
     let primary_page = &workbench
@@ -1481,7 +1484,7 @@ fn scrolled_workbench_panel_drag_uses_layout_coordinates_and_screen_overlay_boun
             ..UiInput::default()
         },
     );
-    scene
+    let grab_offset = scene
         .with_widget(id, |widget| {
             let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
             let drag = workbench
@@ -1495,6 +1498,7 @@ fn scrolled_workbench_panel_drag_uses_layout_coordinates_and_screen_overlay_boun
             );
             assert!(workbench.dragging_splitter.is_none());
             assert!(workbench.layout_state.primary_side_bar_visible);
+            drag.grab_offset
         })
         .unwrap();
     let ghost = scene
@@ -1575,7 +1579,7 @@ fn scrolled_workbench_panel_drag_uses_layout_coordinates_and_screen_overlay_boun
     );
     assert_eq!(
         ghost.min,
-        target + Vec2::splat(14.0),
+        target - grab_offset,
         "global drag preview must include ancestor scroll translation"
     );
 }
@@ -1852,6 +1856,8 @@ fn side_bar_drag_ghost_is_painted_after_splitter_chrome() {
         title: "PROPERTIES".to_owned(),
         icon: None,
         position: center - Vec2::new(14.0, 29.0),
+        grab_offset: Vec2::new(-14.0, -14.0),
+        ghost_size: Vec2::new(120.0, 30.0),
     });
     let ghost = rect_xywh(center.x, center.y - 15.0, 120.0, 30.0);
     let splitter_color = workbench.style.splitter_hover;
@@ -4329,4 +4335,283 @@ fn scene_routes_command_center_hover_and_click_to_workbench_action() {
             && action.kind == UiActionKind::Activated
             && action.value == UiActionValue::Text("command-center".to_owned())
     }));
+}
+
+#[test]
+fn secondary_side_bar_header_controls_maximize_restore_and_close() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "Explorer", Box::new(Label::new("files")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("kimi", "Kimi Code", Box::new(Label::new("kimi")));
+    secondary.add_page("codex", "Codex", Box::new(Label::new("codex")));
+    let mut panel = SideBarHost::new();
+    panel.add_page("terminal", "Terminal", Box::new(Label::new("term")));
+    let workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+    let id = workbench.id();
+    let size = Vec2::new(1280.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+
+    let (initial_secondary, max_btn) = scene
+        .with_widget(id, |widget| {
+            let wb = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let host = wb.side_bar_host(SideBarSlot::Secondary).unwrap();
+            let btn = host
+                .header_action_bounds(crate::SideBarHeaderAction::Maximize)
+                .expect("secondary sidebar should expose maximize button");
+            (
+                wb.region_bounds(WorkbenchRegion::SecondarySideBar),
+                (btn.min + btn.max) * 0.5,
+            )
+        })
+        .unwrap();
+
+    // Click [ ] maximize button -> Secondary Side Bar fills content between Title Bar and Status Bar.
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: max_btn,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: max_btn,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let (restore_btn, close_btn) = scene
+        .with_widget(id, |widget| {
+            let wb = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            assert!(wb.is_secondary_side_bar_maximized());
+            assert!(wb.region_bounds(WorkbenchRegion::TitleBar).height() > 0.0);
+            assert!(wb.region_bounds(WorkbenchRegion::StatusBar).height() > 0.0);
+            assert_eq!(
+                wb.region_bounds(WorkbenchRegion::SecondarySideBar).width(),
+                size.x
+            );
+            assert_eq!(wb.region_bounds(WorkbenchRegion::Editor).size(), Vec2::ZERO);
+            assert_eq!(
+                wb.region_bounds(WorkbenchRegion::PrimarySideBar).size(),
+                Vec2::ZERO
+            );
+            assert_eq!(wb.region_bounds(WorkbenchRegion::Panel).size(), Vec2::ZERO);
+            let host = wb.side_bar_host(SideBarSlot::Secondary).unwrap();
+            assert!(host.is_maximized());
+            let max_r = host
+                .header_action_bounds(crate::SideBarHeaderAction::Maximize)
+                .unwrap();
+            let close_r = host
+                .header_action_bounds(crate::SideBarHeaderAction::Close)
+                .unwrap();
+            ((max_r.min + max_r.max) * 0.5, (close_r.min + close_r.max) * 0.5)
+        })
+        .unwrap();
+
+    // Click [ ] again -> restores exact previous layout.
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: restore_btn,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: restore_btn,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    scene
+        .with_widget(id, |widget| {
+            let wb = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            assert!(!wb.is_secondary_side_bar_maximized());
+            assert_eq!(
+                wb.region_bounds(WorkbenchRegion::SecondarySideBar),
+                initial_secondary
+            );
+            assert!(wb.region_bounds(WorkbenchRegion::Editor).width() > 0.0);
+        })
+        .unwrap();
+
+    // Re-maximize, then click x close button -> hides Secondary Side Bar and clears maximized flag.
+    scene.with_widget_mut(id, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<Workbench>()
+            .unwrap()
+            .set_secondary_side_bar_maximized(true);
+    });
+    scene.update(size, UiInput::default());
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: close_btn,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: close_btn,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    scene
+        .with_widget(id, |widget| {
+            let wb = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            assert!(!wb.layout_state().secondary_side_bar_visible);
+            assert!(!wb.is_secondary_side_bar_maximized());
+            assert!(wb.region_bounds(WorkbenchRegion::Editor).width() > 0.0);
+        })
+        .unwrap();
+}
+
+#[test]
+fn secondary_side_bar_tab_drag_shows_caret_dims_source_suppresses_noop_and_cancels_on_escape() {
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("kimi", "Kimi Code", Box::new(Label::new("kimi")));
+    secondary.add_page("codex", "Codex", Box::new(Label::new("codex")));
+    secondary.add_page("notes", "Notes", Box::new(Label::new("notes")));
+    let workbench = Workbench::new(
+        Box::new(SideBarHost::new()),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(SideBarHost::new()),
+    );
+    let id = workbench.id();
+    let size = Vec2::new(1280.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+
+    let (kimi_center, kimi_right, notes_right) = scene
+        .with_widget(id, |widget| {
+            let wb = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let host = wb.side_bar_host(SideBarSlot::Secondary).unwrap();
+            let kimi = host.page_tab_bounds("kimi").unwrap();
+            let notes = host.page_tab_bounds("notes").unwrap();
+            (
+                (kimi.min + kimi.max) * 0.5,
+                Vec2::new(kimi.max.x - 2.0, (kimi.min.y + kimi.max.y) * 0.5),
+                Vec2::new(notes.max.x - 2.0, (notes.min.y + notes.max.y) * 0.5),
+            )
+        })
+        .unwrap();
+
+    // Press on Kimi Code tab and drag slightly right (still a no-op slot) -> dimmed source, no-op suppressed.
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: kimi_center,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: kimi_right,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    scene
+        .with_widget(id, |widget| {
+            let wb = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let host = wb.side_bar_host(SideBarSlot::Secondary).unwrap();
+            assert!(wb.side_bar_drag.is_some());
+            assert!(host.tabs().dragged_tab().is_some());
+            assert!(
+                wb.side_bar_drop_target.is_none(),
+                "dragging onto own adjacent slot should be suppressed as no-op"
+            );
+        })
+        .unwrap();
+
+    // Drag over right half of Notes tab -> crisp insertion caret appears.
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: notes_right,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    scene
+        .with_widget(id, |widget| {
+            let wb = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let target = wb
+                .side_bar_drop_target
+                .as_ref()
+                .expect("drop target over Notes tab");
+            assert!(target.caret_x.is_some());
+            assert!(matches!(target.mode, SideBarPageDropMode::Insert { index: 3 }));
+        })
+        .unwrap();
+
+    // Press Escape -> cancels drag, clears source dimming, preserves original tab order.
+    scene.update(
+        size,
+        UiInput {
+            cancel: true,
+            ..UiInput::default()
+        },
+    );
+    scene
+        .with_widget(id, |widget| {
+            let wb = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let host = wb.side_bar_host(SideBarSlot::Secondary).unwrap();
+            assert!(wb.side_bar_drag.is_none());
+            assert!(wb.side_bar_drop_target.is_none());
+            assert!(host.tabs().dragged_tab().is_none());
+            assert_eq!(
+                host.pages().iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
+                vec!["kimi", "codex", "notes"]
+            );
+        })
+        .unwrap();
 }

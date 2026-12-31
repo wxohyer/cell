@@ -1,4 +1,4 @@
-use eui::{CursorIcon, Theme};
+use eui::{CursorIcon, TabId, Theme};
 use math::{Color32, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +45,8 @@ pub struct WorkbenchLayoutState {
     pub activity_bar_visible: bool,
     pub primary_side_bar_visible: bool,
     pub secondary_side_bar_visible: bool,
+    #[serde(default)]
+    pub secondary_side_bar_maximized: bool,
     pub panel_visible: bool,
     pub panel_maximized: bool,
     pub status_bar_visible: bool,
@@ -65,6 +67,7 @@ impl Default for WorkbenchLayoutState {
             activity_bar_visible: true,
             primary_side_bar_visible: true,
             secondary_side_bar_visible: true,
+            secondary_side_bar_maximized: false,
             panel_visible: true,
             panel_maximized: false,
             status_bar_visible: true,
@@ -416,10 +419,13 @@ pub(super) enum SideBarSlot {
 pub(super) struct SideBarPageDragCandidate {
     pub(super) source: SideBarSlot,
     pub(super) source_container: Option<String>,
+    pub(super) source_tab_id: Option<TabId>,
     pub(super) key: String,
     pub(super) title: String,
     pub(super) icon: Option<ActivityIcon>,
     pub(super) origin: Vec2,
+    pub(super) grab_offset: Vec2,
+    pub(super) ghost_size: Vec2,
 }
 
 #[derive(Clone, Debug)]
@@ -430,6 +436,8 @@ pub(super) struct SideBarPageDrag {
     pub(super) title: String,
     pub(super) icon: Option<ActivityIcon>,
     pub(super) position: Vec2,
+    pub(super) grab_offset: Vec2,
+    pub(super) ghost_size: Vec2,
 }
 
 #[derive(Clone, Debug)]
@@ -437,6 +445,7 @@ pub(super) struct SideBarPageDropTarget {
     pub(super) target: SideBarSlot,
     pub(super) mode: SideBarPageDropMode,
     pub(super) bounds: Rect,
+    pub(super) caret_x: Option<f32>,
 }
 
 #[derive(Clone, Debug)]

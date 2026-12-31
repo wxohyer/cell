@@ -409,6 +409,8 @@ pub struct TabView {
     tab_bar_visibility: TabBarVisibility,
     bounds: Rect,
     tab_bar_bounds: Rect,
+    tab_bar_trailing_inset: f32,
+    total_tabs_width: f32,
     tab_scroll: ScrollMetrics,
     reveal_active_tab: bool,
     content_bounds: Rect,

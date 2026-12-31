@@ -125,6 +125,17 @@ impl Workbench {
             geometry.panel = content;
             return;
         }
+        if self.layout_state.secondary_side_bar_maximized
+            && self.layout_state.secondary_side_bar_visible
+        {
+            let hidden = zero_at(content.min);
+            geometry.activity_bar = hidden;
+            geometry.primary_side_bar = hidden;
+            geometry.editor = hidden;
+            geometry.panel = hidden;
+            geometry.secondary_side_bar = content;
+            return;
+        }
 
         let (activity_width, primary_width, secondary_width) =
             self.compute_side_sizes(content.width());

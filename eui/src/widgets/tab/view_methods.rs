@@ -36,6 +36,8 @@ impl TabView {
             tab_bar_visibility: TabBarVisibility::Visible,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             tab_bar_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            tab_bar_trailing_inset: 0.0,
+            total_tabs_width: 0.0,
             tab_scroll: ScrollMetrics::default(),
             reveal_active_tab: true,
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -267,7 +269,7 @@ impl TabView {
     }
 
     pub fn tab_at(&self, position: Vec2) -> Option<(usize, TabId)> {
-        if !rect_contains(self.tab_bar_bounds, position) {
+        if !rect_contains(self.tab_strip_bounds(), position) {
             return None;
         }
         self.layouts
@@ -278,7 +280,7 @@ impl TabView {
     }
 
     pub fn close_button_at(&self, position: Vec2) -> Option<TabId> {
-        if !rect_contains(self.tab_bar_bounds, position) {
+        if !rect_contains(self.tab_strip_bounds(), position) {
             return None;
         }
         self.layouts.iter().enumerate().find_map(|(index, layout)| {
@@ -295,6 +297,55 @@ impl TabView {
             .position(|page| page.id() == id)
             .and_then(|index| self.layouts.get(index))
             .map(|layout| layout.bounds)
+    }
+
+    /// 返回页签栏右侧为外部操作按钮预留的像素宽度。
+    pub fn tab_bar_trailing_inset(&self) -> f32 {
+        self.tab_bar_trailing_inset
+    }
+
+    /// 设置页签栏右侧为外部操作按钮预留的像素宽度；页签栏背景与底边线仍通栏绘制，但页签本身在右侧裁剪并滚动。
+    pub fn set_tab_bar_trailing_inset(&mut self, inset: f32) {
+        let inset = if inset.is_finite() {
+            inset.max(0.0)
+        } else {
+            0.0
+        };
+        if (self.tab_bar_trailing_inset - inset).abs() > f32::EPSILON {
+            self.tab_bar_trailing_inset = inset;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    /// 返回除去右侧预留操作区后可供页签绘制与命中的实际条带区域。
+    pub fn tab_strip_bounds(&self) -> Rect {
+        let max_x = (self.tab_bar_bounds.max.x - self.tab_bar_trailing_inset)
+            .max(self.tab_bar_bounds.min.x);
+        Rect::from_min_max(
+            self.tab_bar_bounds.min,
+            Vec2::new(max_x, self.tab_bar_bounds.max.y),
+        )
+    }
+
+    /// 返回所有页签排列所需的总宽度（不含右侧操作按钮预留）。
+    pub fn total_tabs_width(&self) -> f32 {
+        self.total_tabs_width
+    }
+
+    /// 返回当前页签条带是否发生水平溢出（可用于动态显示 `…` 溢出菜单按钮）。
+    pub fn has_tab_overflow(&self) -> bool {
+        self.tab_bar_visibility == TabBarVisibility::Visible
+            && self.tab_scroll.max_scroll > f32::EPSILON
+    }
+
+    /// 查询指定下标的页签当前是否被水平裁剪或滚出可见页签条带。
+    pub fn is_tab_overflowed(&self, index: usize) -> bool {
+        let Some(layout) = self.layouts.get(index) else {
+            return false;
+        };
+        let strip = self.tab_strip_bounds();
+        layout.bounds.min.x < strip.min.x - 0.5 || layout.bounds.max.x > strip.max.x + 0.5
     }
 
     pub(super) fn reset_transient_tab_state(&mut self) {

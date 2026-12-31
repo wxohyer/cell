@@ -1,3 +1,4 @@
+mod header_controls;
 mod types;
 mod view_stack;
 
@@ -8,8 +9,8 @@ mod refresh_tests;
 mod tests;
 
 pub use types::{
-    SideBarHostStyle, SideBarHostStylePatch, SideBarPage, SideBarPageInfo, SideBarView,
-    SideBarViewAxis, SideBarViewPlacement,
+    SideBarHeaderAction, SideBarHostStyle, SideBarHostStylePatch, SideBarPage, SideBarPageInfo,
+    SideBarView, SideBarViewAxis, SideBarViewPlacement,
 };
 
 use eui::WidgetSurface;
@@ -21,6 +22,7 @@ use math::{Color32, Rect, Vec2};
 use uuid::Uuid;
 
 use crate::ActivityIcon;
+use header_controls::HeaderControlLayout;
 use types::side_bar_tab_style;
 use view_stack::SideBarViewStack;
 
@@ -45,6 +47,15 @@ pub struct SideBarHost {
     style_patch: SideBarHostStylePatch,
     bounds: Rect,
     visible: bool,
+    maximize_button_enabled: bool,
+    close_button_enabled: bool,
+    maximized: bool,
+    header_controls: HeaderControlLayout,
+    hovered_header_action: Option<SideBarHeaderAction>,
+    pressed_header_action: Option<SideBarHeaderAction>,
+    pending_header_action: Option<SideBarHeaderAction>,
+    overflow_menu_open: bool,
+    hovered_overflow_item: Option<usize>,
     theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
@@ -85,6 +96,15 @@ impl SideBarHost {
             style_patch: SideBarHostStylePatch::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             visible: true,
+            maximize_button_enabled: false,
+            close_button_enabled: false,
+            maximized: false,
+            header_controls: HeaderControlLayout::default(),
+            hovered_header_action: None,
+            pressed_header_action: None,
+            pending_header_action: None,
+            overflow_menu_open: false,
+            hovered_overflow_item: None,
             theme_managed: true,
             dirty: true,
             layout_dirty: true,
@@ -626,7 +646,7 @@ impl Widget for SideBarHost {
         } else {
             0.0
         };
-        self.tabs.layout(
+        self.layout_tabs_with_header_controls(
             Vec2::new(origin.x, origin.y + title_height),
             Vec2::new(max_size.x, (max_size.y - title_height).max(0.0)),
         );
@@ -677,6 +697,7 @@ impl Widget for SideBarHost {
             );
         }
         renderer.render_widget(&self.tabs);
+        self.render_header_controls(renderer);
         if self.pages.is_empty() {
             let content = self.tabs.content_bounds();
             if content.width() > 0.0 && content.height() > 0.0 {
@@ -745,8 +766,18 @@ impl Widget for SideBarHost {
         self
     }
 
+    fn handle_event(&mut self, ctx: &mut eui::EventContext<'_>, event: &eui::UiEvent) {
+        let _ = self.handle_header_and_overlay_event(ctx, event);
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn as_overlay(&self) -> Option<&dyn eui::OverlayWidget> {
+        Some(self)
+    }
+    fn as_overlay_mut(&mut self) -> Option<&mut dyn eui::OverlayWidget> {
+        Some(self)
     }
     fn widget_policy(&self) -> eui::WidgetPolicy {
         eui::WidgetPolicy {
@@ -829,6 +860,10 @@ impl eui::WidgetSurface for SideBarHost {
         if let Some(toolbar) = &self.toolbar {
             visitor(toolbar.as_ref());
         }
+    }
+
+    fn captures_pointer_before_children(&self, position: Vec2) -> bool {
+        self.captures_header_or_menu_pointer(position)
     }
 
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {

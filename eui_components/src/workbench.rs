@@ -150,6 +150,7 @@ impl Workbench {
         {
             host.set_tab_bar_visibility(eui::TabBarVisibility::Visible);
             host.set_view_axis(SideBarViewAxis::Vertical);
+            host.set_header_controls(true, true);
         }
         if let Some(host) = panel.as_any_mut().downcast_mut::<SideBarHost>() {
             host.set_tab_bar_visibility(eui::TabBarVisibility::Visible);
@@ -409,6 +410,10 @@ impl Workbench {
     pub fn set_editor_maximized(&mut self, maximized: bool) {
         if self.editor_maximized != maximized {
             self.editor_maximized = maximized;
+            if maximized && self.layout_state.secondary_side_bar_maximized {
+                self.layout_state.secondary_side_bar_maximized = false;
+                self.sync_hosts_from_layout();
+            }
             self.cancel_splitter();
             self.dirty = true;
             self.layout_dirty = true;
@@ -606,12 +611,19 @@ impl Workbench {
                     }
                 }
                 WorkbenchRegion::SecondarySideBar => {
+                    if !visible && self.layout_state.secondary_side_bar_maximized {
+                        self.layout_state.secondary_side_bar_maximized = false;
+                    }
                     if let Some(host) = self
                         .secondary_side_bar
                         .as_any_mut()
                         .downcast_mut::<SideBarHost>()
                     {
                         host.set_visible(visible);
+                        host.set_maximized(self.layout_state.secondary_side_bar_maximized);
+                        if !visible {
+                            host.close_overflow_menu();
+                        }
                     }
                 }
                 WorkbenchRegion::Panel => {
@@ -650,11 +662,51 @@ impl Workbench {
         self.set_region_visible(WorkbenchRegion::Panel, visible);
     }
 
+    pub fn is_secondary_side_bar_maximized(&self) -> bool {
+        self.layout_state.secondary_side_bar_maximized
+    }
+
+    pub fn set_secondary_side_bar_maximized(&mut self, maximized: bool) {
+        let mut changed = self.layout_state.secondary_side_bar_maximized != maximized;
+        if changed {
+            self.cancel_splitter();
+            self.layout_state.secondary_side_bar_maximized = maximized;
+        }
+        if maximized {
+            if !self.layout_state.secondary_side_bar_visible {
+                self.layout_state.secondary_side_bar_visible = true;
+                changed = true;
+            }
+            if self.layout_state.panel_maximized {
+                self.layout_state.panel_maximized = false;
+                changed = true;
+            }
+            if self.editor_maximized {
+                self.editor_maximized = false;
+                changed = true;
+            }
+        }
+        self.sync_hosts_from_layout();
+        if changed {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    pub fn toggle_secondary_side_bar_maximized(&mut self) {
+        let maximized = !self.layout_state.secondary_side_bar_maximized;
+        self.set_secondary_side_bar_maximized(maximized);
+    }
+
     pub fn set_panel_maximized(&mut self, maximized: bool) {
         let mut changed = self.layout_state.panel_maximized != maximized;
         if changed {
             self.cancel_splitter();
             self.layout_state.panel_maximized = maximized;
+        }
+        if maximized && self.layout_state.secondary_side_bar_maximized {
+            self.layout_state.secondary_side_bar_maximized = false;
+            changed = true;
         }
         if maximized && !self.layout_state.panel_visible {
             self.layout_state.panel_visible = true;

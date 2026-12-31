@@ -105,6 +105,8 @@ const ELASTIC_STRETCH_WGSL: &str = r#"
 struct ElasticStretchUniform {
     // (pull_x, pull_y, falloff_exp, poisson_ratio)
     pull_and_params: vec4<f32>,
+    // (tint_weight, srgb_encoded_output, 0.0, 0.0)
+    tint_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -194,7 +196,29 @@ fn fs_main(inp: VsOut) -> @location(0) vec4<f32> {
         vec2<f32>(0.0, 0.0),
         vec2<f32>(1.0, 1.0),
     );
-    return textureSampleLevel(scene_tex, scene_sampler, src_uv, 0.0);
+    let base = textureSampleLevel(scene_tex, scene_sampler, src_uv, 0.0);
+    let tint_weight = clamp(params.tint_params.x, 0.0, 1.0);
+    if (tint_weight <= 1e-4) {
+        return base;
+    }
+    let strain_norm = clamp(length(vec2<f32>(eps_x, eps_y)) / 0.24, 0.0, 1.0);
+    let grad_curve = smoothstep(0.02, 1.0, strain_norm);
+    let edge_rim = safe_pow(grad_curve, 2.0);
+    // Multi-stop elastic tension gradient (linear RGB): outer cyan-azure -> inner indigo-violet.
+    var grad_rgb = mix(
+        vec3<f32>(0.06, 0.42, 0.92),
+        vec3<f32>(0.34, 0.14, 0.94),
+        edge_rim,
+    );
+    if (params.tint_params.y > 0.5) {
+        grad_rgb = vec3<f32>(
+            safe_pow(grad_rgb.r, 1.0 / 2.2),
+            safe_pow(grad_rgb.g, 1.0 / 2.2),
+            safe_pow(grad_rgb.b, 1.0 / 2.2),
+        );
+    }
+    let tint_alpha = clamp(tint_weight * (0.52 * grad_curve + 0.20 * edge_rim), 0.0, 0.80);
+    return vec4<f32>(mix(base.rgb, grad_rgb, tint_alpha), base.a);
 }
 "#;
 
@@ -202,9 +226,10 @@ fn fs_main(inp: VsOut) -> @location(0) vec4<f32> {
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 struct ElasticStretchUniform {
     pull_and_params: [f32; 4],
+    tint_params: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ElasticStretchUniform>() == 16);
+const _: () = assert!(std::mem::size_of::<ElasticStretchUniform>() == 32);
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
@@ -410,6 +435,8 @@ pub struct GraphCanvasDrawData<'a> {
     /// Signed nonlinear elastic overscroll pull `[pull_x, pull_y]` in `[-0.45, 0.45]`.
     /// When non-zero, the rendered scene is warped via a fullscreen rubber-membrane pixel-stretch pass.
     pub elastic_pull: [f32; 2],
+    /// Optional gradient tint overlay weight (`0.0..=1.0`) on deformed elastic regions (`0.0` = off).
+    pub elastic_tint_weight: f32,
 }
 
 struct WireLayerCompositePipeline {
@@ -1246,6 +1273,7 @@ impl GraphCanvasGpuTarget {
                 queue,
                 &ElasticStretchUniform {
                     pull_and_params: [data.elastic_pull[0], data.elastic_pull[1], 2.6, 0.14],
+                    tint_params: [data.elastic_tint_weight.clamp(0.0, 1.0), srgb_flag, 0.0, 0.0],
                 },
             );
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

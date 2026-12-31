@@ -1167,6 +1167,8 @@ impl GraphStudioApp {
         self.set_slider_by_xml("sld-cam-omega", it.camera.bounce_spring_omega);
         self.set_checkbox_by_xml("chk-cam-stretch", it.camera.micro_stretch_enabled);
         self.set_slider_by_xml("sld-cam-stretch-max", it.camera.micro_stretch_max);
+        self.set_checkbox_by_xml("chk-cam-stretch-tint", it.camera.elastic_tint_enabled);
+        self.set_slider_by_xml("sld-cam-stretch-tint-weight", it.camera.elastic_tint_weight);
         self.set_checkbox_by_xml("chk-trackpad-momentum", it.trackpad_momentum_enabled);
         self.set_checkbox_by_xml("chk-edge-auto-pan", it.edge_auto_pan_enabled);
         self.set_checkbox_by_xml("chk-marquee-select", it.marquee_select_enabled);
@@ -3058,6 +3060,8 @@ impl GraphStudioApp {
                     self.grid_style.show_origin_axes = val;
                 } else if match_id("chk-cam-stretch") {
                     self.interaction_tokens.camera.micro_stretch_enabled = val;
+                } else if match_id("chk-cam-stretch-tint") {
+                    self.interaction_tokens.camera.elastic_tint_enabled = val;
                 } else if match_id("chk-trackpad-momentum") {
                     self.interaction_tokens.trackpad_momentum_enabled = val;
                 } else if match_id("chk-edge-auto-pan") {
@@ -3177,6 +3181,8 @@ impl GraphStudioApp {
                     self.interaction_tokens.camera.bounce_spring_omega = val;
                 } else if match_id("sld-cam-stretch-max") {
                     self.interaction_tokens.camera.micro_stretch_max = val;
+                } else if match_id("sld-cam-stretch-tint-weight") {
+                    self.interaction_tokens.camera.elastic_tint_weight = val.clamp(0.0, 1.0);
                 } else if match_id("sld-tablet-reticle") {
                     self.interaction_tokens.touch.reticle_offset_px = val;
                 } else if match_id("sld-tablet-snap") {
@@ -4050,6 +4056,11 @@ impl EuiApplication for GraphStudioApp {
             pins: &self.node_batch.pins,
             static_batch_revision: Some(self.node_batch_revision),
             elastic_pull: [self.camera.stretch.pull.x, self.camera.stretch.pull.y],
+            elastic_tint_weight: if self.camera.config.elastic_tint_enabled {
+                self.camera.config.elastic_tint_weight.clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
         };
 
         match self.gpu_target.encode(

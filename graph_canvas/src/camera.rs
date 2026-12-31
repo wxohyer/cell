@@ -30,6 +30,8 @@ pub const CAMERA_ELASTIC_STRETCH_LIMIT: f32 = 0.45;
 pub const CAMERA_ELASTIC_FALLOFF_EXPONENT: f32 = 2.6;
 /// 弹性材料横向泊松收缩系数 `nu`（拉长轴靠近边界处伴随轻微横向收腰，四条视口边界保持严丝合缝）。
 pub const CAMERA_ELASTIC_POISSON_RATIO: f32 = 0.14;
+/// 弹性拉伸形变区域渐变色叠加默认权重（`0.0..=1.0`）。
+pub const CAMERA_ELASTIC_TINT_WEIGHT: f32 = 0.45;
 /// Apple `UIScrollView` 默认越界双曲阻尼系数 `c`（边界初始斜率，严格 ∈ (0, 1)）。
 pub const CAMERA_RUBBER_BAND_COEFF: f32 = 0.55;
 
@@ -266,6 +268,10 @@ pub struct GraphCameraConfig {
     pub micro_stretch_enabled: bool,
     /// 越界弹性拉伸最大幅度（`0.0..=0.45`，默认 `0.24`，拖拽与回弹严格共用）。
     pub micro_stretch_max: f32,
+    /// 是否在弹性拉伸形变区域叠加渐变色（默认开启）。
+    pub elastic_tint_enabled: bool,
+    /// 形变区域渐变色叠加权重（`0.0..=1.0`，默认 `0.45`）。
+    pub elastic_tint_weight: f32,
     /// 减弱动态模式：禁用越界微拉伸，并在松手后立即贴回合法边界（零回弹动画）。
     #[serde(default)]
     pub reduced_motion: bool,
@@ -287,6 +293,8 @@ impl Default for GraphCameraConfig {
             bounce_spring_omega: BOUNCE_SPRING_OMEGA,
             micro_stretch_enabled: true,
             micro_stretch_max: CAMERA_MICRO_STRETCH_MAX,
+            elastic_tint_enabled: true,
+            elastic_tint_weight: CAMERA_ELASTIC_TINT_WEIGHT,
             reduced_motion: false,
             edge_auto_pan_margin_px: 48.0,
             edge_auto_pan_max_speed_px: 520.0,

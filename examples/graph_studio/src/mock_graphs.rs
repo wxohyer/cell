@@ -1805,9 +1805,19 @@ impl GraphHostDelegate for MockGraph {
         self.command_log.push(command.clone());
         match command {
             GraphCommand::MoveNodes(moves) => {
-                for (key, pos) in moves {
-                    if let Some(n) = self.nodes.iter_mut().find(|n| n.key == key) {
-                        n.position = pos;
+                if moves.len() <= 8 {
+                    for (key, pos) in moves {
+                        if let Some(n) = self.nodes.iter_mut().find(|n| n.key == key) {
+                            n.position = pos;
+                        }
+                    }
+                } else {
+                    // 批量移动改用 HashMap 索引，避免 5000 节点全选拖拽出现 O(N²) 线性扫描。
+                    let move_map: HashMap<NodeKey, Vec2> = moves.into_iter().collect();
+                    for n in &mut self.nodes {
+                        if let Some(&pos) = move_map.get(&n.key) {
+                            n.position = pos;
+                        }
                     }
                 }
                 self.revision += 1;
@@ -1844,24 +1854,33 @@ impl GraphHostDelegate for MockGraph {
                 }
             }
             GraphCommand::ConnectPins { from, to } => {
+                if !self.can_connect(from, to).is_allowed() {
+                    return;
+                }
                 if let (Some(a), Some(b)) =
                     (self.find_pin(from).cloned(), self.find_pin(to).cloned())
                 {
+                    // 统一归一化连线方向为 Output -> Input，避免反向拖线产生倒置边。
+                    let (src, dst) = if a.direction == PinDirection::Output {
+                        (a, b)
+                    } else {
+                        (b, a)
+                    };
                     let id = self.next_wire_id;
                     self.next_wire_id += 1;
                     let new_idx = self.wires.len();
                     self.wires.push(GraphWireView {
                         key: WireKey(id),
-                        from_pin: a.key,
-                        to_pin: b.key,
-                        from_node: a.node,
-                        to_node: b.node,
-                        kind: if a.type_tag == "exec" {
+                        from_pin: src.key,
+                        to_pin: dst.key,
+                        from_node: src.node,
+                        to_node: dst.node,
+                        kind: if src.type_tag == "exec" {
                             WireKind::Exec
                         } else {
                             WireKind::Data
                         },
-                        color: a.color,
+                        color: src.color,
                         selected: false,
                         hovered: false,
                         has_error: false,
@@ -1881,27 +1900,32 @@ impl GraphHostDelegate for MockGraph {
                 self.revision += 1;
             }
             GraphCommand::DeleteSelection { nodes, wires } => {
+                // 使用 HashSet 避免批量删除退化为 O(N² + E²)。
+                let node_set: HashSet<NodeKey> = nodes.into_iter().collect();
+                let wire_set: HashSet<WireKey> = wires.into_iter().collect();
                 self.wires.retain(|w| {
-                    !wires.contains(&w.key)
-                        && !nodes.contains(&w.from_node)
-                        && !nodes.contains(&w.to_node)
+                    !wire_set.contains(&w.key)
+                        && !node_set.contains(&w.from_node)
+                        && !node_set.contains(&w.to_node)
                 });
-                self.nodes.retain(|n| !nodes.contains(&n.key));
+                self.nodes.retain(|n| !node_set.contains(&n.key));
                 self.rebuild_pulsing_index();
                 self.refresh_pin_connected_flags();
                 self.revision += 1;
             }
             GraphCommand::Select { nodes, wires } => {
+                let node_set: HashSet<NodeKey> = nodes.into_iter().collect();
+                let wire_set: HashSet<WireKey> = wires.into_iter().collect();
                 let mut changed = false;
                 for n in &mut self.nodes {
-                    let sel = nodes.contains(&n.key);
+                    let sel = node_set.contains(&n.key);
                     if n.selected != sel {
                         n.selected = sel;
                         changed = true;
                     }
                 }
                 for w in &mut self.wires {
-                    let sel = wires.contains(&w.key);
+                    let sel = wire_set.contains(&w.key);
                     if w.selected != sel {
                         w.selected = sel;
                         changed = true;

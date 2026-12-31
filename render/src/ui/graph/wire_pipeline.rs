@@ -215,7 +215,8 @@ impl GraphWirePipeline {
             "render.ui.graph.wire.pipeline.core_depth",
         );
 
-        // Sub-pass B fallback: AA feather & orb glow read depth (`LessEqual`, PMA).
+        // Sub-pass B：AA 羽化与柔和外发光读取深度（`Less` 拒绝已被 Sub-pass A 写入的实心芯线像素，
+        // 避免同线二次着色，且防止底层线羽化穿透上层异色实心芯线）。
         let pipeline_feather = Self::build_pipeline(
             device,
             &shader,
@@ -227,7 +228,7 @@ impl GraphWirePipeline {
             Some(wgpu::DepthStencilState {
                 format: EARLY_Z_DEPTH_FORMAT,
                 depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -473,13 +474,19 @@ impl GraphWirePipeline {
         self.core_count > 0 || self.orb_count > 0
     }
 
-    /// Records zero-seam `BlendOperation::Max` wire + orb draw calls into a transparent
-    /// offscreen wire-layer render pass sharing the `Depth24Plus` Early-Z attachment.
-    /// Returns the number of draw calls emitted (0..=2).
+    /// 连线层主路径：
+    /// - 主体连线走「Sub-pass A 实心芯线写深度 (`Less` + PMA) + Sub-pass B 羽化/发光/虚线 (`Less` + PMA)」，
+    ///   保证异色连线交叉按 `depth_z` 层级精确覆盖（红绿交叉不再变黄），且同线芯线零重绘；
+    /// - 光球层独立走 `BlendOperation::Max` (`LessEqual`)，保持相邻光球段零接缝并覆盖在所属芯线之上。
     pub fn draw_max_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
         let mut draws = 0u32;
         if self.core_count > 0 {
-            pass.set_pipeline(&self.pipeline_max_depth);
+            pass.set_pipeline(&self.pipeline_core);
+            pass.set_bind_group(0, &self.core_bind_group, &[]);
+            pass.draw(0..6, 0..self.core_count);
+            draws += 1;
+
+            pass.set_pipeline(&self.pipeline_feather);
             pass.set_bind_group(0, &self.core_bind_group, &[]);
             pass.draw(0..6, 0..self.core_count);
             draws += 1;
@@ -493,26 +500,25 @@ impl GraphWirePipeline {
         draws
     }
 
-    /// Records dual-stage depth-deduplicated wire draw calls into a `Depth24Plus` render pass.
-    /// Returns the number of draw calls emitted (0..=3).
+    /// 双阶段深度去重连线绘制（无独立离屏连线层时的直接合成路径）。
     pub fn draw_depth<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) -> u32 {
         let mut draws = 0u32;
         if self.core_count > 0 {
-            // Sub-pass A: solid opaque core writes depth.
+            // Sub-pass A: solid opaque core writes depth (`Less`).
             pass.set_pipeline(&self.pipeline_core);
             pass.set_bind_group(0, &self.core_bind_group, &[]);
             pass.draw(0..6, 0..self.core_count);
             draws += 1;
 
-            // Sub-pass B: AA feather / error halo reads depth (`LessEqual`).
+            // Sub-pass B: AA feather / error halo / preview dashed wire (`Less`, PMA).
             pass.set_pipeline(&self.pipeline_feather);
             pass.set_bind_group(0, &self.core_bind_group, &[]);
             pass.draw(0..6, 0..self.core_count);
             draws += 1;
         }
         if self.orb_count > 0 {
-            // Sub-pass B (orb layer): wide quads only for the 2-4 segments covered by active orbs.
-            pass.set_pipeline(&self.pipeline_feather);
+            // Sub-pass B (orb layer): `LessEqual` 骑在所属芯线之上。
+            pass.set_pipeline(&self.pipeline_max_depth);
             pass.set_bind_group(0, &self.orb_bind_group, &[]);
             pass.draw(0..6, 0..self.orb_count);
             draws += 1;

@@ -234,25 +234,55 @@ fn sd_segment_with_h(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(d, h, h_raw);
 }
 
-// Legacy Sub-pass A fallback (solid opaque core writing Depth24Plus).
+// Sub-pass A：实心不透明芯线写入 Depth24Plus（按 depth_z 正确层级覆盖，杜绝异色交叉变色与同线芯线重绘）。
 @fragment
 fn fs_core(inp: VsOut) -> @location(0) vec4<f32> {
-    let dh = sd_segment_with_h(inp.screen_p, inp.screen_a, inp.screen_b);
-    let dist = dh.x;
-    let half_w = inp.half_w_alpha_len.x;
+    let is_orb_layer = (inp.flags & WIRE_FLAG_ORB_LAYER) != 0u;
+    let is_preview = (inp.flags & WIRE_FLAG_PREVIEW) != 0u;
     let alpha = inp.half_w_alpha_len.y;
-
-    if (alpha < 0.92 || dist > max(half_w - 0.35, 0.15)) {
+    if (is_orb_layer || is_preview || alpha < 0.92) {
         discard;
     }
 
+    let dh = sd_segment_with_h(inp.screen_p, inp.screen_a, inp.screen_b);
+    let dist = dh.x;
+    let half_w = inp.half_w_alpha_len.x;
+    let sigma = max(theme.metrics.y, 0.35);
+    let dpr = max(camera.viewport.z, 1.0);
+    let fw = max(fwidth(dist), 0.75 / dpr);
+    let aa = max(sigma, fw);
+    // 严格停在 AA 内边界 `half_w - aa * 0.5`，与 Sub-pass B 外圈羽化无缝衔接。
+    if (dist > max(half_w - aa * 0.5, 0.15)) {
+        discard;
+    }
+
+    let is_selected = (inp.flags & WIRE_FLAG_SELECTED) != 0u;
+    let is_hovered = (inp.flags & WIRE_FLAG_HOVERED) != 0u;
+    let is_error = (inp.flags & WIRE_FLAG_ERROR) != 0u;
     let is_light = theme.style_flags.z > 0.5;
-    let core_tint = select(
-        mix(inp.base_color.rgb, vec3<f32>(1.0), 0.08),
-        inp.base_color.rgb * 0.96,
-        is_light,
+
+    var core_bright = 0.94;
+    if (is_error) {
+        core_bright = 1.18;
+    } else if (is_selected) {
+        core_bright = 1.20;
+    } else if (is_hovered) {
+        core_bright = 1.08;
+    }
+
+    let center_hl = exp(-(dist * dist) / max(half_w * half_w * 0.38, 0.30)) * select(0.18, 0.05, is_light);
+    let white_mix = clamp(
+        select(
+            select(0.06, 0.24, is_selected),
+            select(0.0, 0.06, is_selected),
+            is_light,
+        ) + center_hl,
+        0.0,
+        0.45,
     );
-    return encode_pma(core_tint, alpha);
+    let core_rgb = mix(inp.base_color.rgb, vec3<f32>(1.0), white_mix) * select(core_bright, 1.0, is_light);
+    let out_rgb = clamp(core_rgb * alpha, vec3<f32>(0.0), vec3<f32>(1.0));
+    return encode_premul_linear(out_rgb, alpha);
 }
 
 // Primary single-pass analytical AA + erf() Gaussian outer glow + screen-space circular teardrop orb.
@@ -280,7 +310,7 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
     let is_error = (inp.flags & WIRE_FLAG_ERROR) != 0u;
     let is_light = theme.style_flags.z > 0.5;
 
-    let end_fade = smoothstep(0.0, 0.025, u) * smoothstep(1.0, 0.975, u);
+    let end_fade = smoothstep(0.0, 0.025, u) * (1.0 - smoothstep(0.975, 1.0, u));
 
     if (!is_orb_layer) {
         // Symmetric fwidth()-floored analytical AA centered exactly on `half_w`.
@@ -312,7 +342,7 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
         let inv_s = 1.0 / max(glow_sigma * 0.70710678, 0.5);
         let erf_band = 0.5 * (approx_erf((dist + half_w) * inv_s) - approx_erf((dist - half_w) * inv_s));
         let glow_cut = glow_sigma * 2.35 + half_w;
-        let glow_win = smoothstep(glow_cut, glow_cut * 0.45, dist);
+        let glow_win = 1.0 - smoothstep(glow_cut * 0.45, glow_cut, dist);
         let theme_glow_scale = select(
             0.46,
             select(0.07, 0.30, is_selected || is_hovered || is_error),
@@ -362,11 +392,11 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
     let head_d = select(1e6, length(inp.screen_p - head_pt), contains_head);
     let d_head = head_d - head_r;
     let head_d_pos = max(d_head, 0.0);
-    let head_end_fade = smoothstep(0.0, 0.045, pulse_u) * smoothstep(1.0, 0.955, pulse_u);
+    let head_end_fade = smoothstep(0.0, 0.045, pulse_u) * (1.0 - smoothstep(0.955, 1.0, pulse_u));
     let head_body = select(0.0, 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d_head), contains_head) * head_end_fade;
     let head_halo_sigma = max(head_r * 0.82, 1.8);
     let head_halo_cut = max(head_r * 2.15, 4.0);
-    let head_halo_win = smoothstep(head_halo_cut, head_halo_cut * 0.25, head_d_pos);
+    let head_halo_win = 1.0 - smoothstep(head_halo_cut * 0.25, head_halo_cut, head_d_pos);
     let head_halo = select(
         0.0,
         exp(-(head_d_pos * head_d_pos) / (head_halo_sigma * head_halo_sigma * 2.0)) * head_halo_win,
@@ -379,7 +409,7 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
     //    polyline vertex so a segment's backward endcap never overrides the preceding
     //    segment with a brighter circular bead.
     let u_tail_eval = clamp(inp.u_range.x + min(h_raw, 1.0) * seg_du, 0.0, 1.0);
-    let tail_end_fade = smoothstep(0.0, 0.045, u_tail_eval) * smoothstep(1.0, 0.955, u_tail_eval);
+    let tail_end_fade = smoothstep(0.0, 0.045, u_tail_eval) * (1.0 - smoothstep(0.955, 1.0, u_tail_eval));
     let delta_wrap = fract(pulse_u - u_tail_eval);
     let in_tail = step(delta_wrap, tail_len);
     let u_tail = clamp(delta_wrap / tail_len, 0.0, 1.0);
@@ -391,7 +421,7 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
     let tail_body = (1.0 - smoothstep(-aa * 0.5, aa * 0.5, d_tail)) * tail_alpha;
     let tail_halo_sigma = max(r_t * 0.84 + 0.85, 1.6);
     let tail_halo_cut = max(r_t * 2.05 + 2.2, 4.0);
-    let tail_halo_win = smoothstep(tail_halo_cut, tail_halo_cut * 0.25, d_tail_pos);
+    let tail_halo_win = 1.0 - smoothstep(tail_halo_cut * 0.25, tail_halo_cut, d_tail_pos);
     let tail_halo = exp(-(d_tail_pos * d_tail_pos) / (tail_halo_sigma * tail_halo_sigma * 2.0))
         * tail_halo_win
         * tail_alpha

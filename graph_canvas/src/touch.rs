@@ -175,8 +175,22 @@ impl TabletWireInteraction {
         let Some(source) = self.drag_source else {
             return;
         };
-        let raw_reticle = touch_screen_pos - Vec2::new(0.0, self.config.reticle_offset_px);
-        let snap_r = self.config.magnetic_snap_radius_px.max(8.0);
+        if !touch_screen_pos.x.is_finite() || !touch_screen_pos.y.is_finite() {
+            self.snapped_pin = None;
+            self.bubble = None;
+            return;
+        }
+        let offset = if self.config.reticle_offset_px.is_finite() {
+            self.config.reticle_offset_px
+        } else {
+            56.0
+        };
+        let raw_reticle = touch_screen_pos - Vec2::new(0.0, offset);
+        let snap_r = if self.config.magnetic_snap_radius_px.is_finite() {
+            self.config.magnetic_snap_radius_px.max(8.0)
+        } else {
+            42.0
+        };
         let snap_r_sq = snap_r * snap_r;
 
         let mut best: Option<(PinKey, &GraphPinView, Vec2, f32, ConnectDecision)> = None;
@@ -188,9 +202,12 @@ impl TabletWireInteraction {
                 let Some(&world_pos) = pin_world_positions.get(&pin.key) else {
                     continue;
                 };
+                if !world_pos.x.is_finite() || !world_pos.y.is_finite() {
+                    continue;
+                }
                 let pin_scr = camera.world_to_screen(world_pos);
                 let dist_sq = (pin_scr - raw_reticle).length_squared();
-                if dist_sq > snap_r_sq {
+                if !dist_sq.is_finite() || dist_sq > snap_r_sq {
                     continue;
                 }
                 let decision = delegate.can_connect(source, pin.key);
@@ -299,7 +316,7 @@ impl TabletWireInteraction {
         }
     }
 
-    /// Confirms a choice from the large-button [`PortPickerPopup`].
+    /// 确认大按钮端口弹窗选择：提交前重新执行 `delegate.can_connect()` 复核，避免弹窗期间图变更提交非法连接。
     pub fn pick_port_from_popup(
         &mut self,
         chosen_pin: PinKey,
@@ -308,7 +325,9 @@ impl TabletWireInteraction {
         let Some(popup) = self.port_picker.take() else {
             return false;
         };
-        if popup.candidates.iter().any(|c| c.pin == chosen_pin) {
+        if popup.candidates.iter().any(|c| c.pin == chosen_pin)
+            && delegate.can_connect(popup.source_pin, chosen_pin).is_allowed()
+        {
             delegate.on_command(GraphCommand::ConnectPins {
                 from: popup.source_pin,
                 to: chosen_pin,
@@ -424,5 +443,68 @@ mod tests {
         assert_eq!(popup.candidates.len(), 1);
         assert!(touch.pick_port_from_popup(PinKey(20), &mut delegate));
         assert_eq!(delegate.connected.len(), 2);
+    }
+
+    #[test]
+    fn port_picker_revalidates_can_connect_and_nan_touch_is_ignored() {
+        struct ToggleDelegate {
+            allow: bool,
+            connected: Vec<(PinKey, PinKey)>,
+        }
+        impl GraphHostDelegate for ToggleDelegate {
+            fn can_connect(&self, _from: PinKey, _to: PinKey) -> ConnectDecision {
+                if self.allow {
+                    ConnectDecision::Allow
+                } else {
+                    ConnectDecision::Reject {
+                        reason: "图拓扑已变更".into(),
+                    }
+                }
+            }
+            fn on_command(&mut self, command: GraphCommand) {
+                if let GraphCommand::ConnectPins { from, to } = command {
+                    self.connected.push((from, to));
+                }
+            }
+        }
+
+        let mut touch = TabletWireInteraction::default();
+        let mut delegate = ToggleDelegate {
+            allow: true,
+            connected: Vec::new(),
+        };
+        let cam = GraphCamera::default();
+        let node = make_target_node();
+        let mut pin_pos = HashMap::new();
+        pin_pos.insert(PinKey(20), Vec2::new(208.0, 152.0));
+
+        // NaN 触点不得产生非法准星或误吸附。
+        touch.begin_touch_drag(PinKey(1), Vec2::new(225.0, 225.0));
+        touch.update_touch_drag(
+            Vec2::new(f32::NAN, 225.0),
+            &[node.clone()],
+            &pin_pos,
+            &cam,
+            &delegate,
+        );
+        assert!(touch.snapped_pin.is_none());
+
+        // 拖到节点主体弹出端口选择，随后图状态变为不兼容，确认按钮必须被拒绝。
+        touch.update_touch_drag(
+            Vec2::new(340.0, 220.0),
+            &[node.clone()],
+            &pin_pos,
+            &cam,
+            &delegate,
+        );
+        touch.end_touch_drag(&[node], &cam, &mut delegate);
+        assert!(touch.port_picker.is_some());
+
+        delegate.allow = false;
+        assert!(
+            !touch.pick_port_from_popup(PinKey(20), &mut delegate),
+            "弹窗期间图变为不兼容后，必须拒绝提交 ConnectPins"
+        );
+        assert!(delegate.connected.is_empty());
     }
 }

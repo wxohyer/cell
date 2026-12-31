@@ -1,7 +1,9 @@
 //! Zoom-decoupled graph text layout, MSDF/SDF primary track, `< 8-9px` smooth fade-out,
 //! optional `150ms` settle dual-track (`MSDF -> ALPHA8`), and OpenType `tnum` tabular numerals.
 
+use std::collections::HashSet;
 use std::collections::hash_map::{Entry, HashMap};
+use std::sync::Arc;
 
 use cell_graphics::{
     GLYPH_MODE_ALPHA8, GLYPH_MODE_MSDF, GLYPH_MODE_SDF, pack_glyph_sdf_params,
@@ -17,8 +19,10 @@ use crate::model::{GraphCommentView, GraphNodeView, NodeKey};
 pub const TEXT_FADE_MIN_PX: f32 = 8.0;
 /// Effective screen font size at which node labels reach full opacity.
 pub const TEXT_FADE_FULL_PX: f32 = 9.5;
-/// Settle duration (ms) before optional dual-track re-bakes crisp `ALPHA8` glyphs.
+/// 双轨模式下停稳后重烘 `ALPHA8` 清晰字形的延迟（毫秒）。
 pub const TEXT_SETTLE_REBAKE_MS: u64 = 150;
+/// 文本布局缓存条目上限：避免长时间编辑/反复增删节点导致缓存无限增长。
+pub const MAX_TEXT_CACHE_ENTRIES: usize = 65_536;
 
 /// Text rendering track policy for smooth fast zooming.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -73,19 +77,19 @@ pub enum GraphLabelKind {
     GroupCommentTitle,
 }
 
-/// Zoom-invariant shaped run cached at logical `zoom = 1.0` (zero re-shaping on zoom!).
+/// 在逻辑倍率 `zoom = 1.0` 下缓存的缩放无关文本排版结果（缩放过程零重排）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShapedLabelRun {
     pub text: String,
     pub base_font_size: f32,
     pub max_width_world: f32,
-    /// Pre-wrapped lines at `zoom = 1.0` (line-breaking is decoupled from zoom).
-    pub lines: Vec<String>,
+    /// 在 `zoom = 1.0` 下预断行的只读共享切片（每帧投影走 `Arc::clone`，零字符串深拷贝）。
+    pub lines: Arc<[String]>,
     pub logical_size: Vec2,
     pub opentype_tnum: bool,
 }
 
-/// Projected per-frame text command emitted for visible labels only.
+/// 仅对视口内可见标签发出的逐帧投影文本命令。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectedGraphLabel {
     pub owner: NodeKey,
@@ -98,9 +102,9 @@ pub struct ProjectedGraphLabel {
     pub glyph_mode: u8,
     pub packed_sdf_params: u32,
     pub opentype_tnum: bool,
-    /// True when the label should be right-aligned against `screen_origin.x` (e.g. output pins).
+    /// 为 true 时相对 `screen_origin.x` 右对齐（例如输出引脚标签）。
     pub right_aligned: bool,
-    pub lines: Vec<String>,
+    pub lines: Arc<[String]>,
 }
 
 /// Bundled per-frame viewport & style inputs for [`ZoomDecoupledTextCache::project_visible_labels`].
@@ -141,16 +145,23 @@ impl ZoomDecoupledTextCache {
         }
     }
 
-    /// Updates zoom settle timer for optional `DynamicMsdfStaticAlpha8` (`150ms`) dual-track mode.
+    /// 更新可选 `DynamicMsdfStaticAlpha8`（`150ms` 停稳）双轨模式的计时器，并返回当前字形模式。
     pub fn observe_zoom(&mut self, zoom: f32, config: &ZoomTextConfig, now: Instant) -> u8 {
-        if (zoom - self.last_zoom).abs() > 1.0e-4 {
+        if zoom.is_finite() && (zoom - self.last_zoom).abs() > 1.0e-4 {
             self.last_zoom = zoom;
             self.last_zoom_change = now;
             self.settled_alpha8_active = false;
         }
         match config.track_mode {
-            ZoomTextTrackMode::MsdfPrimary => GLYPH_MODE_MSDF,
-            ZoomTextTrackMode::Alpha8Legacy => GLYPH_MODE_ALPHA8,
+            ZoomTextTrackMode::MsdfPrimary => {
+                // 切离双轨模式后立即复位停稳标志，避免遥测读到陈旧状态。
+                self.settled_alpha8_active = false;
+                GLYPH_MODE_MSDF
+            }
+            ZoomTextTrackMode::Alpha8Legacy => {
+                self.settled_alpha8_active = false;
+                GLYPH_MODE_ALPHA8
+            }
             ZoomTextTrackMode::DynamicMsdfStaticAlpha8 => {
                 let elapsed = now.saturating_duration_since(self.last_zoom_change);
                 if elapsed >= Duration::from_millis(config.settle_rebake_ms) {
@@ -177,6 +188,34 @@ impl ZoomDecoupledTextCache {
     #[inline]
     pub fn cache_hits(&self) -> u64 {
         self.cache_hits
+    }
+
+    /// 返回当前缓存的排版条目数。
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.shaped.len()
+    }
+
+    /// 返回当前排版缓存是否为空。
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.shaped.is_empty()
+    }
+
+    /// 清空全部缓存条目（切换图或重置场景时调用）。
+    pub fn clear(&mut self) {
+        self.shaped.clear();
+        self.settled_alpha8_active = false;
+    }
+
+    /// 移除指定节点或分组拥有的全部标签缓存条目（删除节点时回收内存）。
+    pub fn remove_owner(&mut self, owner: NodeKey) {
+        self.shaped.retain(|&(k, _), _| k != owner);
+    }
+
+    /// 仅保留仍存活节点/分组的标签缓存条目（批量删除或全图同步后回收陈旧条目）。
+    pub fn retain_owners(&mut self, live_owners: &HashSet<NodeKey>) {
+        self.shaped.retain(|&(k, _), _| live_owners.contains(&k));
     }
 
     /// Shapes & word-wraps text ONCE at `zoom = 1.0` and caches the result across all zooms.
@@ -218,11 +257,16 @@ impl ZoomDecoupledTextCache {
                 text: text.to_owned(),
                 base_font_size,
                 max_width_world,
-                lines,
+                lines: Arc::from(lines),
                 logical_size,
                 opentype_tnum,
             }
         };
+
+        // 容量硬上限保护：若调用方未显式调用 remove_owner/retain_owners，防止长时间编辑无限泄漏。
+        if self.shaped.len() >= MAX_TEXT_CACHE_ENTRIES && !self.shaped.contains_key(&key) {
+            self.shaped.clear();
+        }
 
         match self.shaped.entry(key) {
             Entry::Occupied(mut occupied) => {
@@ -323,10 +367,18 @@ impl ZoomDecoupledTextCache {
             if opacity <= 0.01 {
                 continue;
             }
-            let lines = self
-                .shape_once_at_unit_zoom(c.key, 0, &c.title, base_px, c.rect.size().x - 20.0, false)
-                .lines
-                .clone();
+            let lines = Arc::clone(
+                &self
+                    .shape_once_at_unit_zoom(
+                        c.key,
+                        0,
+                        &c.title,
+                        base_px,
+                        c.rect.size().x - 20.0,
+                        false,
+                    )
+                    .lines,
+            );
             out.push(ProjectedGraphLabel {
                 owner: c.key,
                 kind: GraphLabelKind::GroupCommentTitle,
@@ -358,17 +410,18 @@ impl ZoomDecoupledTextCache {
             let title_eff = title_base * zoom;
             let title_opacity = Self::effective_opacity(GraphLabelKind::NodeTitle, title_eff, config);
             if title_opacity > 0.01 {
-                let lines = self
-                    .shape_once_at_unit_zoom(
-                        node.key,
-                        1,
-                        &node.title,
-                        title_base,
-                        node.size.x - 20.0,
-                        false,
-                    )
-                    .lines
-                    .clone();
+                let lines = Arc::clone(
+                    &self
+                        .shape_once_at_unit_zoom(
+                            node.key,
+                            1,
+                            &node.title,
+                            title_base,
+                            node.size.x - 20.0,
+                            false,
+                        )
+                        .lines,
+                );
                 let hc = node.header_color;
                 let header_luma =
                     0.299 * f32::from(hc.r()) + 0.587 * f32::from(hc.g()) + 0.114 * f32::from(hc.b());
@@ -401,17 +454,18 @@ impl ZoomDecoupledTextCache {
                     let y = 34.0 + 18.0 + idx as f32 * 26.0 - 7.0;
                     let is_numeric = pin.type_tag == "float" || pin.type_tag == "int";
                     let use_tnum = config.enable_tabular_nums && is_numeric;
-                    let lines = self
-                        .shape_once_at_unit_zoom(
-                            node.key,
-                            100 + idx as u32,
-                            &pin.label,
-                            pin_base,
-                            node.size.x * 0.55,
-                            use_tnum,
-                        )
-                        .lines
-                        .clone();
+                    let lines = Arc::clone(
+                        &self
+                            .shape_once_at_unit_zoom(
+                                node.key,
+                                100 + idx as u32,
+                                &pin.label,
+                                pin_base,
+                                node.size.x * 0.55,
+                                use_tnum,
+                            )
+                            .lines,
+                    );
                     out.push(ProjectedGraphLabel {
                         owner: node.key,
                         kind: if use_tnum {
@@ -435,17 +489,18 @@ impl ZoomDecoupledTextCache {
                     let y = 34.0 + 18.0 + idx as f32 * 26.0 - 7.0;
                     let is_numeric = pin.type_tag == "float" || pin.type_tag == "int";
                     let use_tnum = config.enable_tabular_nums && is_numeric;
-                    let lines = self
-                        .shape_once_at_unit_zoom(
-                            node.key,
-                            200 + idx as u32,
-                            &pin.label,
-                            pin_base,
-                            node.size.x * 0.55,
-                            use_tnum,
-                        )
-                        .lines
-                        .clone();
+                    let lines = Arc::clone(
+                        &self
+                            .shape_once_at_unit_zoom(
+                                node.key,
+                                200 + idx as u32,
+                                &pin.label,
+                                pin_base,
+                                node.size.x * 0.55,
+                                use_tnum,
+                            )
+                            .lines,
+                    );
                     out.push(ProjectedGraphLabel {
                         owner: node.key,
                         kind: if use_tnum {
@@ -608,5 +663,65 @@ mod tests {
         let mode_settled = cache.observe_zoom(1.35, &config, t0 + Duration::from_millis(160));
         assert_eq!(mode_settled, GLYPH_MODE_ALPHA8);
         assert!(cache.is_settled_alpha8());
+
+        // 切回纯 MSDF 主轨后，is_settled_alpha8 必须立即清零，不能残留旧状态。
+        let msdf_cfg = ZoomTextConfig {
+            track_mode: ZoomTextTrackMode::MsdfPrimary,
+            ..Default::default()
+        };
+        let mode_msdf = cache.observe_zoom(1.35, &msdf_cfg, t0 + Duration::from_millis(180));
+        assert_eq!(mode_msdf, GLYPH_MODE_MSDF);
+        assert!(
+            !cache.is_settled_alpha8(),
+            "切回 MsdfPrimary 后停稳标记必须清零"
+        );
+    }
+
+    #[test]
+    fn projected_lines_share_arc_and_owner_eviction_releases_entries() {
+        let mut cache = ZoomDecoupledTextCache::new();
+        let config = ZoomTextConfig::default();
+        let node = test_node();
+        let visible = Rect::from_min_max(Vec2::new(-50.0, -50.0), Vec2::new(500.0, 500.0));
+        let now = Instant::now();
+        let cam = GraphCamera::default();
+
+        let first = cache.project_visible_labels(
+            &[node.clone()],
+            &[],
+            &TextProjectParams {
+                camera: &cam,
+                visible_world: visible,
+                dark_theme: true,
+                config: &config,
+                now,
+            },
+        );
+        let second = cache.project_visible_labels(
+            &[node.clone()],
+            &[],
+            &TextProjectParams {
+                camera: &cam,
+                visible_world: visible,
+                dark_theme: true,
+                config: &config,
+                now,
+            },
+        );
+        assert!(!first.is_empty());
+        assert!(
+            Arc::ptr_eq(&first[0].lines, &second[0].lines),
+            "重复投影必须共享 Arc<[String]>，禁止逐帧深拷贝"
+        );
+        assert!(cache.len() >= 2);
+
+        // 按存活集合与按单节点分别验证缓存回收。
+        let mut keep = HashSet::new();
+        keep.insert(node.key);
+        cache.retain_owners(&keep);
+        assert!(cache.len() >= 2);
+
+        cache.remove_owner(node.key);
+        assert!(cache.is_empty(), "移除对应 owner 后缓存应全部释放");
     }
 }

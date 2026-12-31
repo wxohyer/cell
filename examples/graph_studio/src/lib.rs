@@ -13,7 +13,7 @@ pub mod declarative_shell;
 pub mod mock_graphs;
 pub mod preset_io;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use cell_graphics::paint_image::ExternalImageId;
 use eui::{
@@ -106,6 +106,8 @@ struct OverlayCacheKey {
 enum ActiveCanvasGesture {
     Panning {
         last_local: Vec2,
+        /// 记录发起平移的按键，防止其他键释放误杀或抢占当前手势。
+        button: UiPointerButton,
     },
     MarqueeSelect,
     DraggingNode {
@@ -120,6 +122,8 @@ enum ActiveCanvasGesture {
     DraggingWire {
         source_pin: PinKey,
         source_color: Color32,
+        /// 按下时的画布局部坐标，用于精确区分轻点（Tap）与拖拽（Drag）。
+        press_local: Vec2,
         current_local: Vec2,
     },
     DisconnectPin {
@@ -396,22 +400,44 @@ impl GraphStudioApp {
         self.open_or_activate_scene(desc.key, true);
     }
 
+    /// 统一取消当前正在进行的全部画布手势与临时交互浮层（Escape / 失焦 / 切场景共用）。
+    fn cancel_active_gesture(&mut self) {
+        if let Some(gesture) = self.active_gesture.take() {
+            match gesture {
+                ActiveCanvasGesture::Panning { .. } => {
+                    self.camera.end_pan_drag();
+                }
+                ActiveCanvasGesture::DraggingNode { .. }
+                | ActiveCanvasGesture::DraggingReroute { .. } => {
+                    self.wire_cache.notify_pointer_up();
+                }
+                _ => {}
+            }
+        }
+        self.active_marquee = None;
+        self.interaction.marquee_preview_nodes = None;
+        self.active_pin_field = None;
+        self.node_create_popup = None;
+        self.selected_reroute = None;
+        self.disconnect_cursor = None;
+        self.interaction.active_reroute = None;
+        self.touch_kit.cancel();
+        self.clear_compatibility_highlights();
+        self.interaction_rev = self.interaction_rev.wrapping_add(1);
+        self.telemetry_dirty = true;
+    }
+
     /// 内部加载指定场景图数据与默认相机。
     fn load_scene_graph(&mut self, page: StudioPage) {
         self.page = page;
-        self.active_gesture = None;
-        self.active_pin_field = None;
-        self.node_create_popup = None;
+        self.cancel_active_gesture();
         self.hovered_wire = None;
         self.retracting_wires.clear();
         self.dissolve_state.clear();
-        self.disconnect_cursor = None;
-        self.interaction_rev = self.interaction_rev.wrapping_add(1);
+        self.text_cache.clear();
         self.last_batch_key = None;
         self.last_overlay_key = None;
         self.wire_gpu_needs_full_upload = true;
-        self.touch_kit.cancel();
-        self.clear_compatibility_highlights();
         match page {
             StudioPage::WireLab | StudioPage::ThemeContrast => {
                 self.graph = MockGraph::wire_lab();
@@ -665,24 +691,34 @@ impl GraphStudioApp {
         next_wire.use_dual_stage_depth_dedup = prev_wire.use_dual_stage_depth_dedup;
         self.wire_style = next_wire;
 
-        let prev_pattern = self.grid_style.pattern;
-        let prev_axes = self.grid_style.show_origin_axes;
-        self.grid_style = match (self.dark_theme, self.classic_grid_active) {
+        // 切主题仅替换色彩令牌，完整保留用户调节好的网格与节点几何参数。
+        let prev_grid = self.grid_style;
+        let mut next_grid = match (self.dark_theme, self.classic_grid_active) {
             (true, false) => GridStyleTokens::dark(),
             (false, false) => GridStyleTokens::light(),
             (true, true) => GridStyleTokens::dark_classic(),
             (false, true) => GridStyleTokens::light_classic(),
         };
-        self.grid_style.pattern = prev_pattern;
-        self.grid_style.show_origin_axes = prev_axes;
+        next_grid.pattern = prev_grid.pattern;
+        next_grid.base_spacing = prev_grid.base_spacing;
+        next_grid.major_subdivisions = prev_grid.major_subdivisions;
+        next_grid.lod_crossfade_span = prev_grid.lod_crossfade_span;
+        next_grid.show_origin_axes = prev_grid.show_origin_axes;
+        self.grid_style = next_grid;
 
-        let prev_hdr = self.node_style.header_style;
-        self.node_style = if self.dark_theme {
+        let prev_node = self.node_style;
+        let mut next_node = if self.dark_theme {
             NodeStyleTokens::dark()
         } else {
             NodeStyleTokens::light()
         };
-        self.node_style.header_style = prev_hdr;
+        next_node.corner_radius_px = prev_node.corner_radius_px;
+        next_node.squircle_curvature = prev_node.squircle_curvature;
+        next_node.shadow_depth = prev_node.shadow_depth;
+        next_node.border_width_px = prev_node.border_width_px;
+        next_node.inner_highlight = prev_node.inner_highlight;
+        next_node.header_style = prev_node.header_style;
+        self.node_style = next_node;
         self.sync_subsystems_from_tokens();
     }
 
@@ -1744,11 +1780,13 @@ impl GraphStudioApp {
                         self.interaction_rev = self.interaction_rev.wrapping_add(1);
                     }
                     match self.active_gesture {
-                        Some(ActiveCanvasGesture::Panning { last_local }) => {
+                        Some(ActiveCanvasGesture::Panning { last_local, button }) => {
                             let delta = local - last_local;
                             self.camera.apply_pan_drag(delta, dt, vp_size, pan_bounds);
-                            self.active_gesture =
-                                Some(ActiveCanvasGesture::Panning { last_local: local });
+                            self.active_gesture = Some(ActiveCanvasGesture::Panning {
+                                last_local: local,
+                                button,
+                            });
                         }
                         Some(ActiveCanvasGesture::MarqueeSelect) => {
                             if let Some(marquee) = self.active_marquee.as_mut() {
@@ -1823,11 +1861,13 @@ impl GraphStudioApp {
                         Some(ActiveCanvasGesture::DraggingWire {
                             source_pin,
                             source_color,
+                            press_local,
                             ..
                         }) => {
                             self.active_gesture = Some(ActiveCanvasGesture::DraggingWire {
                                 source_pin,
                                 source_color,
+                                press_local,
                                 current_local: local,
                             });
                             self.active_pin_field =
@@ -2029,6 +2069,7 @@ impl GraphStudioApp {
                         self.active_gesture = Some(ActiveCanvasGesture::DraggingWire {
                             source_pin: pin_key,
                             source_color: pin_color,
+                            press_local: local,
                             current_local: local,
                         });
                         self.active_pin_field =
@@ -2152,8 +2193,10 @@ impl GraphStudioApp {
                         self.touch_kit.cancel();
                         self.clear_compatibility_highlights();
                         self.camera.begin_pan_drag();
-                        self.active_gesture =
-                            Some(ActiveCanvasGesture::Panning { last_local: local });
+                        self.active_gesture = Some(ActiveCanvasGesture::Panning {
+                            last_local: local,
+                            button: UiPointerButton::Primary,
+                        });
                         self.sync_ui_readouts();
                     }
                 }
@@ -2162,6 +2205,14 @@ impl GraphStudioApp {
                     pressed: false,
                 } => {
                     self.pending_pointer_up = true;
+                    // 若当前由右键/中键持有平移手势，左键松开不得误结束该平移。
+                    if matches!(
+                        self.active_gesture,
+                        Some(ActiveCanvasGesture::Panning { button, .. })
+                            if button != UiPointerButton::Primary
+                    ) {
+                        continue;
+                    }
                     match self.active_gesture.take() {
                         Some(ActiveCanvasGesture::Panning { .. }) => {
                             self.camera.end_pan_drag();
@@ -2196,20 +2247,18 @@ impl GraphStudioApp {
                         }
                         Some(ActiveCanvasGesture::DraggingWire {
                             source_pin,
+                            source_color,
+                            press_local,
                             current_local,
-                            ..
                         }) => {
-                            let field_target =
-                                self.active_pin_field.take().and_then(|f| f.attracted_pin);
+                            // 释放瞬间以最新释放坐标重采样命中与距离场，消除最后一次 Move 与 Up 不一致导致的错连。
+                            let release_local = local_pos.unwrap_or(current_local);
+                            self.active_pin_field = None;
+                            let final_field =
+                                self.evaluate_pin_field(source_pin, source_color, release_local);
+                            let field_target = final_field.attracted_pin;
                             if self.tablet_mode {
-                                let moved_far = self
-                                    .node_layout
-                                    .world_pin_positions()
-                                    .get(&source_pin)
-                                    .is_some_and(|&wp| {
-                                        (self.camera.world_to_screen(wp) - current_local).length()
-                                            > 12.0
-                                    });
+                                let moved_far = (release_local - press_local).length() > 12.0;
                                 if !moved_far {
                                     self.touch_kit.drag_source = None;
                                     self.touch_kit.reticle_screen_pos = None;
@@ -2217,6 +2266,13 @@ impl GraphStudioApp {
                                         self.touch_kit.on_tap_pin(source_pin, &mut self.graph);
                                     self.handle_tap_pin_decision(decision);
                                 } else {
+                                    self.touch_kit.update_touch_drag(
+                                        release_local,
+                                        self.graph.nodes(),
+                                        self.node_layout.world_pin_positions(),
+                                        &self.camera,
+                                        &self.graph,
+                                    );
                                     let nodes_snapshot = self.graph.nodes().to_vec();
                                     self.touch_kit.end_touch_drag(
                                         &nodes_snapshot,
@@ -2225,7 +2281,7 @@ impl GraphStudioApp {
                                     );
                                 }
                             } else if let Some(target_pin) = field_target.or_else(|| {
-                                self.hit_test_pin_local(current_local, 18.0).map(|(p, _)| p)
+                                self.hit_test_pin_local(release_local, 18.0).map(|(p, _)| p)
                             }) && self
                                 .graph
                                 .can_connect(source_pin, target_pin)
@@ -2235,20 +2291,13 @@ impl GraphStudioApp {
                                     from: source_pin,
                                     to: target_pin,
                                 });
-                            } else if self.hit_test_node_local(current_local).is_none() {
-                                // 拉线释放于空白区域：弹出快速建节点浮层。
-                                let moved_far = self
-                                    .node_layout
-                                    .world_pin_positions()
-                                    .get(&source_pin)
-                                    .is_some_and(|&wp| {
-                                        (self.camera.world_to_screen(wp) - current_local).length()
-                                            > 28.0
-                                    });
+                            } else if self.hit_test_node_local(release_local).is_none() {
+                                // 拉线释放于空白区域：按实际拖拽位移判定，弹出快速建节点浮层。
+                                let moved_far = (release_local - press_local).length() > 28.0;
                                 if moved_far {
                                     self.node_create_popup = Some(NodeCreatePopup {
-                                        screen_pos: current_local,
-                                        world_pos: self.camera.screen_to_world(current_local),
+                                        screen_pos: release_local,
+                                        world_pos: self.camera.screen_to_world(release_local),
                                         source_pin: Some(source_pin),
                                         templates: Self::default_node_templates(),
                                     });
@@ -2295,22 +2344,28 @@ impl GraphStudioApp {
                     }
                 }
                 UiInputEventKind::PointerButton {
-                    button: UiPointerButton::Secondary | UiPointerButton::Middle,
+                    button: btn @ (UiPointerButton::Secondary | UiPointerButton::Middle),
                     pressed: true,
                 } => {
-                    if in_canvas && let Some(local) = local_pos {
+                    // 仅在空闲时允许右键/中键开启平移，严禁覆盖正在进行的拉线、拖节点或框选手势。
+                    if in_canvas
+                        && self.active_gesture.is_none()
+                        && let Some(local) = local_pos
+                    {
                         self.camera.begin_pan_drag();
-                        self.active_gesture =
-                            Some(ActiveCanvasGesture::Panning { last_local: local });
+                        self.active_gesture = Some(ActiveCanvasGesture::Panning {
+                            last_local: local,
+                            button: *btn,
+                        });
                     }
                 }
                 UiInputEventKind::PointerButton {
-                    button: UiPointerButton::Secondary | UiPointerButton::Middle,
+                    button: btn @ (UiPointerButton::Secondary | UiPointerButton::Middle),
                     pressed: false,
                 } => {
                     if matches!(
                         self.active_gesture,
-                        Some(ActiveCanvasGesture::Panning { .. })
+                        Some(ActiveCanvasGesture::Panning { button, .. }) if button == *btn
                     ) {
                         self.active_gesture = None;
                         self.camera.end_pan_drag();
@@ -2488,50 +2543,86 @@ impl GraphStudioApp {
                         .map(|w| w.key)
                         .collect();
                     if !sel_nodes.is_empty() || !sel_wires.is_empty() {
-                        let retract_targets: Vec<(WireKey, bool)> = self
-                            .graph
-                            .wires
-                            .iter()
-                            .filter(|w| {
-                                sel_wires.contains(&w.key)
-                                    || sel_nodes.contains(&w.from_node)
-                                    || sel_nodes.contains(&w.to_node)
-                            })
-                            .map(|w| {
-                                let from_start = if sel_nodes.contains(&w.from_node) {
-                                    true
-                                } else if sel_nodes.contains(&w.to_node) {
-                                    false
-                                } else {
-                                    true
-                                };
-                                (w.key, from_start)
-                            })
-                            .collect();
-                        for (w_key, from_start) in retract_targets {
-                            self.spawn_retracting_wire_for(w_key, from_start);
-                        }
+                        // 全链路改为 HashSet 索引与预算截断，彻底消除批量删除 O(N² + E² + NE) 卡顿。
+                        let sel_node_set: HashSet<NodeKey> = sel_nodes.iter().copied().collect();
+                        let sel_wire_set: HashSet<WireKey> = sel_wires.iter().copied().collect();
                         let reduced_motion = self
                             .motion_choice
                             .resolved_preset(self.system_reduced_motion)
                             == eui::MotionPreset::Reduced;
-                        let mut spawned_dissolve = false;
-                        for &nk in &sel_nodes {
-                            if let Some(node) = self.graph.nodes.iter().find(|n| n.key == nk)
-                                && self.dissolve_state.spawn_from_node(
+                        let effects_active =
+                            self.interaction_tokens.dissolve.enabled && !reduced_motion;
+
+                        if effects_active {
+                            let retract_budget =
+                                MAX_RETRACTING_WIRES.saturating_sub(self.retracting_wires.len());
+                            if retract_budget > 0 {
+                                let pins = self.node_layout.world_pin_positions();
+                                let mut spawned_retract = 0usize;
+                                for w in &self.graph.wires {
+                                    if spawned_retract >= retract_budget {
+                                        break;
+                                    }
+                                    let from_del = sel_node_set.contains(&w.from_node);
+                                    let to_del = sel_node_set.contains(&w.to_node);
+                                    if !from_del && !to_del && !sel_wire_set.contains(&w.key) {
+                                        continue;
+                                    }
+                                    let from_start = if from_del {
+                                        true
+                                    } else if to_del {
+                                        false
+                                    } else {
+                                        true
+                                    };
+                                    let points_world = self
+                                        .wire_cache
+                                        .wire_polyline_world(w.key)
+                                        .unwrap_or_else(|| {
+                                            match (pins.get(&w.from_pin), pins.get(&w.to_pin)) {
+                                                (Some(&a), Some(&b)) => vec![a, b],
+                                                _ => Vec::new(),
+                                            }
+                                        });
+                                    if points_world.len() >= 2 {
+                                        self.retracting_wires.push(RetractingWire::new(
+                                            points_world,
+                                            w.color,
+                                            w.kind == WireKind::Exec,
+                                            from_start,
+                                        ));
+                                        spawned_retract += 1;
+                                    }
+                                }
+                                if spawned_retract > 0 {
+                                    self.last_overlay_key = None;
+                                }
+                            }
+
+                            let mut spawned_dissolve = false;
+                            for node in &self.graph.nodes {
+                                if !sel_node_set.contains(&node.key) {
+                                    continue;
+                                }
+                                if self.dissolve_state.spawn_from_node(
                                     node,
                                     DEFAULT_NODE_HEADER_HEIGHT,
                                     self.node_style.corner_radius_px,
                                     DEFAULT_PIN_ROW_GAP,
                                     &self.interaction_tokens.dissolve,
                                     reduced_motion,
-                                )
-                            {
-                                spawned_dissolve = true;
+                                ) {
+                                    spawned_dissolve = true;
+                                }
+                            }
+                            if spawned_dissolve {
+                                self.last_overlay_key = None;
                             }
                         }
-                        if spawned_dissolve {
-                            self.last_overlay_key = None;
+
+                        // 回收被删节点对应的文本布局缓存条目，防止长会话内存持续累积。
+                        for &nk in &sel_nodes {
+                            self.text_cache.remove_owner(nk);
                         }
                         self.graph.on_command(GraphCommand::DeleteSelection {
                             nodes: sel_nodes,
@@ -2565,26 +2656,17 @@ impl GraphStudioApp {
                     pressed: true,
                     ..
                 } => {
-                    self.active_gesture = None;
-                    self.active_marquee = None;
-                    self.interaction.marquee_preview_nodes = None;
-                    self.active_pin_field = None;
-                    self.node_create_popup = None;
-                    self.selected_reroute = None;
-                    self.disconnect_cursor = None;
-                    self.interaction.active_reroute = None;
-                    self.touch_kit.cancel();
-                    self.clear_compatibility_highlights();
+                    self.cancel_active_gesture();
                     self.last_action_notice = None;
-                    self.interaction_rev = self.interaction_rev.wrapping_add(1);
-                    self.telemetry_dirty = true;
                 }
                 UiInputEventKind::WindowFocus(false) => {
-                    if self.active_marquee.take().is_some() {
-                        self.active_gesture = None;
-                        self.interaction.marquee_preview_nodes = None;
-                        self.interaction_rev = self.interaction_rev.wrapping_add(1);
-                        self.telemetry_dirty = true;
+                    if self.active_gesture.is_some()
+                        || self.active_marquee.is_some()
+                        || self.active_pin_field.is_some()
+                        || self.node_create_popup.is_some()
+                        || self.touch_kit.drag_source.is_some()
+                    {
+                        self.cancel_active_gesture();
                     }
                 }
                 _ => {}
@@ -2991,39 +3073,46 @@ impl GraphStudioApp {
                             readout_dirty = true;
                         }
                         "select-connected" => {
-                            let mut sel_nodes: Vec<NodeKey> = self
+                            // 使用固定点连通扩展（不依赖 wires 顺序，保证与拓扑严格一致）。
+                            let mut sel_nodes: HashSet<NodeKey> = self
                                 .graph
                                 .nodes
                                 .iter()
                                 .filter(|n| n.selected)
                                 .map(|n| n.key)
                                 .collect();
-                            let mut sel_wires: Vec<WireKey> = self
+                            let mut sel_wires: HashSet<WireKey> = self
                                 .graph
                                 .wires
                                 .iter()
                                 .filter(|w| w.selected)
                                 .map(|w| w.key)
                                 .collect();
-                            for w in &self.graph.wires {
-                                let touches_node = sel_nodes.contains(&w.from_node)
-                                    || sel_nodes.contains(&w.to_node);
-                                let is_sel_wire = sel_wires.contains(&w.key);
-                                if touches_node || is_sel_wire {
-                                    if !sel_wires.contains(&w.key) {
-                                        sel_wires.push(w.key);
+                            loop {
+                                let mut expanded = false;
+                                for w in &self.graph.wires {
+                                    let touches = sel_nodes.contains(&w.from_node)
+                                        || sel_nodes.contains(&w.to_node)
+                                        || sel_wires.contains(&w.key);
+                                    if touches {
+                                        if sel_wires.insert(w.key) {
+                                            expanded = true;
+                                        }
+                                        if sel_nodes.insert(w.from_node) {
+                                            expanded = true;
+                                        }
+                                        if sel_nodes.insert(w.to_node) {
+                                            expanded = true;
+                                        }
                                     }
-                                    if !sel_nodes.contains(&w.from_node) {
-                                        sel_nodes.push(w.from_node);
-                                    }
-                                    if !sel_nodes.contains(&w.to_node) {
-                                        sel_nodes.push(w.to_node);
-                                    }
+                                }
+                                if !expanded {
+                                    break;
                                 }
                             }
                             self.graph.on_command(GraphCommand::Select {
-                                nodes: sel_nodes,
-                                wires: sel_wires,
+                                nodes: sel_nodes.into_iter().collect(),
+                                wires: sel_wires.into_iter().collect(),
                             });
                             if self.dim_unselected {
                                 self.graph.set_dim_unselected(true);
@@ -3405,6 +3494,7 @@ impl GraphStudioApp {
             source_pin,
             source_color,
             current_local,
+            ..
         }) = self.active_gesture
             && let Some(&world_start) = self.node_layout.world_pin_positions().get(&source_pin)
         {
@@ -5144,5 +5234,58 @@ mod tests {
         assert!(app.handle_declarative_actions(&frame));
         assert!(!app.scene_canvases.contains_key("theme-contrast"));
         assert_eq!(app.active_scene_key, "wire-lab");
+    }
+
+    #[test]
+    fn theme_switch_preserves_custom_node_and_grid_geometry_tokens() {
+        let mut app = GraphStudioApp::init();
+        app.node_style.corner_radius_px = 19.0;
+        app.node_style.shadow_depth = 0.85;
+        app.grid_style.base_spacing = 42.0;
+        app.grid_style.major_subdivisions = 8.0;
+
+        app.dark_theme = !app.dark_theme;
+        app.apply_canvas_theme_tokens();
+
+        assert!((app.node_style.corner_radius_px - 19.0).abs() < 1.0e-4);
+        assert!((app.node_style.shadow_depth - 0.85).abs() < 1.0e-4);
+        assert!((app.grid_style.base_spacing - 42.0).abs() < 1.0e-4);
+        assert!((app.grid_style.major_subdivisions - 8.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn secondary_press_does_not_clobber_active_wire_drag_and_focus_loss_cancels_cleanly() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1280.0, 820.0);
+        sync_app_for_wire_tests(&mut app, size);
+        let vp = app.viewport_bounds;
+        assert!(vp.size().x > 100.0 && vp.size().y > 100.0);
+        let center_abs = (vp.min + vp.max) * 0.5;
+        let src_pin = app.graph.nodes[0].outputs[0].key;
+        app.active_gesture = Some(ActiveCanvasGesture::DraggingWire {
+            source_pin: src_pin,
+            source_color: Color32::from_rgb(80, 180, 255),
+            press_local: Vec2::new(100.0, 100.0),
+            current_local: Vec2::new(160.0, 120.0),
+        });
+
+        // 拉线期间按下右键不得覆盖为 Panning。
+        let mut c1 = input::UiInputCollector::default();
+        c1.pointer_moved(center_abs);
+        c1.pointer_button(UiPointerButton::Secondary, true, false);
+        let f1 = c1.next_frame_with_delta(Some(center_abs), 1.0 / 60.0);
+        app.handle_canvas_input(&f1);
+        assert!(
+            matches!(app.active_gesture, Some(ActiveCanvasGesture::DraggingWire { .. })),
+            "拉线期间按下右键不得覆盖活动手势"
+        );
+
+        // 窗口失焦必须统一取消拉线并清理临时状态。
+        let mut c2 = input::UiInputCollector::default();
+        c2.focus_lost();
+        let f2 = c2.next_frame_with_delta(Some(center_abs), 1.0 / 60.0);
+        app.handle_canvas_input(&f2);
+        assert!(app.active_gesture.is_none());
+        assert!(app.active_pin_field.is_none());
     }
 }

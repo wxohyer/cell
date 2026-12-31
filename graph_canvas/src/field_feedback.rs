@@ -147,36 +147,60 @@ impl PinFieldFeedback {
         source_color: Color32,
         candidates: &[PinFieldCandidate],
     ) -> PinFieldOutcome {
+        if !raw_world_tip.x.is_finite() || !raw_world_tip.y.is_finite() {
+            return PinFieldOutcome {
+                resolved_world_tip: Vec2::ZERO,
+                attracted_pin: None,
+                attraction_strength: 0.0,
+                repelled_pin: None,
+                repulsion_strength: 0.0,
+                blended_color: source_color,
+            };
+        }
+
         let cfg = self.config;
         let mut tip = raw_world_tip;
         let mut attracted_pin = None;
         let mut attraction_strength = 0.0_f32;
         let mut attracted_color = source_color;
 
-        // 1. Compatible pin magnetic attraction (strongest eligible candidate wins).
+        // 1. 兼容端口磁吸（忽略非有限坐标，防止 NaN 绕过距离筛选并污染线尖）。
         if cfg.attraction_enabled {
-            let softness = cfg.softness.clamp(0.05, 2.0);
+            let softness = if cfg.softness.is_finite() {
+                cfg.softness.clamp(0.05, 2.0)
+            } else {
+                0.75
+            };
             let mut best: Option<(&PinFieldCandidate, f32, f32)> = None;
             for cand in candidates {
-                if !cand.decision.is_allowed() {
+                if !cand.decision.is_allowed()
+                    || !cand.world_pos.x.is_finite()
+                    || !cand.world_pos.y.is_finite()
+                {
                     continue;
                 }
-                let radius = if cand.is_exec {
-                    cfg.exec_attract_radius_world.max(1.0)
+                let raw_r = if cand.is_exec {
+                    cfg.exec_attract_radius_world
                 } else {
-                    cfg.data_attract_radius_world.max(1.0)
+                    cfg.data_attract_radius_world
                 };
+                let radius = if raw_r.is_finite() { raw_r.max(1.0) } else { 18.0 };
                 let dist = (cand.world_pos - raw_world_tip).length();
-                if dist >= radius {
+                if !dist.is_finite() || dist >= radius {
                     continue;
                 }
                 let norm = (1.0 - dist / radius).clamp(0.0, 1.0);
                 // Softness shapes the magnetic ramp (lower softness -> sharper snap).
                 let shaped = smoothstep01(norm).powf(softness.max(0.15));
-                let pull_gain = if cand.is_exec {
-                    cfg.exec_magnetic_pull.clamp(0.0, 1.0)
+                let raw_pull = if cand.is_exec {
+                    cfg.exec_magnetic_pull
                 } else {
-                    cfg.data_magnetic_pull.clamp(0.0, 1.0)
+                    cfg.data_magnetic_pull
+                };
+                let pull_gain = if raw_pull.is_finite() {
+                    raw_pull.clamp(0.0, 1.0)
+                } else {
+                    0.2
                 };
                 let weight = (shaped * (0.35 + pull_gain * 1.4)).clamp(0.0, 1.0);
                 if best.is_none_or(|(_, prev_w, _)| weight > prev_w) {
@@ -192,41 +216,70 @@ impl PinFieldFeedback {
             }
         }
 
-        // 2. Incompatible pin repulsion (bounded iterative brush displacement).
+        // 2. 不兼容端口排斥：
+        // - `brush_size_world` 与 `repulsion_range_world` 独立正值约束后再取 min，使笔刷尺寸真实生效；
+        // - 中心附近使用连续软归一化 `delta / sqrt(dist² + ε²)`，消除端口中心 ±0.001 左右跳变；
+        // - `brush_limit_world <= 0` 时严格限制排斥位移为 0（而非取消限幅）。
         let mut repelled_pin = None;
         let mut repulsion_strength = 0.0_f32;
-        if cfg.repulsion_enabled {
-            let range = cfg.repulsion_range_world.max(0.5);
-            let min_gap = cfg.repulsion_min_gap_world.max(0.0);
-            let brush_r = cfg.brush_size_world.max(range);
-            let limit = cfg.brush_limit_world.max(0.0);
-            let pressure = cfg.pressure.clamp(0.0, 1.0);
-            let coeff = cfg.coefficient.clamp(0.05, 1.0);
+        let limit = if cfg.brush_limit_world.is_finite() {
+            cfg.brush_limit_world.max(0.0)
+        } else {
+            0.0
+        };
+        if cfg.repulsion_enabled && limit > 0.0 {
+            let range = if cfg.repulsion_range_world.is_finite() {
+                cfg.repulsion_range_world.max(0.5)
+            } else {
+                20.0
+            };
+            let min_gap = if cfg.repulsion_min_gap_world.is_finite() {
+                cfg.repulsion_min_gap_world.max(0.0)
+            } else {
+                0.0
+            };
+            let brush_r = if cfg.brush_size_world.is_finite() && cfg.brush_size_world > 0.0 {
+                cfg.brush_size_world.max(0.5)
+            } else {
+                range
+            };
+            let effective_r = range.min(brush_r);
+            let pressure = if cfg.pressure.is_finite() {
+                cfg.pressure.clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let coeff = if cfg.coefficient.is_finite() {
+                cfg.coefficient.clamp(0.05, 1.0)
+            } else {
+                0.5
+            };
             let iters = cfg.iterations.clamp(1, 6);
+            // 软中心正则半径，保证穿过不兼容端口中心时位移连续无瞬时跳变。
+            let center_eps = (effective_r * 0.25).max(1.5);
 
             let origin = tip;
             for _ in 0..iters {
                 let mut total_push = Vec2::ZERO;
                 for cand in candidates {
-                    if cand.decision.is_allowed() {
+                    if cand.decision.is_allowed()
+                        || !cand.world_pos.x.is_finite()
+                        || !cand.world_pos.y.is_finite()
+                    {
                         continue;
                     }
                     let delta = tip - cand.world_pos;
                     let dist = delta.length();
-                    let effective_r = range.min(brush_r);
-                    if dist >= effective_r {
+                    if !dist.is_finite() || dist >= effective_r {
                         continue;
                     }
-                    let dir = if dist > 1.0e-4 {
-                        delta / dist
-                    } else {
-                        Vec2::new(1.0, 0.0)
-                    };
+                    // 连续软方向向量：`dist -> 0` 时平滑趋于 0，消除左右穿越中心跳变。
+                    let soft_dir = delta / (dist * dist + center_eps * center_eps).sqrt();
                     let target_dist = effective_r + min_gap;
                     let penetration = (target_dist - dist).max(0.0);
                     let falloff = smoothstep01(1.0 - dist / effective_r.max(1.0e-4));
                     let step = penetration * pressure * coeff * (0.4 + 0.6 * falloff);
-                    total_push += dir * step;
+                    total_push += soft_dir * step;
                     if falloff > repulsion_strength {
                         repulsion_strength = falloff;
                         repelled_pin = Some(cand.pin);
@@ -234,11 +287,13 @@ impl PinFieldFeedback {
                 }
 
                 tip += total_push;
-                // Enforce hard displacement limit around pre-repulsion tip.
                 let disp = tip - origin;
                 let disp_len = disp.length();
-                if limit > 0.0 && disp_len > limit {
+                if disp_len.is_finite() && disp_len > limit {
                     tip = origin + disp * (limit / disp_len);
+                } else if !disp_len.is_finite() {
+                    tip = origin;
+                    break;
                 }
             }
         }
@@ -248,10 +303,15 @@ impl PinFieldFeedback {
         let blended_color = if repulsion_strength > 0.05 && attraction_strength <= 0.05 {
             lerp_color32(source_color, warn_red, (repulsion_strength * 0.85).clamp(0.0, 1.0))
         } else if attraction_strength > 0.01 {
+            let mix_t = if cfg.target_color_mix.is_finite() {
+                cfg.target_color_mix.clamp(0.0, 1.0)
+            } else {
+                0.65
+            };
             lerp_color32(
                 source_color,
                 attracted_color,
-                (attraction_strength * cfg.target_color_mix.clamp(0.0, 1.0)).clamp(0.0, 1.0),
+                (attraction_strength * mix_t).clamp(0.0, 1.0),
             )
         } else {
             source_color
@@ -366,5 +426,66 @@ mod tests {
         assert_eq!(out.attracted_pin, None);
         assert_eq!(out.repelled_pin, None);
         assert_eq!(out.blended_color, src_col);
+    }
+
+    #[test]
+    fn repulsion_is_continuous_across_pin_center_and_handles_nan() {
+        let fb = PinFieldFeedback::default();
+        let src_col = Color32::from_rgb(80, 160, 255);
+        let cand = PinFieldCandidate {
+            pin: PinKey(7),
+            world_pos: Vec2::new(100.0, 100.0),
+            is_exec: false,
+            color: Color32::from_rgb(245, 194, 66),
+            decision: ConnectDecision::Reject {
+                reason: "Incompatible".into(),
+            },
+        };
+        let left = fb.evaluate(Vec2::new(99.999, 100.0), src_col, &[cand.clone()]);
+        let right = fb.evaluate(Vec2::new(100.001, 100.0), src_col, &[cand.clone()]);
+        assert!(
+            (left.resolved_world_tip - right.resolved_world_tip).length() < 0.25,
+            "跨过引脚中心时斥力位移必须连续，不能发生符号跳变：left={:?}, right={:?}",
+            left.resolved_world_tip,
+            right.resolved_world_tip
+        );
+
+        let nan_out = fb.evaluate(Vec2::new(f32::NAN, 100.0), src_col, &[cand]);
+        assert!(nan_out.resolved_world_tip.x.is_finite() && nan_out.resolved_world_tip.y.is_finite());
+        assert_eq!(nan_out.repelled_pin, None);
+    }
+
+    #[test]
+    fn zero_brush_limit_blocks_repulsion_and_brush_size_shrinks_effective_radius() {
+        let src_col = Color32::from_rgb(80, 160, 255);
+        let cand = PinFieldCandidate {
+            pin: PinKey(11),
+            world_pos: Vec2::new(100.0, 100.0),
+            is_exec: false,
+            color: Color32::from_rgb(245, 194, 66),
+            decision: ConnectDecision::Reject {
+                reason: "Incompatible".into(),
+            },
+        };
+
+        // brush_limit_world == 0.0 必须产生零推离，不能绕过钳位。
+        let zero_limit = PinFieldFeedback::new(PinFieldConfig {
+            brush_limit_world: 0.0,
+            ..PinFieldConfig::default()
+        });
+        let raw_tip = Vec2::new(105.0, 100.0);
+        let out_zero = zero_limit.evaluate(raw_tip, src_col, &[cand.clone()]);
+        assert_eq!(out_zero.resolved_world_tip, raw_tip);
+
+        // brush_size_world 缩小至 6.0 后，位于 12.0 处的指针不应再触发排斥。
+        let small_brush = PinFieldFeedback::new(PinFieldConfig {
+            repulsion_range_world: 20.0,
+            brush_size_world: 6.0,
+            ..PinFieldConfig::default()
+        });
+        let far_tip = Vec2::new(112.0, 100.0);
+        let out_small = small_brush.evaluate(far_tip, src_col, &[cand]);
+        assert_eq!(out_small.repelled_pin, None);
+        assert_eq!(out_small.resolved_world_tip, far_tip);
     }
 }

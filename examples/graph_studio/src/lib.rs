@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use cell_graphics::paint_image::ExternalImageId;
 use eui::{
     Button, Checkbox, Collapse, DeclarativeUi, SegmentedControl, Slider, ThemeMode, UiActionKind,
-    UiActionValue, UiFrame, UiRuntime, UiValue, Widget, WidgetId,
+    UiActionValue, UiFrame, UiRuntime, UiSelectionKey, UiValue, Widget, WidgetId,
 };
 use eui_components::{SideBarHost, Workbench, WorkbenchRegion, WorkbenchView, WorkbenchViewGrid};
 use eui_winit::{EuiApplication, FrameOutput, FramePolicy, UiGpuFrame, WindowSpec, run_app};
@@ -2618,37 +2618,84 @@ impl GraphStudioApp {
         for action in &frame.actions {
             let src = action.source;
 
+            // 0. 中央 WorkbenchViewGrid 标签页关闭按钮（×）。
+            if action.kind == UiActionKind::CloseRequested
+                && let UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(view_key)),
+                    ..
+                } = &action.value
+                && let Some(grid_id) = self.id("scene-view-grid")
+            {
+                let mut closed = false;
+                let _ = self
+                    .declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(grid_id, |w| {
+                        if let Some(grid) = w.as_any_mut().downcast_mut::<WorkbenchViewGrid>() {
+                            closed = grid.close_view(view_key);
+                        }
+                    });
+                if closed {
+                    self.scene_canvases.remove(view_key);
+                    self.telemetry_dirty = true;
+                    ui_mutated = true;
+                }
+                continue;
+            }
+
             // 1. 顶部 WorkbenchTitleBar 两组按钮：Theme 与 Motion 分段器。
             if Some(src) == theme_seg_id {
-                if let UiActionValue::Text(key) = &action.value
-                    && let Some(choice) = ThemeChoice::from_key(key)
-                {
-                    self.set_theme_choice(choice);
-                    ui_mutated = true;
-                } else if let UiActionValue::Index(idx) = action.value {
-                    let choice = match idx {
+                let parsed = match &action.value {
+                    UiActionValue::Selection { index, key } => key
+                        .as_ref()
+                        .and_then(|k| match k {
+                            UiSelectionKey::Text(s) => ThemeChoice::from_key(s),
+                            _ => None,
+                        })
+                        .or(Some(match *index {
+                            0 => ThemeChoice::Light,
+                            1 => ThemeChoice::Dark,
+                            _ => ThemeChoice::System,
+                        })),
+                    UiActionValue::Text(key) => ThemeChoice::from_key(key),
+                    UiActionValue::Index(idx) => Some(match *idx {
                         0 => ThemeChoice::Light,
                         1 => ThemeChoice::Dark,
                         _ => ThemeChoice::System,
-                    };
+                    }),
+                    _ => None,
+                };
+                if let Some(choice) = parsed {
                     self.set_theme_choice(choice);
                     ui_mutated = true;
                 }
                 continue;
             }
             if Some(src) == motion_seg_id {
-                if let UiActionValue::Text(key) = &action.value
-                    && let Some(choice) = MotionChoice::from_key(key)
-                {
-                    self.set_motion_choice(choice);
-                    ui_mutated = true;
-                } else if let UiActionValue::Index(idx) = action.value {
-                    let choice = match idx {
+                let parsed = match &action.value {
+                    UiActionValue::Selection { index, key } => key
+                        .as_ref()
+                        .and_then(|k| match k {
+                            UiSelectionKey::Text(s) => MotionChoice::from_key(s),
+                            _ => None,
+                        })
+                        .or(Some(match *index {
+                            0 => MotionChoice::FollowSystem,
+                            1 => MotionChoice::Tool,
+                            2 => MotionChoice::Expressive,
+                            _ => MotionChoice::Reduced,
+                        })),
+                    UiActionValue::Text(key) => MotionChoice::from_key(key),
+                    UiActionValue::Index(idx) => Some(match *idx {
                         0 => MotionChoice::FollowSystem,
                         1 => MotionChoice::Tool,
                         2 => MotionChoice::Expressive,
                         _ => MotionChoice::Reduced,
-                    };
+                    }),
+                    _ => None,
+                };
+                if let Some(choice) = parsed {
                     self.set_motion_choice(choice);
                     ui_mutated = true;
                 }
@@ -4722,5 +4769,59 @@ mod tests {
 
         assert_eq!(app.camera.zoom, zoom_plain, "未按 Cmd 双指滑动不得缩放");
         assert_ne!(app.camera.render_pan, pan_plain, "未按 Cmd 双指滑动应平移");
+    }
+
+    #[test]
+    fn titlebar_theme_and_motion_segmented_controls_handle_selection_actions() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1280.0, 820.0);
+        let mut frame = app.update(&UiInputFrame::default(), size);
+        let theme_id = app.id("theme-selector").expect("theme-selector");
+        let motion_id = app.id("motion-selector").expect("motion-selector");
+
+        frame.actions.push(
+            eui::UiAction::new(theme_id, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text("light".into())),
+                },
+            ),
+        );
+        frame.actions.push(
+            eui::UiAction::new(motion_id, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 3,
+                    key: Some(UiSelectionKey::Text("reduced".into())),
+                },
+            ),
+        );
+        assert!(app.handle_declarative_actions(&frame));
+        assert_eq!(app.theme_choice, ThemeChoice::Light);
+        assert!(!app.dark_theme);
+        assert_eq!(app.motion_choice, MotionChoice::Reduced);
+    }
+
+    #[test]
+    fn view_grid_close_requested_closes_tab_and_syncs_active_scene() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1280.0, 820.0);
+        app.open_or_activate_scene("theme-contrast", false);
+        assert_eq!(app.active_scene_key, "theme-contrast");
+        assert!(app.scene_canvases.contains_key("theme-contrast"));
+
+        let mut frame = app.update(&UiInputFrame::default(), size);
+        let grid_id = app.id("scene-view-grid").expect("scene-view-grid");
+        frame.actions.push(
+            eui::UiAction::new(grid_id, UiActionKind::CloseRequested).with_value(
+                UiActionValue::Selection {
+                    index: 1,
+                    key: Some(UiSelectionKey::Text("theme-contrast".into())),
+                },
+            ),
+        );
+        assert!(app.handle_declarative_actions(&frame));
+        assert!(!app.scene_canvases.contains_key("theme-contrast"));
+        assert!(app.sync_from_active_view_grid_tab());
+        assert_eq!(app.active_scene_key, "wire-lab");
     }
 }

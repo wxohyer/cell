@@ -75,6 +75,32 @@ fn fs_main(inp: VsOut) {
 }
 "#;
 
+const WIRE_LAYER_COMPOSITE_WGSL: &str = r#"
+@group(0) @binding(0)
+var wire_tex: texture_2d<f32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {
+    var pos = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>( 3.0, -1.0),
+        vec2<f32>(-1.0,  3.0),
+    );
+    // Place at wire-layer depth (0.62) so hardware Early-Z skips compositing under opaque nodes.
+    return vec4<f32>(pos[vid], 0.62, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let coord = vec2<i32>(pos.xy);
+    let color = textureLoad(wire_tex, coord, 0);
+    if (color.a <= 0.001 && dot(color.rgb, color.rgb) < 1e-6) {
+        discard;
+    }
+    return color;
+}
+"#;
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 struct NodeDepthRect {
@@ -278,11 +304,133 @@ pub struct GraphCanvasDrawData<'a> {
     pub static_batch_revision: Option<u64>,
 }
 
+struct WireLayerCompositePipeline {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+impl WireLayerCompositePipeline {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("render.ui.graph.wire_layer_composite.shader"),
+            source: wgpu::ShaderSource::Wgsl(WIRE_LAYER_COMPOSITE_WGSL.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.ui.graph.wire_layer_composite.layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("render.ui.graph.wire_layer_composite.pipeline_layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("render.ui.graph.wire_layer_composite.pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: EARLY_Z_DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { pipeline, layout }
+    }
+
+    fn create_bind_group(
+        &self,
+        device: &wgpu::Device,
+        wire_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.graph.wire_layer_composite.bind_group"),
+            layout: &self.layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(wire_view),
+            }],
+        })
+    }
+}
+
+struct GraphWireLayerAttachment {
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    composite_bind_group: wgpu::BindGroup,
+}
+
+impl GraphWireLayerAttachment {
+    fn new(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        composite: &WireLayerCompositePipeline,
+    ) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render.ui.graph.wire_layer"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let composite_bind_group = composite.create_bind_group(device, &view);
+        Self {
+            size: (width, height),
+            format,
+            _texture: texture,
+            view,
+            composite_bind_group,
+        }
+    }
+}
+
 struct GraphCanvasPipelines {
     device: Arc<wgpu::Device>,
     format: wgpu::TextureFormat,
     grid: GraphGridPipeline,
     wires: GraphWirePipeline,
+    wire_composite: WireLayerCompositePipeline,
     pins: GraphPinPipeline,
     surfaces: SurfacePipeline,
     node_depth_prepass: NodeDepthPrepass,
@@ -292,6 +440,7 @@ impl GraphCanvasPipelines {
     fn new(device: Arc<wgpu::Device>, format: wgpu::TextureFormat) -> Self {
         let grid = GraphGridPipeline::new(&device, format);
         let wires = GraphWirePipeline::new(&device, format);
+        let wire_composite = WireLayerCompositePipeline::new(&device, format);
         let pins = GraphPinPipeline::new(&device, format);
         let surfaces = SurfacePipeline::new(&device, format);
         let node_depth_prepass = NodeDepthPrepass::new(&device, format);
@@ -300,6 +449,7 @@ impl GraphCanvasPipelines {
             format,
             grid,
             wires,
+            wire_composite,
             pins,
             surfaces,
             node_depth_prepass,
@@ -346,6 +496,7 @@ impl GraphDepthAttachment {
 pub struct GraphCanvasGpuTarget {
     pipelines: Option<GraphCanvasPipelines>,
     depth: Option<GraphDepthAttachment>,
+    wire_layer: Option<GraphWireLayerAttachment>,
     surface_scratch: Vec<SurfaceInstance>,
     surface_depths_scratch: Vec<f32>,
     surface_clips_scratch: Vec<Option<[f32; 4]>>,
@@ -364,6 +515,7 @@ impl Default for GraphCanvasGpuTarget {
         Self {
             pipelines: None,
             depth: None,
+            wire_layer: None,
             surface_scratch: Vec::new(),
             surface_depths_scratch: Vec::new(),
             surface_clips_scratch: Vec::new(),
@@ -399,6 +551,7 @@ impl GraphCanvasGpuTarget {
         }
         self.pipelines = Some(GraphCanvasPipelines::new(device.clone(), format));
         self.depth = None;
+        self.wire_layer = None;
         self.last_static_batch_revision = None;
     }
 
@@ -409,6 +562,28 @@ impl GraphCanvasGpuTarget {
             .is_none_or(|att| att.size != (width, height));
         if needs_resize {
             self.depth = Some(GraphDepthAttachment::new(device, width, height));
+        }
+    }
+
+    fn ensure_wire_layer(
+        &mut self,
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) {
+        let needs_resize = self
+            .wire_layer
+            .as_ref()
+            .is_none_or(|att| att.size != (width, height) || att.format != format);
+        if needs_resize && let Some(pipes) = self.pipelines.as_ref() {
+            self.wire_layer = Some(GraphWireLayerAttachment::new(
+                device,
+                width,
+                height,
+                format,
+                &pipes.wire_composite,
+            ));
         }
     }
 
@@ -460,6 +635,9 @@ impl GraphCanvasGpuTarget {
                 .map_err(|e| e.to_string())?,
         };
         self.ensure_depth_view(&device, width, height);
+        if self.dual_stage_wire_depth {
+            self.ensure_wire_layer(&device, width, height, format);
+        }
 
         let Some(pipes) = self.pipelines.as_mut() else {
             return Err("GraphCanvasGpuTarget pipelines not initialized".into());
@@ -467,6 +645,7 @@ impl GraphCanvasGpuTarget {
         let Some(depth_att) = self.depth.as_ref() else {
             return Err("GraphCanvasGpuTarget depth attachment not initialized".into());
         };
+        let wire_layer_att = self.wire_layer.as_ref();
 
         let mut camera = data.camera;
         camera.viewport[0] = size.x;
@@ -574,7 +753,123 @@ impl GraphCanvasGpuTarget {
         };
 
         let mut draw_calls = 0u32;
-        {
+        let use_max_wire_layer = self.dual_stage_wire_depth
+            && pipes.wires.has_segments()
+            && wire_layer_att.is_some();
+
+        if use_max_wire_layer {
+            let wire_att = wire_layer_att.expect("checked is_some");
+
+            // Pass 1: Early-Z opaque node depth prepass + infinite grid + comment frames.
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("render.ui.graph.canvas_pass_bg"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target.view(),
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_att.view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+
+                if self.early_z_enabled {
+                    draw_calls += pipes.node_depth_prepass.draw(&mut pass);
+                }
+                draw_calls += pipes.grid.draw_depth(&mut pass);
+                if comment_count > 0 {
+                    pipes
+                        .surfaces
+                        .draw_range_with_depth(&mut pass, 0..comment_count as u32);
+                    draw_calls += 1;
+                }
+            }
+
+            // Pass 2: Render all wire & orb OBB capsule segments into the transparent offscreen
+            // wire layer using `BlendOperation::Max` (exact joint union, zero double-blending)
+            // while sharing the Early-Z depth attachment so opaque nodes still cull wires.
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("render.ui.graph.wire_layer_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &wire_att.view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_att.view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                draw_calls += pipes.wires.draw_max_depth(&mut pass);
+            }
+
+            // Pass 3: Composite the zero-seam wire layer onto `target` with Premultiplied Alpha,
+            // then draw node shells and pins on top.
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("render.ui.graph.canvas_pass_fg"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target.view(),
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_att.view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+
+                pass.set_pipeline(&pipes.wire_composite.pipeline);
+                pass.set_bind_group(0, &wire_att.composite_bind_group, &[]);
+                pass.draw(0..3, 0..1);
+                draw_calls += 1;
+
+                if node_count > 0 {
+                    let start = comment_count as u32;
+                    pipes
+                        .surfaces
+                        .draw_range_with_depth(&mut pass, start..(start + node_count as u32));
+                    draw_calls += 1;
+                }
+                draw_calls += pipes.pins.draw_depth(&mut pass);
+            }
+        } else {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("render.ui.graph.canvas_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -599,30 +894,19 @@ impl GraphCanvasGpuTarget {
                 multiview_mask: None,
             });
 
-            // 1. Opaque node Early-Z depth prepass (color write disabled, depth write enabled).
             if self.early_z_enabled {
                 draw_calls += pipes.node_depth_prepass.draw(&mut pass);
             }
-
-            // 2. Infinite fwidth grid (3-vertex fullscreen triangle, Early-Z tested against opaque nodes).
             draw_calls += pipes.grid.draw_depth(&mut pass);
-
-            // 3. Comment / group frames (behind wires and nodes).
             if comment_count > 0 {
                 pipes
                     .surfaces
                     .draw_range_with_depth(&mut pass, 0..comment_count as u32);
                 draw_calls += 1;
             }
-
-            // 4. Wires: Dual-stage depth dedup OR single-pass feather blend A/B comparison.
-            if self.dual_stage_wire_depth {
-                draw_calls += pipes.wires.draw_depth(&mut pass);
-            } else {
+            if pipes.wires.has_segments() {
                 draw_calls += pipes.wires.draw_single_pass_depth(&mut pass);
             }
-
-            // 5. Node shells & erf() shadows via 96B SurfaceInstanceCompact.
             if node_count > 0 {
                 let start = comment_count as u32;
                 pipes
@@ -630,8 +914,6 @@ impl GraphCanvasGpuTarget {
                     .draw_range_with_depth(&mut pass, start..(start + node_count as u32));
                 draw_calls += 1;
             }
-
-            // 6. Pins & reroute dots via 32B GraphPinInstance single-batch SDF pass.
             draw_calls += pipes.pins.draw_depth(&mut pass);
         }
 
@@ -679,5 +961,6 @@ mod tests {
         validate_wgsl("grid.wgsl", GRAPH_GRID_WGSL_SOURCE);
         validate_wgsl("pin.wgsl", GRAPH_PIN_WGSL_SOURCE);
         validate_wgsl("node_depth_prepass.wgsl", NODE_DEPTH_PREPASS_WGSL);
+        validate_wgsl("wire_layer_composite.wgsl", WIRE_LAYER_COMPOSITE_WGSL);
     }
 }

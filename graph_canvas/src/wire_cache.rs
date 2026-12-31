@@ -472,7 +472,7 @@ impl WireGeometryCache {
             self.repack_visible_core_segments(visible_world, quality);
             self.last_revision = graph_revision;
             self.last_visible_world = Some(visible_world);
-            self.rebuild_orb_and_stats(wires, visible_world, style, quality);
+            self.rebuild_orb_and_stats(wires, visible_world, zoom, style, quality);
             return;
         }
 
@@ -650,7 +650,7 @@ impl WireGeometryCache {
                 self.repack_visible_core_segments(visible_world, quality);
                 self.last_revision = graph_revision;
                 self.last_visible_world = Some(visible_world);
-                self.rebuild_orb_and_stats(wires, visible_world, style, quality);
+                self.rebuild_orb_and_stats(wires, visible_world, zoom, style, quality);
                 return;
             } else if dirty_wires > 0 {
                 self.stats.dirty_wires = dirty_wires;
@@ -685,7 +685,7 @@ impl WireGeometryCache {
         }
 
         // Rebuild decoupled Orb wide-quad list ONLY across visible wires (zero core upload!).
-        self.rebuild_orb_and_stats(wires, visible_world, style, quality);
+        self.rebuild_orb_and_stats(wires, visible_world, zoom, style, quality);
     }
 
     #[inline]
@@ -862,6 +862,7 @@ impl WireGeometryCache {
         &mut self,
         wires: &[GraphWireView],
         visible_world: Rect,
+        zoom: f32,
         style: &WireStyleTokens,
         quality: &WireQualityConfig,
     ) {
@@ -875,8 +876,9 @@ impl WireGeometryCache {
         );
 
         let tail_len = style.orb_tail_length.clamp(0.02, 0.85);
-        let head_len = (tail_len * 0.18).min(0.03);
         let glow_strength = style.orb_glow_intensity.clamp(0.0, 2.5);
+        let effective_zoom = zoom.max(0.05);
+        let head_halo_px = style.orb_radius_px.max(1.0) * 3.0;
 
         for &idx in &self.visible_entry_indices {
             let entry = &mut self.entries[idx];
@@ -892,13 +894,23 @@ impl WireGeometryCache {
             entry.pulse_u = pulse_u;
 
             if style.orb_enabled && glow_strength > 0.005 && let Some(pu) = pulse_u {
-                let u_lo = (pu - tail_len).max(0.0);
-                let u_hi = (pu + head_len).min(1.0);
                 let p_start = entry.pool_range.start;
                 let segs = &self.pool_segments[p_start..p_start + entry.active_seg_count];
+                let wire_len_world = segs
+                    .first()
+                    .map(|s| s.taper_and_alpha[0])
+                    .unwrap_or(1.0)
+                    .max(1.0);
+                let head_u = (head_halo_px / (wire_len_world * effective_zoom)).clamp(0.02, 0.35);
+                let lo_raw = pu - tail_len;
+                let hi_raw = pu + head_u;
                 for seg in segs {
+                    let s0 = seg.u_range[0];
+                    let s1 = seg.u_range[1];
                     let overlaps_orb = !quality.orb_layer_split
-                        || (seg.u_range[1] >= u_lo && seg.u_range[0] <= u_hi);
+                        || (s1 >= lo_raw && s0 <= hi_raw)
+                        || (lo_raw < 0.0 && s1 >= lo_raw + 1.0)
+                        || (hi_raw > 1.0 && s0 <= hi_raw - 1.0);
                     if overlaps_orb {
                         let mut orb_seg = *seg;
                         orb_seg.pulse_params = [pu, glow_strength];

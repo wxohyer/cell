@@ -878,7 +878,7 @@ impl WireGeometryCache {
         let tail_len = style.orb_tail_length.clamp(0.02, 0.85);
         let glow_strength = style.orb_glow_intensity.clamp(0.0, 2.5);
         let effective_zoom = zoom.max(0.05);
-        let head_halo_px = style.orb_radius_px.max(1.0) * 3.0;
+        let head_halo_px = style.orb_radius_px.max(1.0) * 3.5;
 
         for &idx in &self.visible_entry_indices {
             let entry = &mut self.entries[idx];
@@ -901,7 +901,7 @@ impl WireGeometryCache {
                     .map(|s| s.taper_and_alpha[0])
                     .unwrap_or(1.0)
                     .max(1.0);
-                let head_u = (head_halo_px / (wire_len_world * effective_zoom)).clamp(0.02, 0.35);
+                let head_u = (head_halo_px / (wire_len_world * effective_zoom)).clamp(0.02, 0.5);
                 let lo_raw = pu - tail_len;
                 let hi_raw = pu + head_u;
                 for seg in segs {

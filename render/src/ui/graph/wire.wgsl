@@ -150,7 +150,7 @@ fn build_vs_out(vid: u32, iid: u32, is_core_pass: bool) -> VsOut {
     let orb_r = max(theme.metrics.z * clamp(sqrt(zoom), 0.6, 1.55), 2.0);
     let base_pad = max(sigma * 2.0 + 2.0, glow_sigma * 2.1 + 1.5);
     let pad = select(
-        select(base_pad, max(orb_r * 2.6 + sigma * 2.0, base_pad), is_orb_layer),
+        select(base_pad, max(orb_r * 3.4 + sigma * 2.0, base_pad), is_orb_layer),
         0.75,
         is_core_pass,
     );
@@ -332,7 +332,9 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
         return encode_premul_linear(out_rgb, out_a);
     }
 
-    // Decoupled Orb Layer: true screen-space circular head + tapered teardrop tail.
+    // Decoupled Orb Layer: exact screen-space SDF teardrop (hemispherical circular head
+    // unioned with tangent-continuous tapered tail via BlendOperation::Max — zero seams,
+    // zero flat clipping, and zero segment-joint jitter at any orb radius).
     let pulse_u = inp.pulse_params.x;
     let pulse_strength = inp.pulse_params.y;
     if (pulse_u < 0.0 || pulse_strength <= 0.001) {
@@ -341,36 +343,57 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
 
     let tail_len = clamp(theme.metrics.w, 0.02, 0.85);
     let head_r = max(theme.metrics.z * clamp(sqrt(zoom), 0.6, 1.55), 1.8);
+    let aa = max(max(sigma, 1.0 / dpr) * 1.15, head_r * 0.14);
 
-    // Compute longitudinal pixel distance from orb head using true wire arc length.
+    // 1. Exact circular head evaluated ONLY on the segment(s) containing `pulse_u`.
+    //    Because that segment's OBB quad expands by >= 3.4 * head_r in all directions,
+    //    the entire circular head + outer halo fits cleanly inside with zero facet/clipping.
+    let seg_du = max(inp.u_range.y - inp.u_range.x, 1e-6);
+    let contains_head = (pulse_u >= inp.u_range.x) && (pulse_u <= inp.u_range.y);
+    let t_head = clamp((pulse_u - inp.u_range.x) / seg_du, 0.0, 1.0);
+    let head_pt = mix(inp.screen_a, inp.screen_b, t_head);
+    let head_d = select(1e6, length(inp.screen_p - head_pt), contains_head);
+    let d_head = head_d - head_r;
+    let head_end_fade = smoothstep(0.0, 0.03, pulse_u) * smoothstep(1.0, 0.97, pulse_u);
+    let head_body = select(0.0, 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d_head), contains_head) * head_end_fade;
+    let head_halo = select(0.0, exp(-max(d_head, 0.0) / max(head_r * 0.95, 2.0)), contains_head) * head_end_fade;
+    let head_core = select(0.0, exp(-(head_d * head_d) / max(head_r * head_r * 0.44, 0.8)), contains_head) * head_end_fade;
+
+    // 2. Tangent-continuous tapered teardrop tail (`0 <= delta_wrap <= tail_len`).
+    //    At `u == pulse_u` (`delta_wrap == 0`), `r_t == head_r` and `tail_alpha == 1.0`,
+    //    matching the circular head with exact C1 tangency and zero pinch/notch.
     let delta_wrap = fract(pulse_u - u);
-    let dist_along_px = min(delta_wrap, 1.0 - delta_wrap) * wire_len_world * zoom;
-    let head_d = length(vec2<f32>(dist_along_px, dist));
-    let head_core = exp(-(head_d * head_d) / max(head_r * head_r * 0.36, 0.6));
-    let head_halo = exp(-head_d / max(head_r * 0.9, 0.6)) * 0.45;
-
-    // Tapered teardrop tail strictly behind the orb head (`0 < delta_wrap <= tail_len`).
+    let in_tail = step(delta_wrap, tail_len);
     let u_tail = clamp(delta_wrap / tail_len, 0.0, 1.0);
-    let in_tail = step(delta_wrap, tail_len) * smoothstep(0.0, 0.004, delta_wrap);
-    let r_t = max(head_r * pow(max(1.0 - u_tail, 1e-4), 1.35), 0.35);
-    let tail_shape = exp(-(dist * dist) / max(r_t * r_t * 0.45, 0.25));
-    let tail_fade = pow(max(1.0 - u_tail, 1e-4), 1.15) * in_tail;
-    let tail_val = tail_shape * tail_fade * 1.18;
+    let tail_t = max(1.0 - u_tail, 1e-4);
+    let r_t = head_r * pow(tail_t, 1.45);
+    let d_tail = dist - r_t;
+    let tail_alpha = pow(tail_t, 0.78) * in_tail * end_fade;
+    let tail_body = (1.0 - smoothstep(-aa * 0.5, aa * 0.5, d_tail)) * tail_alpha;
+    let tail_halo = exp(-max(d_tail, 0.0) / max(r_t * 1.15 + 1.5, 2.0)) * tail_alpha * 0.88;
+    let tail_core = exp(-(dist * dist) / max(r_t * r_t * 0.30, 0.35)) * pow(tail_t, 1.35) * in_tail * end_fade;
 
-    let state_boost = select(0.82, 1.0, is_selected || is_error);
-    let p_total = (head_core * 1.3 + head_halo + tail_val) * pulse_strength * state_boost * base_alpha * end_fade;
-    if (p_total <= 0.003) {
+    // 3. Exact SDF union across head & tail (and across polyline joints via BlendOperation::Max).
+    let body = max(head_body, tail_body);
+    let halo = max(head_halo, tail_halo);
+    let hot_core = max(head_core, tail_core * 0.72);
+
+    let state_boost = select(0.86, 1.0, is_selected || is_error);
+    let raw_energy = (body * 0.92 + halo * 0.50) * pulse_strength * state_boost * base_alpha;
+    if (raw_energy <= 0.003) {
         discard;
     }
+    // Smooth exponential shoulder avoids flat white blow-out when orb radius or glow is high.
+    let energy = 1.0 - exp(-raw_energy * 1.35);
 
     let warm_core = select(
-        vec3<f32>(1.0, 0.985, 0.94),
-        mix(inp.glow_color.rgb, vec3<f32>(1.0, 0.985, 0.94), 0.55),
+        vec3<f32>(1.0, 0.99, 0.96),
+        mix(inp.glow_color.rgb, vec3<f32>(1.0, 0.99, 0.96), 0.74),
         is_light,
     );
-    let warm_mix = clamp(head_core * 0.92 + (1.0 - u_tail) * in_tail * 0.28, 0.0, 1.0);
-    let orb_rgb = mix(inp.glow_color.rgb, warm_core, warm_mix);
-    let out_rgb = clamp(orb_rgb * p_total, vec3<f32>(0.0), vec3<f32>(1.0));
-    let out_a = clamp(p_total * 0.78, 0.0, 1.0);
+    let core_mix = clamp(hot_core * 0.88, 0.0, 0.92);
+    let orb_rgb = mix(inp.glow_color.rgb, warm_core, core_mix);
+    let out_rgb = clamp(orb_rgb * energy, vec3<f32>(0.0), vec3<f32>(1.0));
+    let out_a = clamp(energy * 0.90, 0.0, 1.0);
     return encode_premul_linear(out_rgb, out_a);
 }

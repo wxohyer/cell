@@ -76,15 +76,13 @@ pub fn import_preset_json(fallback_json: Option<&str>) -> Result<(StudioPreset, 
         {
             let preset = StudioPreset::from_json(&disk_json)
                 .map_err(|e| format!("Invalid preset JSON at {}: {e}", path.display()))?;
-            return Ok((
-                preset,
-                format!(
-                    "Imported {} ({}B) <- {}",
-                    disk_json.len(),
-                    disk_json.len(),
-                    path.display()
-                ),
-            ));
+            let msg = format!(
+                "Imported {} ({}B) <- {}",
+                preset.name,
+                disk_json.len(),
+                path.display()
+            );
+            return Ok((preset, msg));
         }
     }
 
@@ -93,10 +91,8 @@ pub fn import_preset_json(fallback_json: Option<&str>) -> Result<(StudioPreset, 
     };
     let preset =
         StudioPreset::from_json(raw).map_err(|e| format!("Invalid preset JSON buffer: {e}"))?;
-    Ok((
-        preset,
-        format!("Imported preset from buffer ({}B)", raw.len()),
-    ))
+    let msg = format!("Imported {} from buffer ({}B)", preset.name, raw.len());
+    Ok((preset, msg))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -121,7 +117,12 @@ mod tests {
 
         let exported = export_preset_json(&preset).expect("export must succeed");
         assert!(exported.bytes > 100);
-        let parsed = StudioPreset::from_json(&exported.json).expect("import must succeed");
-        assert_eq!(parsed, preset);
+        let (imported, msg) =
+            import_preset_json(Some(&exported.json)).expect("import must succeed");
+        assert_eq!(imported, preset);
+        assert!(
+            msg.contains("Bench Roundtrip"),
+            "import message must include preset name, got: {msg}"
+        );
     }
 }

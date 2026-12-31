@@ -23,7 +23,8 @@ use eui::{
 use eui_components::{SideBarHost, Workbench, WorkbenchRegion, WorkbenchView, WorkbenchViewGrid};
 use eui_winit::{EuiApplication, FrameOutput, FramePolicy, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
-    GraphCamera, GraphCommand, GraphFrameTelemetry, GraphHostDelegate, GraphViewModel, GridPattern,
+    ConnectDecision, GraphCamera, GraphCommand, GraphFrameTelemetry, GraphHostDelegate,
+    GraphViewModel, GridPattern,
     GridStyleTokens, InteractionTokens, NodeBatchParams, NodeHeaderStyle, NodeKey, NodeLayoutCache,
     NodePinGpuBatch, NodePinInteractionState, NodeStyleTokens, NullSlotWidgetBuilder,
     PerfToggleConfig, PinFieldCandidate, PinFieldFeedback, PinFieldOutcome, PinKey, RerouteKey,
@@ -234,6 +235,7 @@ pub struct GraphStudioApp {
     last_cpu_layout_ms: f64,
     last_text_layout_ms: f64,
     last_gpu_error: Option<String>,
+    last_action_notice: Option<String>,
     last_telemetry_update: Instant,
     last_status_left: String,
     last_status_right: String,
@@ -1652,7 +1654,8 @@ impl GraphStudioApp {
                     let pin_radius = if self.tablet_mode { 20.0 } else { 14.0 };
                     if let Some((pin_key, pin_color)) = self.hit_test_pin_local(local, pin_radius) {
                         if self.tablet_mode && self.touch_kit.tap_armed_source.is_some() {
-                            let _ = self.touch_kit.on_tap_pin(pin_key, &mut self.graph);
+                            let decision = self.touch_kit.on_tap_pin(pin_key, &mut self.graph);
+                            self.handle_tap_pin_decision(decision);
                             if let Some(armed) = self.touch_kit.tap_armed_source {
                                 self.populate_compatibility_highlights(armed);
                             } else {
@@ -1994,7 +1997,9 @@ impl GraphStudioApp {
                                 if !moved_far {
                                     self.touch_kit.drag_source = None;
                                     self.touch_kit.reticle_screen_pos = None;
-                                    let _ = self.touch_kit.on_tap_pin(source_pin, &mut self.graph);
+                                    let decision =
+                                        self.touch_kit.on_tap_pin(source_pin, &mut self.graph);
+                                    self.handle_tap_pin_decision(decision);
                                 } else {
                                     let nodes_snapshot = self.graph.nodes().to_vec();
                                     self.touch_kit.end_touch_drag(
@@ -2190,11 +2195,31 @@ impl GraphStudioApp {
                     self.interaction.active_reroute = None;
                     self.touch_kit.cancel();
                     self.clear_compatibility_highlights();
+                    self.last_action_notice = None;
                     self.interaction_rev = self.interaction_rev.wrapping_add(1);
                     self.telemetry_dirty = true;
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn handle_tap_pin_decision(&mut self, decision: Option<ConnectDecision>) {
+        match decision {
+            Some(ConnectDecision::Allow) => {
+                self.last_action_notice = None;
+            }
+            Some(ConnectDecision::AllowWithConversion { label }) => {
+                log::info!("Tap-to-Connect 已自动插入类型转换: {label}");
+                self.last_action_notice = Some(format!("已连接（类型转换: {label}）"));
+                self.interaction_rev = self.interaction_rev.wrapping_add(1);
+            }
+            Some(ConnectDecision::Reject { reason }) => {
+                log::warn!("Tap-to-Connect 连线被拒绝: {reason}");
+                self.last_action_notice = Some(format!("连线失败: {reason}"));
+                self.interaction_rev = self.interaction_rev.wrapping_add(1);
+            }
+            None => {}
         }
     }
 
@@ -2210,6 +2235,8 @@ impl GraphStudioApp {
         let desc = scene_by_page(self.page);
         let status_left = if let Some(err) = &self.last_gpu_error {
             format!("[GPU 错误] {err} · {}", desc.tab_title)
+        } else if let Some(notice) = &self.last_action_notice {
+            format!("[提示] {notice} · {}", desc.tab_title)
         } else {
             format!(
                 "{} · 主题:{} · 动效:{} · 网格:{:?}({}) · Zoom:{:.2}x · {:.0} FPS",
@@ -2578,14 +2605,38 @@ impl GraphStudioApp {
                     ui_mutated = true;
                 } else if let Some(p_cmd) = cmd.strip_prefix("preset:") {
                     match p_cmd {
-                        "export" => {
-                            let _ = self.export_current_preset();
+                        "export" => match self.export_current_preset() {
+                            Ok(_) => {
+                                self.last_action_notice = None;
+                                self.telemetry_dirty = true;
+                            }
+                            Err(err) => {
+                                log::warn!("导出预设失败: {err}");
+                                self.last_action_notice = Some(format!("导出预设失败: {err}"));
+                                self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                                self.telemetry_dirty = true;
+                            }
+                        },
+                        "import" => match self.import_saved_preset() {
+                            Ok(()) => {
+                                self.last_action_notice = None;
+                                self.telemetry_dirty = true;
+                            }
+                            Err(err) => {
+                                log::warn!("导入预设失败: {err}");
+                                self.last_action_notice = Some(format!("导入预设失败: {err}"));
+                                self.interaction_rev = self.interaction_rev.wrapping_add(1);
+                                self.telemetry_dirty = true;
+                            }
+                        },
+                        "dark" => {
+                            self.last_action_notice = None;
+                            self.apply_preset(StudioPreset::dark_default());
                         }
-                        "import" => {
-                            let _ = self.import_saved_preset();
+                        "light" => {
+                            self.last_action_notice = None;
+                            self.apply_preset(StudioPreset::light_default());
                         }
-                        "dark" => self.apply_preset(StudioPreset::dark_default()),
-                        "light" => self.apply_preset(StudioPreset::light_default()),
                         _ => {}
                     }
                     ui_mutated = true;
@@ -2932,26 +2983,30 @@ impl GraphStudioApp {
             dark_theme: self.dark_theme,
         });
 
-        let page_banner = Some(match self.page {
-            StudioPage::WireLab => {
-                "Wire Lab · 拖引脚体验距离场磁吸/排斥（释放在空白处建节点）· Shift 框选 · 双击连线插 Reroute".into()
+        let page_banner = Some(if let Some(notice) = &self.last_action_notice {
+            format!("⚠ {notice}")
+        } else {
+            match self.page {
+                StudioPage::WireLab => {
+                    "Wire Lab · 拖引脚体验距离场磁吸/排斥（释放在空白处建节点）· Shift 框选 · 双击连线插 Reroute".into()
+                }
+                StudioPage::ThemeContrast => format!(
+                    "Theme Contrast ({}) · 顶部切主题仅更新 WireThemeUniform（全量重建={}）",
+                    if self.dark_theme { "深色" } else { "浅色" },
+                    self.wire_cache.stats().full_rebuilds
+                ),
+                StudioPage::MultiDomain(d) => format!(
+                    "多领域验证：{} · 领域无关 GraphViewModel + 96B 节点 + 32B 引脚",
+                    d.label()
+                ),
+                StudioPage::TextZoomCompare => {
+                    "文字缩放对比 · MSDF 矩阵连续缩放 vs ALPHA8 像素对齐 · 滚轮验证 <8–9px 平滑淡出".into()
+                }
+                StudioPage::StressNodes(n) => format!(
+                    "规模压测：{n} 节点 / {} 连线 · 拖动任意节点观察 k/N 增量脏上传",
+                    self.graph.wires.len()
+                ),
             }
-            StudioPage::ThemeContrast => format!(
-                "Theme Contrast ({}) · 顶部切主题仅更新 WireThemeUniform（全量重建={}）",
-                if self.dark_theme { "深色" } else { "浅色" },
-                self.wire_cache.stats().full_rebuilds
-            ),
-            StudioPage::MultiDomain(d) => format!(
-                "多领域验证：{} · 领域无关 GraphViewModel + 96B 节点 + 32B 引脚",
-                d.label()
-            ),
-            StudioPage::TextZoomCompare => {
-                "文字缩放对比 · MSDF 矩阵连续缩放 vs ALPHA8 像素对齐 · 滚轮验证 <8–9px 平滑淡出".into()
-            }
-            StudioPage::StressNodes(n) => format!(
-                "规模压测：{n} 节点 / {} 连线 · 拖动任意节点观察 k/N 增量脏上传",
-                self.graph.wires.len()
-            ),
         });
 
         let corner_hud = Some(format!(
@@ -3207,6 +3262,7 @@ impl EuiApplication for GraphStudioApp {
             last_cpu_layout_ms: 0.0,
             last_text_layout_ms: 0.0,
             last_gpu_error: None,
+            last_action_notice: None,
             last_telemetry_update: now,
             last_status_left: String::new(),
             last_status_right: String::new(),

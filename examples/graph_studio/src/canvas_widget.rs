@@ -270,15 +270,19 @@ impl StudioCanvasWidget {
             (base_px * lod).clamp(10.0, 48.0)
         };
 
+        let geometry_scale = eff_px / raster_px;
         for (i, line) in label.lines.iter().enumerate() {
             if line.is_empty() {
                 continue;
             }
-            let approx_w = line.chars().count() as f32
-                * eff_px
-                * if label.opentype_tnum { 0.60 } else { 0.54 };
             let x = if label.right_aligned {
-                origin_offset.x + label.screen_origin.x - approx_w
+                let measured_w = renderer
+                    .layout_text(line, raster_px, Vec2::ZERO, None)
+                    .bounds
+                    .size()
+                    .x
+                    * geometry_scale;
+                origin_offset.x + label.screen_origin.x - measured_w
             } else {
                 origin_offset.x + label.screen_origin.x
             };
@@ -608,7 +612,12 @@ impl Widget for StudioCanvasWidget {
         // 4. Diagnostic badges (`DIAG-ERR` / `frame.pc` highlight pills).
         for badge in &self.overlay.diagnostics {
             let pos = origin + badge.screen_pos;
-            let w = (badge.label.len() as f32 * 7.2 + 16.0).max(58.0);
+            let measured_w = renderer
+                .layout_text(&badge.label, 10.5, Vec2::ZERO, None)
+                .bounds
+                .size()
+                .x;
+            let w = (measured_w + 16.0).max(58.0);
             let pill = Rect::from_min_max(pos, pos + Vec2::new(w, 20.0));
             renderer.draw_rounded_rect(pill, CornerRadii::uniform(6.0), Some(badge.color), None);
             renderer.draw_text(
@@ -834,22 +843,31 @@ impl Widget for StudioCanvasWidget {
 
         // 9b. Compact corner HUD badge (bottom-right of canvas: FPS, Zoom, Segs, VRAM, Dirty).
         if let Some(hud) = &self.overlay.corner_hud {
-            let hw = (hud.chars().count() as f32 * 6.5 + 22.0).min(self.bounds.size().x - 28.0);
-            let h_min = Vec2::new(self.bounds.max.x - hw - 12.0, self.bounds.max.y - 34.0);
-            let rect = Rect::from_min_max(h_min, h_min + Vec2::new(hw, 24.0));
-            let (bg, fg) = if self.overlay.dark_theme {
-                (
-                    Color32::from_rgba_unmultiplied(16, 20, 28, 214),
-                    Color32::from_rgb(196, 214, 238),
-                )
-            } else {
-                (
-                    Color32::from_rgba_unmultiplied(250, 252, 255, 228),
-                    Color32::from_rgb(36, 48, 66),
-                )
-            };
-            renderer.draw_rounded_rect(rect, CornerRadii::uniform(6.0), Some(bg), None);
-            renderer.draw_text(h_min + Vec2::new(10.0, 5.5), hud, fg, 10.8, Some(hw - 16.0));
+            let max_hw = (self.bounds.size().x - 28.0).max(0.0);
+            let hw = (hud.chars().count() as f32 * 6.5 + 22.0).min(max_hw);
+            if hw > 16.0 {
+                let h_min = Vec2::new(self.bounds.max.x - hw - 12.0, self.bounds.max.y - 34.0);
+                let rect = Rect::from_min_max(h_min, h_min + Vec2::new(hw, 24.0));
+                let (bg, fg) = if self.overlay.dark_theme {
+                    (
+                        Color32::from_rgba_unmultiplied(16, 20, 28, 214),
+                        Color32::from_rgb(196, 214, 238),
+                    )
+                } else {
+                    (
+                        Color32::from_rgba_unmultiplied(250, 252, 255, 228),
+                        Color32::from_rgb(36, 48, 66),
+                    )
+                };
+                renderer.draw_rounded_rect(rect, CornerRadii::uniform(6.0), Some(bg), None);
+                renderer.draw_text(
+                    h_min + Vec2::new(10.0, 5.5),
+                    hud,
+                    fg,
+                    10.8,
+                    Some((hw - 16.0).max(0.0)),
+                );
+            }
         }
 
         // 10. Non-silent GPU error banner if encode ever fails.

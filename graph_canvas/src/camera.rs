@@ -119,6 +119,9 @@ pub struct GraphCameraConfig {
     pub micro_stretch_enabled: bool,
     /// 越界微缩放最大幅度（`0.0..=0.05`，默认 `0.018`，拖拽与回弹严格共用）。
     pub micro_stretch_max: f32,
+    /// 减弱动态模式：禁用越界微拉伸，并在松手后立即贴回合法边界（零回弹动画）。
+    #[serde(default)]
+    pub reduced_motion: bool,
     /// 拖拽节点触发边缘自动平移的响应带宽度（逻辑像素）。
     pub edge_auto_pan_margin_px: f32,
     /// 边缘自动平移最大速度（逻辑像素/秒）。
@@ -137,6 +140,7 @@ impl Default for GraphCameraConfig {
             bounce_spring_omega: BOUNCE_SPRING_OMEGA,
             micro_stretch_enabled: true,
             micro_stretch_max: CAMERA_MICRO_STRETCH_MAX,
+            reduced_motion: false,
             edge_auto_pan_margin_px: 48.0,
             edge_auto_pan_max_speed_px: 520.0,
         }
@@ -313,7 +317,7 @@ impl GraphCamera {
 
     /// 根据当前两轴越界量 `over` 刷新 `self.stretch`（拖拽与回弹共用同一入口）。
     fn update_stretch_from_overscroll(&mut self, over: Vec2, viewport_size: Vec2) {
-        if !self.config.micro_stretch_enabled {
+        if !self.config.micro_stretch_enabled || self.config.reduced_motion {
             self.stretch = CanvasStretchTransform::IDENTITY;
             return;
         }
@@ -607,6 +611,15 @@ impl GraphCamera {
             self.pan_velocity.y = 0.0;
         }
         if !x_overscrolled && !y_overscrolled {
+            self.os_momentum_active = false;
+            self.last_overscroll = Vec2::ZERO;
+            self.stretch = CanvasStretchTransform::IDENTITY;
+            return false;
+        }
+        if self.config.reduced_motion {
+            self.render_pan = target;
+            self.raw_pan = target;
+            self.pan_velocity = Vec2::ZERO;
             self.os_momentum_active = false;
             self.last_overscroll = Vec2::ZERO;
             self.stretch = CanvasStretchTransform::IDENTITY;

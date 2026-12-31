@@ -578,15 +578,52 @@ impl GraphStudioApp {
         self.set_theme_choice(next);
     }
 
-    /// 切换动效手感（`系统 / 利落 / 弹簧 / 减弱`），实时写入 `Theme::motion_preset`。
+    /// 切换动效手感（`系统 / 利落 / 弹簧 / 减弱`），实时写入 `Theme::motion_preset` 并同步画布回弹曲线。
     pub fn set_motion_choice(&mut self, choice: MotionChoice) {
         if self.motion_choice == choice {
             return;
         }
         self.motion_choice = choice;
+        self.apply_motion_preset_to_camera();
         self.apply_resolved_ui_theme();
         self.sync_titlebar_selectors();
+        self.sync_all_inspector_controls();
+        self.sync_ui_readouts();
         self.telemetry_dirty = true;
+    }
+
+    /// 将当前解析后的 `MotionPreset`（利落 / 弹簧 / 减弱）映射到画布相机的越界阻尼、回弹频率与微拉伸。
+    fn apply_motion_preset_to_camera(&mut self) {
+        let preset = self
+            .motion_choice
+            .resolved_preset(self.system_reduced_motion);
+        match preset {
+            eui::MotionPreset::Tool => {
+                self.interaction_tokens.camera.bounce_spring_omega = 20.0;
+                self.interaction_tokens.camera.rubber_band_coeff = 0.48;
+                self.interaction_tokens.camera.max_overscroll_px = 110.0;
+                self.interaction_tokens.camera.micro_stretch_enabled = true;
+                self.interaction_tokens.camera.micro_stretch_max = 0.014;
+                self.interaction_tokens.camera.reduced_motion = false;
+            }
+            eui::MotionPreset::Expressive => {
+                self.interaction_tokens.camera.bounce_spring_omega = 16.0;
+                self.interaction_tokens.camera.rubber_band_coeff = 0.68;
+                self.interaction_tokens.camera.max_overscroll_px = 180.0;
+                self.interaction_tokens.camera.micro_stretch_enabled = true;
+                self.interaction_tokens.camera.micro_stretch_max = 0.028;
+                self.interaction_tokens.camera.reduced_motion = false;
+            }
+            eui::MotionPreset::Reduced => {
+                self.interaction_tokens.camera.bounce_spring_omega = 20.0;
+                self.interaction_tokens.camera.rubber_band_coeff = 0.25;
+                self.interaction_tokens.camera.max_overscroll_px = 36.0;
+                self.interaction_tokens.camera.micro_stretch_enabled = false;
+                self.interaction_tokens.camera.micro_stretch_max = 0.0;
+                self.interaction_tokens.camera.reduced_motion = true;
+            }
+        }
+        self.sync_subsystems_from_tokens();
     }
 
     fn apply_resolved_ui_theme(&mut self) {
@@ -2627,6 +2664,7 @@ impl GraphStudioApp {
                 && let Some(grid_id) = self.id("scene-view-grid")
             {
                 let mut closed = false;
+                let mut next_active_key: Option<String> = None;
                 let _ = self
                     .declarative
                     .runtime_mut()
@@ -2634,10 +2672,28 @@ impl GraphStudioApp {
                     .with_widget_mut(grid_id, |w| {
                         if let Some(grid) = w.as_any_mut().downcast_mut::<WorkbenchViewGrid>() {
                             closed = grid.close_view(view_key);
+                            if closed {
+                                next_active_key = grid.active_view_key().map(str::to_owned);
+                            }
                         }
                     });
                 if closed {
                     self.scene_canvases.remove(view_key);
+                    if let Some(next_key) = next_active_key
+                        && next_key != self.active_scene_key
+                        && let Some(desc) = scene_by_key(&next_key)
+                    {
+                        self.active_scene_key = next_key;
+                        self.load_scene_graph(desc.page);
+                        self.sync_nav_highlight(desc.key, desc.collapse_group_key);
+                        self.select_secondary_tab(desc.recommended_inspector_tab);
+                        self.declarative.view_model_mut().insert(
+                            "studio.scene_badge".into(),
+                            UiValue::Text(desc.badge_text.into()),
+                        );
+                        self.sync_ui_readouts();
+                        self.declarative.apply_bindings();
+                    }
                     self.telemetry_dirty = true;
                     ui_mutated = true;
                 }
@@ -4799,6 +4855,20 @@ mod tests {
         assert_eq!(app.theme_choice, ThemeChoice::Light);
         assert!(!app.dark_theme);
         assert_eq!(app.motion_choice, MotionChoice::Reduced);
+        assert!(app.camera.config.reduced_motion);
+        assert!(!app.camera.config.micro_stretch_enabled);
+
+        // 切换至「弹簧」与「利落」时，画布相机回弹频率与微拉伸同步变化。
+        app.set_motion_choice(MotionChoice::Expressive);
+        assert!(!app.camera.config.reduced_motion);
+        assert!(app.camera.config.micro_stretch_enabled);
+        assert!((app.camera.config.bounce_spring_omega - 16.0).abs() < 1.0e-4);
+        assert!((app.camera.config.micro_stretch_max - 0.028).abs() < 1.0e-4);
+
+        app.set_motion_choice(MotionChoice::Tool);
+        assert!(!app.camera.config.reduced_motion);
+        assert!((app.camera.config.bounce_spring_omega - 20.0).abs() < 1.0e-4);
+        assert!((app.camera.config.micro_stretch_max - 0.014).abs() < 1.0e-4);
     }
 
     #[test]
@@ -4821,7 +4891,6 @@ mod tests {
         );
         assert!(app.handle_declarative_actions(&frame));
         assert!(!app.scene_canvases.contains_key("theme-contrast"));
-        assert!(app.sync_from_active_view_grid_tab());
         assert_eq!(app.active_scene_key, "wire-lab");
     }
 }

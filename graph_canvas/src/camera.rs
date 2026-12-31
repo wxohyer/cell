@@ -519,6 +519,9 @@ impl GraphCamera {
         let next_pan = anchor_screen - world_before * next_zoom;
         self.raw_pan = next_pan;
         self.render_pan = next_pan;
+        self.pan_velocity = Vec2::ZERO;
+        self.last_overscroll = Vec2::ZERO;
+        self.stretch = CanvasStretchTransform::IDENTITY;
     }
 
     /// Computes Edge Auto-Pan velocity & shifts camera when dragging a node near viewport borders.

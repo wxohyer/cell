@@ -2315,8 +2315,11 @@ impl GraphStudioApp {
                 }
                 UiInputEventKind::Wheel(delta) => {
                     if in_canvas {
-                        let anchor = local_pos.unwrap_or(vp_size * 0.5);
-                        let factor = (1.0 + delta.y * 0.0022).clamp(0.75, 1.35);
+                        let anchor = local_pos
+                            .or(self.last_pointer_local)
+                            .unwrap_or(vp_size * 0.5);
+                        // 滚轮围绕当前光标位置做对称指数缩放（按住 Cmd 与普通滚轮均生效）。
+                        let factor = (delta.y * 0.0022).exp().clamp(0.75, 1.35);
                         self.camera.zoom_around(factor, anchor);
                         self.wire_cache.notify_zoom_changed(self.camera.zoom);
                         self.telemetry_dirty = true;
@@ -2324,7 +2327,9 @@ impl GraphStudioApp {
                 }
                 UiInputEventKind::Pinch(delta) => {
                     if in_canvas {
-                        let anchor = local_pos.unwrap_or(vp_size * 0.5);
+                        let anchor = local_pos
+                            .or(self.last_pointer_local)
+                            .unwrap_or(vp_size * 0.5);
                         let factor = delta.exp().clamp(0.7, 1.45);
                         self.camera.zoom_around(factor, anchor);
                         self.wire_cache.notify_zoom_changed(self.camera.zoom);
@@ -2333,6 +2338,17 @@ impl GraphStudioApp {
                 }
                 UiInputEventKind::TouchpadScroll(delta) => {
                     if in_canvas {
+                        if input.modifiers().command {
+                            // 按住 Cmd 键双指滑动时，围绕当前光标位置做平滑指数缩放。
+                            let anchor = local_pos
+                                .or(self.last_pointer_local)
+                                .unwrap_or(vp_size * 0.5);
+                            let factor = (delta.y * 0.0045).exp().clamp(0.75, 1.35);
+                            self.camera.zoom_around(factor, anchor);
+                            self.wire_cache.notify_zoom_changed(self.camera.zoom);
+                            self.telemetry_dirty = true;
+                            continue;
+                        }
                         let phase = if self.touchpad_scrolling {
                             ScrollPhase::Changed
                         } else if self.touchpad_momentum {
@@ -4642,5 +4658,69 @@ mod tests {
             app.retracting_wires.is_empty(),
             "Reduced 动态模式下断线不应生成回缩动画"
         );
+    }
+
+    #[test]
+    fn cmd_touchpad_scroll_and_wheel_zoom_around_cursor() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1520.0, 940.0);
+        let f0 = app.update(&UiInputFrame::default(), size);
+        let _ = app.process_frame(f0, size);
+
+        let vp = app.viewport_bounds;
+        let anchor_local = Vec2::new(vp.size().x * 0.3, vp.size().y * 0.4);
+        let cursor_abs = vp.min + anchor_local;
+
+        // 1. 按住 Cmd + 双指滑动：以光标为锚点放大，且光标下世界坐标保持不变。
+        let world_before = app.camera.screen_to_world(anchor_local);
+        let zoom_before = app.camera.zoom;
+        let mut c1 = input::UiInputCollector::default();
+        c1.modifiers_input(input::UiModifiers {
+            command: true,
+            ..Default::default()
+        });
+        c1.pointer_moved(cursor_abs);
+        c1.touchpad_scroll(Vec2::new(0.0, 48.0));
+        let frame1 = c1.next_frame_with_delta(Some(cursor_abs), 1.0 / 60.0);
+        app.handle_canvas_input(&frame1);
+
+        assert!(app.camera.zoom > zoom_before, "Cmd + 双指向上滑动应放大");
+        let world_after_touchpad = app.camera.screen_to_world(anchor_local);
+        assert!(
+            (world_after_touchpad - world_before).length() < 1.0e-3,
+            "Cmd + 双指滑动缩放必须锚定光标位置"
+        );
+
+        // 2. 按住 Cmd + 滚轮：以光标为锚点缩小，光标下世界坐标保持不变。
+        let zoom_mid = app.camera.zoom;
+        let mut c2 = input::UiInputCollector::default();
+        c2.modifiers_input(input::UiModifiers {
+            command: true,
+            ..Default::default()
+        });
+        c2.pointer_moved(cursor_abs);
+        c2.scroll(Vec2::new(0.0, -60.0));
+        let frame2 = c2.next_frame_with_delta(Some(cursor_abs), 1.0 / 60.0);
+        app.handle_canvas_input(&frame2);
+
+        assert!(app.camera.zoom < zoom_mid, "Cmd + 滚轮向下应缩小");
+        let world_after_wheel = app.camera.screen_to_world(anchor_local);
+        assert!(
+            (world_after_wheel - world_before).length() < 1.0e-3,
+            "Cmd + 滚轮缩放必须锚定光标位置"
+        );
+
+        // 3. 未按 Cmd + 双指滑动：保持平移，不改变缩放倍率。
+        let zoom_plain = app.camera.zoom;
+        let pan_plain = app.camera.render_pan;
+        let mut c3 = input::UiInputCollector::default();
+        c3.modifiers_input(input::UiModifiers::default());
+        c3.pointer_moved(cursor_abs);
+        c3.touchpad_scroll(Vec2::new(12.0, -8.0));
+        let frame3 = c3.next_frame_with_delta(Some(cursor_abs), 1.0 / 60.0);
+        app.handle_canvas_input(&frame3);
+
+        assert_eq!(app.camera.zoom, zoom_plain, "未按 Cmd 双指滑动不得缩放");
+        assert_ne!(app.camera.render_pan, pan_plain, "未按 Cmd 双指滑动应平移");
     }
 }

@@ -32,6 +32,12 @@ pub const CAMERA_ELASTIC_FALLOFF_EXPONENT: f32 = 2.6;
 pub const CAMERA_ELASTIC_POISSON_RATIO: f32 = 0.14;
 /// 弹性拉伸形变区域渐变色叠加默认权重（`0.0..=1.0`）。
 pub const CAMERA_ELASTIC_TINT_WEIGHT: f32 = 0.45;
+/// 弹性拉伸形变区域渐变色默认坡度/衰减指数（`0.5..=6.0`，越大越紧贴边界）。
+pub const CAMERA_ELASTIC_TINT_SLOPE: f32 = 2.0;
+/// 弹性拉伸形变区域外侧过渡默认渐变色（sRGB `0..=1`，`#47ADF5`）。
+pub const CAMERA_ELASTIC_TINT_OUTER_RGB: [f32; 3] = [0.28, 0.68, 0.96];
+/// 弹性拉伸形变区域贴边峰值默认渐变色（sRGB `0..=1`，`#9C69F7`）。
+pub const CAMERA_ELASTIC_TINT_INNER_RGB: [f32; 3] = [0.61, 0.41, 0.97];
 /// Apple `UIScrollView` 默认越界双曲阻尼系数 `c`（边界初始斜率，严格 ∈ (0, 1)）。
 pub const CAMERA_RUBBER_BAND_COEFF: f32 = 0.55;
 
@@ -272,6 +278,12 @@ pub struct GraphCameraConfig {
     pub elastic_tint_enabled: bool,
     /// 形变区域渐变色叠加权重（`0.0..=1.0`，默认 `0.45`）。
     pub elastic_tint_weight: f32,
+    /// 形变区域渐变色坡度指数（`0.5..=6.0`，默认 `2.0`，越小越平缓扩散、越大越紧贴边缘）。
+    pub elastic_tint_slope: f32,
+    /// 形变区域外侧过渡渐变色（sRGB `0..=1`）。
+    pub elastic_tint_outer_color: [f32; 3],
+    /// 形变区域贴边峰值渐变色（sRGB `0..=1`）。
+    pub elastic_tint_inner_color: [f32; 3],
     /// 减弱动态模式：禁用越界微拉伸，并在松手后立即贴回合法边界（零回弹动画）。
     #[serde(default)]
     pub reduced_motion: bool,
@@ -295,6 +307,9 @@ impl Default for GraphCameraConfig {
             micro_stretch_max: CAMERA_MICRO_STRETCH_MAX,
             elastic_tint_enabled: true,
             elastic_tint_weight: CAMERA_ELASTIC_TINT_WEIGHT,
+            elastic_tint_slope: CAMERA_ELASTIC_TINT_SLOPE,
+            elastic_tint_outer_color: CAMERA_ELASTIC_TINT_OUTER_RGB,
+            elastic_tint_inner_color: CAMERA_ELASTIC_TINT_INNER_RGB,
             reduced_motion: false,
             edge_auto_pan_margin_px: 48.0,
             edge_auto_pan_max_speed_px: 520.0,

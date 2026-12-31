@@ -105,8 +105,12 @@ const ELASTIC_STRETCH_WGSL: &str = r#"
 struct ElasticStretchUniform {
     // (pull_x, pull_y, falloff_exp, poisson_ratio)
     pull_and_params: vec4<f32>,
-    // (tint_weight, srgb_encoded_output, 0.0, 0.0)
+    // (tint_weight, srgb_encoded_output, tint_slope, 0.0)
     tint_params: vec4<f32>,
+    // Outer transition color in target color space (linear or sRGB)
+    tint_outer_rgb: vec4<f32>,
+    // Inner boundary peak color in target color space (linear or sRGB)
+    tint_inner_rgb: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -203,21 +207,11 @@ fn fs_main(inp: VsOut) -> @location(0) vec4<f32> {
     }
     let strain_norm = clamp(length(vec2<f32>(eps_x, eps_y)) / 0.24, 0.0, 1.0);
     let grad_curve = smoothstep(0.02, 1.0, strain_norm);
-    let edge_rim = safe_pow(grad_curve, 2.0);
-    // Multi-stop elastic tension gradient (linear RGB): outer cyan-azure -> inner indigo-violet.
-    var grad_rgb = mix(
-        vec3<f32>(0.06, 0.42, 0.92),
-        vec3<f32>(0.34, 0.14, 0.94),
-        edge_rim,
-    );
-    if (params.tint_params.y > 0.5) {
-        grad_rgb = vec3<f32>(
-            safe_pow(grad_rgb.r, 1.0 / 2.2),
-            safe_pow(grad_rgb.g, 1.0 / 2.2),
-            safe_pow(grad_rgb.b, 1.0 / 2.2),
-        );
-    }
-    let tint_alpha = clamp(tint_weight * (0.52 * grad_curve + 0.20 * edge_rim), 0.0, 0.80);
+    let slope = clamp(params.tint_params.z, 0.5, 6.0);
+    let shaped = safe_pow(grad_curve, slope * 0.5);
+    let edge_rim = safe_pow(grad_curve, slope);
+    let grad_rgb = mix(params.tint_outer_rgb.rgb, params.tint_inner_rgb.rgb, edge_rim);
+    let tint_alpha = clamp(tint_weight * (0.52 * shaped + 0.20 * edge_rim), 0.0, 0.80);
     return vec4<f32>(mix(base.rgb, grad_rgb, tint_alpha), base.a);
 }
 "#;
@@ -227,9 +221,11 @@ fn fs_main(inp: VsOut) -> @location(0) vec4<f32> {
 struct ElasticStretchUniform {
     pull_and_params: [f32; 4],
     tint_params: [f32; 4],
+    tint_outer_rgb: [f32; 4],
+    tint_inner_rgb: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ElasticStretchUniform>() == 32);
+const _: () = assert!(std::mem::size_of::<ElasticStretchUniform>() == 64);
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
@@ -437,6 +433,12 @@ pub struct GraphCanvasDrawData<'a> {
     pub elastic_pull: [f32; 2],
     /// Optional gradient tint overlay weight (`0.0..=1.0`) on deformed elastic regions (`0.0` = off).
     pub elastic_tint_weight: f32,
+    /// Gradient tint slope/falloff exponent (`0.5..=6.0`; lower = wider/softer, higher = steeper near edge).
+    pub elastic_tint_slope: f32,
+    /// Outer transition gradient color in sRGB `0.0..=1.0`.
+    pub elastic_tint_outer_rgb: [f32; 3],
+    /// Inner boundary peak gradient color in sRGB `0.0..=1.0`.
+    pub elastic_tint_inner_rgb: [f32; 3],
 }
 
 struct WireLayerCompositePipeline {
@@ -1269,11 +1271,31 @@ impl GraphCanvasGpuTarget {
 
         // Fullscreen nonlinear elastic pixel-stretch post-pass when overscrolled.
         if let Some(scene_att) = scene_layer_att {
+            let to_target_space = |rgb: [f32; 3]| -> [f32; 4] {
+                let conv = |c: f32| {
+                    let v = c.clamp(0.0, 1.0);
+                    if srgb_flag > 0.5 {
+                        v
+                    } else if v <= 0.04045 {
+                        v / 12.92
+                    } else {
+                        ((v + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                [conv(rgb[0]), conv(rgb[1]), conv(rgb[2]), 0.0]
+            };
             pipes.elastic_stretch.write_uniform(
                 queue,
                 &ElasticStretchUniform {
                     pull_and_params: [data.elastic_pull[0], data.elastic_pull[1], 2.6, 0.14],
-                    tint_params: [data.elastic_tint_weight.clamp(0.0, 1.0), srgb_flag, 0.0, 0.0],
+                    tint_params: [
+                        data.elastic_tint_weight.clamp(0.0, 1.0),
+                        srgb_flag,
+                        data.elastic_tint_slope.clamp(0.5, 6.0),
+                        0.0,
+                    ],
+                    tint_outer_rgb: to_target_space(data.elastic_tint_outer_rgb),
+                    tint_inner_rgb: to_target_space(data.elastic_tint_inner_rgb),
                 },
             );
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

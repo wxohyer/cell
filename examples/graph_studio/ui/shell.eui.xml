@@ -281,6 +281,16 @@
               <Label class="slider-label" text="渐变权重"/>
               <Slider id="sld-cam-stretch-tint-weight" class="inspector-slider" min="0" max="1" value="0.45" slot-grow="1"/>
             </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="渐变坡度"/>
+              <Slider id="sld-cam-stretch-tint-slope" class="inspector-slider" min="0.5" max="6" value="2" slot-grow="1"/>
+            </HBox>
+            <HBox class="slider-row" cross-align="center">
+              <Label class="slider-label" text="外侧色"/>
+              <ColorPicker id="cp-cam-stretch-tint-outer" size="small" disabled-alpha="true" value="#47ADF5" presets="#47ADF5,#9C69F7,#22D3EE,#3B82F6,#EC4899,#F97316,#FACC15,#22C55E"/>
+              <Label class="slider-label" text="边界色"/>
+              <ColorPicker id="cp-cam-stretch-tint-inner" size="small" disabled-alpha="true" value="#9C69F7" presets="#9C69F7,#47ADF5,#6366F1,#06B6D4,#F43F5E,#FB923C,#EAB308,#10B981"/>
+            </HBox>
             <Checkbox id="chk-trackpad-momentum" text="触控板惯性 ScrollPhase" checked="true"/>
             <Checkbox id="chk-edge-auto-pan" text="拖节点边缘自动平移" checked="true"/>
             <Checkbox id="chk-marquee-select" text="Shift+拖 框选 (Marquee)" checked="true"/>

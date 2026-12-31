@@ -1120,6 +1120,25 @@ impl GraphStudioApp {
         }
     }
 
+    fn set_color_picker_by_xml(&mut self, xml_id: &str, rgb: [f32; 3]) {
+        if let Some(id) = self.id(xml_id) {
+            let c = Color32::from_rgb(
+                (rgb[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (rgb[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                (rgb[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            );
+            let _ = self
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    if let Some(cp) = w.as_any_mut().downcast_mut::<eui::ColorPicker>() {
+                        cp.set_color(c);
+                    }
+                });
+        }
+    }
+
     /// 同步右侧所有滑杆与复选框状态（切主题/导入预设/切原版网格后调用）。
     fn sync_all_inspector_controls(&mut self) {
         let ns = self.node_style;
@@ -1171,6 +1190,15 @@ impl GraphStudioApp {
         self.set_slider_by_xml("sld-cam-stretch-max", it.camera.micro_stretch_max);
         self.set_checkbox_by_xml("chk-cam-stretch-tint", it.camera.elastic_tint_enabled);
         self.set_slider_by_xml("sld-cam-stretch-tint-weight", it.camera.elastic_tint_weight);
+        self.set_slider_by_xml("sld-cam-stretch-tint-slope", it.camera.elastic_tint_slope);
+        self.set_color_picker_by_xml(
+            "cp-cam-stretch-tint-outer",
+            it.camera.elastic_tint_outer_color,
+        );
+        self.set_color_picker_by_xml(
+            "cp-cam-stretch-tint-inner",
+            it.camera.elastic_tint_inner_color,
+        );
         self.set_checkbox_by_xml("chk-trackpad-momentum", it.trackpad_momentum_enabled);
         self.set_checkbox_by_xml("chk-edge-auto-pan", it.edge_auto_pan_enabled);
         self.set_checkbox_by_xml("chk-marquee-select", it.marquee_select_enabled);
@@ -3154,6 +3182,31 @@ impl GraphStudioApp {
                 continue;
             }
 
+            // 3b. 右侧属性面板 ColorPicker 颜色选择。
+            if matches!(
+                action.kind,
+                UiActionKind::ValueChanged | UiActionKind::EditConfirmed
+            ) && let UiActionValue::Color { rgba, .. } = action.value
+            {
+                let rgb = [
+                    f32::from(rgba[0]) / 255.0,
+                    f32::from(rgba[1]) / 255.0,
+                    f32::from(rgba[2]) / 255.0,
+                ];
+                let match_id = |name: &str| self.id(name) == Some(src);
+                if match_id("cp-cam-stretch-tint-outer") {
+                    self.interaction_tokens.camera.elastic_tint_outer_color = rgb;
+                } else if match_id("cp-cam-stretch-tint-inner") {
+                    self.interaction_tokens.camera.elastic_tint_inner_color = rgb;
+                } else {
+                    continue;
+                }
+                self.sync_subsystems_from_tokens();
+                readout_dirty = true;
+                ui_mutated = true;
+                continue;
+            }
+
             // 4. 右侧属性面板 Slider 连续调参。
             if matches!(
                 action.kind,
@@ -3220,6 +3273,8 @@ impl GraphStudioApp {
                     self.interaction_tokens.camera.micro_stretch_max = val;
                 } else if match_id("sld-cam-stretch-tint-weight") {
                     self.interaction_tokens.camera.elastic_tint_weight = val.clamp(0.0, 1.0);
+                } else if match_id("sld-cam-stretch-tint-slope") {
+                    self.interaction_tokens.camera.elastic_tint_slope = val.clamp(0.5, 6.0);
                 } else if match_id("sld-tablet-reticle") {
                     self.interaction_tokens.touch.reticle_offset_px = val;
                 } else if match_id("sld-tablet-snap") {
@@ -4099,6 +4154,9 @@ impl EuiApplication for GraphStudioApp {
             } else {
                 0.0
             },
+            elastic_tint_slope: self.camera.config.elastic_tint_slope.clamp(0.5, 6.0),
+            elastic_tint_outer_rgb: self.camera.config.elastic_tint_outer_color,
+            elastic_tint_inner_rgb: self.camera.config.elastic_tint_inner_color,
         };
 
         match self.gpu_target.encode(

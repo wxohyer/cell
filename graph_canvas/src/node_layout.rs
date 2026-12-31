@@ -76,6 +76,8 @@ pub struct NodePinInteractionState {
     pub compatible_pins: HashSet<PinKey>,
     pub incompatible_pins: HashSet<PinKey>,
     pub error_pins: HashSet<PinKey>,
+    /// Live view-local marquee selection preview (overrides `node.selected` visually while dragging).
+    pub marquee_preview_nodes: Option<HashSet<NodeKey>>,
 }
 
 /// Bundled per-frame viewport & interaction context for [`NodeLayoutCache::build_gpu_batch`].
@@ -364,6 +366,10 @@ impl NodeLayoutCache {
             let center = (min + max) * 0.5;
             let half = (max - min) * 0.5;
             let is_hovered = interaction.hovered_node == Some(node.key);
+            let is_selected = interaction
+                .marquee_preview_nodes
+                .as_ref()
+                .map_or(node.selected, |set| set.contains(&node.key));
 
             let body_col = node.body_color.unwrap_or_else(|| {
                 if dark_theme {
@@ -374,7 +380,7 @@ impl NodeLayoutCache {
             });
             let stroke_col = if node.has_error {
                 Color32::from_rgb(246, 68, 76)
-            } else if node.selected {
+            } else if is_selected {
                 selected_c32
             } else if is_hovered {
                 Color32::from_rgb(112, 168, 248)
@@ -386,7 +392,7 @@ impl NodeLayoutCache {
 
             let outer_r = ns.corner_radius_px.clamp(0.0, 28.0) * zoom;
             let border_w = ns.border_width_px.clamp(0.5, 4.0);
-            let stroke_w = if node.selected || node.has_error {
+            let stroke_w = if is_selected || node.has_error {
                 (border_w * 1.7).clamp(1.5, 5.0)
             } else {
                 border_w
@@ -414,7 +420,7 @@ impl NodeLayoutCache {
             if node.has_error {
                 inst.outer_glow = [0.96, 0.24, 0.28, 0.45];
                 inst.edge_cfg = [10.0 * zoom, ns.inner_highlight.clamp(0.0, 1.0), 0.0, 0.0];
-            } else if node.selected {
+            } else if is_selected {
                 let sel_arr = srgb_norm_arr(selected_c32);
                 inst.outer_glow = [sel_arr[0], sel_arr[1], sel_arr[2], 0.30];
                 inst.edge_cfg = [8.0 * zoom, ns.inner_highlight.clamp(0.0, 1.0), 0.0, 0.0];
@@ -425,7 +431,7 @@ impl NodeLayoutCache {
             inst.concentric_cfg = [0.0, 0.0, 1.0, if node.dimmed { 0.42 } else { 1.0 }];
             out.node_surfaces.push(inst);
 
-            let node_z = if node.selected || node.has_error {
+            let node_z = if is_selected || node.has_error {
                 0.28 + (i as f32 / total as f32) * 0.04
             } else {
                 0.35 + (i as f32 / total as f32) * 0.09
@@ -505,7 +511,7 @@ impl NodeLayoutCache {
                 if interaction.hovered_pin == Some(pin.key) {
                     state_flags |= PIN_STATE_HOVERED;
                 }
-                if node.selected || interaction.active_source_pin == Some(pin.key) {
+                if is_selected || interaction.active_source_pin == Some(pin.key) {
                     state_flags |= PIN_STATE_SELECTED;
                 }
                 if interaction.compatible_pins.contains(&pin.key) {

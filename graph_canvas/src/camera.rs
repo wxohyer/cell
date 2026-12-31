@@ -509,6 +509,40 @@ impl GraphCamera {
         }
     }
 
+    /// Frames `world_rect` inside `viewport_size` with `padding_px` logical margin (`F` shortcut).
+    /// Returns `false` if `viewport_size` is degenerate.
+    pub fn focus_world_rect(&mut self, world_rect: Rect, viewport_size: Vec2, padding_px: f32) -> bool {
+        if viewport_size.x <= 1.0 || viewport_size.y <= 1.0 {
+            return false;
+        }
+        let pad = padding_px.max(0.0);
+        let avail_w = (viewport_size.x - pad * 2.0).max(32.0);
+        let avail_h = (viewport_size.y - pad * 2.0).max(32.0);
+        let content_size = world_rect.size();
+        let zoom_x = if content_size.x > 1.0 {
+            avail_w / content_size.x
+        } else {
+            1.0
+        };
+        let zoom_y = if content_size.y > 1.0 {
+            avail_h / content_size.y
+        } else {
+            1.0
+        };
+        let target_zoom = zoom_x
+            .min(zoom_y)
+            .clamp(self.config.min_zoom, self.config.max_zoom.min(1.5));
+        let world_center = (world_rect.min + world_rect.max) * 0.5;
+        let next_pan = viewport_size * 0.5 - world_center * target_zoom;
+        self.zoom = target_zoom;
+        self.raw_pan = next_pan;
+        self.render_pan = next_pan;
+        self.pan_velocity = Vec2::ZERO;
+        self.last_overscroll = Vec2::ZERO;
+        self.stretch = CanvasStretchTransform::IDENTITY;
+        true
+    }
+
     /// Zooms smoothly around a focal point in viewport-local logical pixels.
     pub fn zoom_around(&mut self, factor: f32, anchor_screen: Vec2) {
         if !factor.is_finite() || factor <= 0.0 {

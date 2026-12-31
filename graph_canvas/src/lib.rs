@@ -10,6 +10,7 @@ pub mod delegate;
 pub mod field_feedback;
 pub mod model;
 pub mod node_layout;
+pub mod selection;
 pub mod telemetry;
 pub mod text;
 pub mod tokens;
@@ -35,6 +36,10 @@ pub use node_layout::{
     CachedNodeGeometry, CachedPinLocal, DEFAULT_NODE_HEADER_HEIGHT, DEFAULT_PIN_RADIUS_WORLD,
     DEFAULT_PIN_ROW_GAP, LOD_WIDGET_MIN_ZOOM, NodeBatchParams, NodeLayoutCache, NodePinGpuBatch,
     NodePinInteractionState,
+};
+pub use selection::{
+    GraphSelectionIntent, GraphSelectionState, MARQUEE_DRAG_THRESHOLD_SQ, MarqueeMatchMode,
+    MarqueeSession, selection_or_all_world_bounds,
 };
 pub use telemetry::{GraphFrameTelemetry, SURFACE_INSTANCE_COMPACT_BYTES};
 pub use text::{

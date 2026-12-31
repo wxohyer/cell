@@ -280,6 +280,8 @@ pub struct GraphStudioApp {
     touchpad_scrolling: bool,
     /// 是否正处于显式 `UiGesture::ScrollMomentum` 系统惯性阶段（无 Started 默认走 Discrete）。
     touchpad_momentum: bool,
+    /// 当前触控板滑动/惯性手势是否由 Cmd+双指缩放发起，防止提前松开 Cmd 后残留惯性把画布甩向边界。
+    cmd_zoom_gesture_active: bool,
     pending_pointer_up: bool,
     wire_gpu_needs_full_upload: bool,
     last_exported_json: Option<String>,
@@ -2284,7 +2286,7 @@ impl GraphStudioApp {
                         let anchor = local_pos
                             .or(self.last_pointer_local)
                             .unwrap_or(vp_size * 0.5);
-                        // 滚轮围绕当前光标位置做对称指数缩放（按住 Cmd 与普通滚轮均生效）。
+                        // 滚轮围绕当前光标位置做对称指数缩放，并在新倍率下钳位到合法包围盒，避免缩放触发边界回弹。
                         let factor = (delta.y * 0.0022).exp().clamp(0.75, 1.35);
                         self.camera.zoom_around(factor, anchor);
                         self.wire_cache.notify_zoom_changed(self.camera.zoom);
@@ -2305,7 +2307,11 @@ impl GraphStudioApp {
                 UiInputEventKind::TouchpadScroll(delta) => {
                     if in_canvas {
                         if input.modifiers().command {
-                            // 按住 Cmd 键双指滑动时，围绕当前光标位置做平滑指数缩放（下拉放大、上推缩小）。
+                            // 按住 Cmd 键双指滑动时，围绕当前光标位置做平滑指数缩放（下拉放大、上推缩小），
+                            // 同时在新倍率下平滑贴合合法边界，避免缩放过程触发越界拉伸或弹簧回弹。
+                            if self.touchpad_scrolling || self.touchpad_momentum {
+                                self.cmd_zoom_gesture_active = true;
+                            }
                             let anchor = local_pos
                                 .or(self.last_pointer_local)
                                 .unwrap_or(vp_size * 0.5);
@@ -2314,6 +2320,15 @@ impl GraphStudioApp {
                             self.wire_cache.notify_zoom_changed(self.camera.zoom);
                             self.telemetry_dirty = true;
                             continue;
+                        }
+                        if self.cmd_zoom_gesture_active {
+                            if self.touchpad_momentum {
+                                // 用户在触控板惯性尚未结束前松开 Cmd，丢弃缩放手势的残留惯性，防止画布被甩向边界。
+                                continue;
+                            }
+                            if !self.touchpad_scrolling {
+                                self.cmd_zoom_gesture_active = false;
+                            }
                         }
                         let phase = if self.touchpad_scrolling {
                             ScrollPhase::Changed
@@ -2328,8 +2343,11 @@ impl GraphStudioApp {
                         };
                         // TouchpadScroll 沿用滚动条符号约定（normalize_ui_scroll_delta 已对 PixelDelta 取反），
                         // 画布 render_pan 为内容偏移量，因此双指平移需对 X/Y 轴取反以对齐系统自然滚动方向。
+                        let current_bounds = self
+                            .camera
+                            .compute_pan_bounds(vp_size, self.graph.content_bounds());
                         self.camera
-                            .handle_scroll(-*delta, phase, dt, vp_size, pan_bounds);
+                            .handle_scroll(-*delta, phase, dt, vp_size, current_bounds);
                         self.telemetry_dirty = true;
                     }
                 }
@@ -2337,23 +2355,36 @@ impl GraphStudioApp {
                     (UiGesture::Scroll, UiGesturePhase::Started) => {
                         self.touchpad_scrolling = true;
                         self.touchpad_momentum = false;
-                        self.camera.handle_scroll(
-                            Vec2::ZERO,
-                            ScrollPhase::Began,
-                            dt,
-                            vp_size,
-                            pan_bounds,
-                        );
+                        if input.modifiers().command {
+                            self.cmd_zoom_gesture_active = true;
+                        } else {
+                            self.cmd_zoom_gesture_active = false;
+                            let current_bounds = self
+                                .camera
+                                .compute_pan_bounds(vp_size, self.graph.content_bounds());
+                            self.camera.handle_scroll(
+                                Vec2::ZERO,
+                                ScrollPhase::Began,
+                                dt,
+                                vp_size,
+                                current_bounds,
+                            );
+                        }
                     }
                     (UiGesture::Scroll, UiGesturePhase::Ended | UiGesturePhase::Cancelled) => {
                         self.touchpad_scrolling = false;
-                        self.camera.handle_scroll(
-                            Vec2::ZERO,
-                            ScrollPhase::Ended,
-                            dt,
-                            vp_size,
-                            pan_bounds,
-                        );
+                        if !self.cmd_zoom_gesture_active {
+                            let current_bounds = self
+                                .camera
+                                .compute_pan_bounds(vp_size, self.graph.content_bounds());
+                            self.camera.handle_scroll(
+                                Vec2::ZERO,
+                                ScrollPhase::Ended,
+                                dt,
+                                vp_size,
+                                current_bounds,
+                            );
+                        }
                     }
                     (UiGesture::ScrollMomentum, UiGesturePhase::Started) => {
                         self.touchpad_scrolling = false;
@@ -2364,13 +2395,19 @@ impl GraphStudioApp {
                         UiGesturePhase::Ended | UiGesturePhase::Cancelled,
                     ) => {
                         self.touchpad_momentum = false;
-                        self.camera.handle_scroll(
-                            Vec2::ZERO,
-                            ScrollPhase::Ended,
-                            dt,
-                            vp_size,
-                            pan_bounds,
-                        );
+                        let was_cmd_zoom = std::mem::take(&mut self.cmd_zoom_gesture_active);
+                        if !was_cmd_zoom {
+                            let current_bounds = self
+                                .camera
+                                .compute_pan_bounds(vp_size, self.graph.content_bounds());
+                            self.camera.handle_scroll(
+                                Vec2::ZERO,
+                                ScrollPhase::Ended,
+                                dt,
+                                vp_size,
+                                current_bounds,
+                            );
+                        }
                     }
                     _ => {}
                 },
@@ -3729,6 +3766,7 @@ impl EuiApplication for GraphStudioApp {
             disconnect_cursor: None,
             touchpad_scrolling: false,
             touchpad_momentum: false,
+            cmd_zoom_gesture_active: false,
             pending_pointer_up: false,
             wire_gpu_needs_full_upload: true,
             last_exported_json: None,

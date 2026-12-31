@@ -326,6 +326,8 @@ pub struct GraphCamera {
     /// 系统惯性滚动阶段中，各轴是否已撞击边界并交由临界阻尼回弹接管（`[x, y]`）。
     /// 接管后忽略该轴后续继续向外的 OS 惯性尾流，避免弹簧与惯性逐帧互搏或二次反弹。
     os_momentum_arrested: [bool; 2],
+    /// 缩放期间抑制边界回弹与弹性拉伸，直到用户下一次主动平移拖拽/滑动再重新武装。
+    suppress_bounce_until_pan: bool,
 }
 
 impl Default for GraphCamera {
@@ -347,6 +349,7 @@ impl GraphCamera {
             config,
             last_overscroll: Vec2::ZERO,
             os_momentum_arrested: [false; 2],
+            suppress_bounce_until_pan: false,
         }
     }
 
@@ -581,6 +584,9 @@ impl GraphCamera {
     ) {
         self.gesture_active = true;
         self.os_momentum_arrested = [false; 2];
+        if delta_px.length_squared() > 1.0e-8 {
+            self.suppress_bounce_until_pan = false;
+        }
         self.raw_pan += delta_px;
         let prev_render = self.render_pan;
         self.update_render_pan_and_stretch(viewport_size, bounds);
@@ -681,6 +687,9 @@ impl GraphCamera {
             ScrollPhase::Momentum => {
                 self.gesture_active = false;
                 self.os_momentum_active = true;
+                if delta_px.length_squared() > 1.0e-8 {
+                    self.suppress_bounce_until_pan = false;
+                }
                 let Some((min_b, max_b)) = bounds else {
                     self.raw_pan += delta_px;
                     self.render_pan = self.raw_pan;
@@ -836,6 +845,9 @@ impl GraphCamera {
                 self.gesture_active = false;
                 self.os_momentum_active = false;
                 self.os_momentum_arrested = [false; 2];
+                if delta_px.length_squared() > 1.0e-8 {
+                    self.suppress_bounce_until_pan = false;
+                }
                 self.raw_pan += delta_px;
                 self.update_render_pan_and_stretch(viewport_size, bounds);
                 self.raw_pan = self.render_pan;
@@ -897,6 +909,7 @@ impl GraphCamera {
         self.os_momentum_arrested = [false; 2];
         self.last_overscroll = Vec2::ZERO;
         self.stretch = CanvasStretchTransform::IDENTITY;
+        self.suppress_bounce_until_pan = true;
     }
 
     /// Computes Edge Auto-Pan velocity & shifts camera when dragging a node near viewport borders.
@@ -955,7 +968,7 @@ impl GraphCamera {
         viewport_size: Vec2,
         bounds: Option<(Vec2, Vec2)>,
     ) -> bool {
-        if self.gesture_active {
+        if self.gesture_active || self.suppress_bounce_until_pan {
             return false;
         }
         let Some((min_b, max_b)) = bounds else {
@@ -1503,5 +1516,47 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn zoom_around_preserves_anchor_and_never_triggers_bounce_back() {
+        let mut cam = GraphCamera::default();
+        let vp = Vec2::new(1000.0, 600.0);
+        let content = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(1600.0, 1200.0));
+        cam.zoom = 2.0;
+        let bounds = cam.compute_pan_bounds(vp, Some(content)).unwrap();
+        cam.raw_pan = bounds.1;
+        cam.render_pan = bounds.1;
+        let anchor = Vec2::new(120.0, 80.0);
+        let world_before = cam.screen_to_world(anchor);
+
+        for _ in 0..12 {
+            cam.zoom_around(0.85, anchor);
+            let new_bounds = cam.compute_pan_bounds(vp, Some(content));
+            assert!(
+                (cam.screen_to_world(anchor) - world_before).length() < 1.0e-3,
+                "zoom must stay anchored to cursor"
+            );
+            assert!(
+                cam.stretch.is_identity(),
+                "zooming must never activate elastic stretch"
+            );
+            assert!(
+                !cam.step_bounce_back(1.0 / 60.0, vp, new_bounds),
+                "zooming must never trigger boundary bounce-back"
+            );
+        }
+
+        // Subsequent pan drag past a boundary re-arms bounce-back normally.
+        let cur_bounds = cam.compute_pan_bounds(vp, Some(content)).unwrap();
+        cam.raw_pan = cur_bounds.1;
+        cam.render_pan = cur_bounds.1;
+        cam.begin_pan_drag();
+        cam.apply_pan_drag(Vec2::new(160.0, 0.0), 1.0 / 60.0, vp, Some(cur_bounds));
+        cam.end_pan_drag();
+        assert!(
+            cam.step_bounce_back(1.0 / 60.0, vp, Some(cur_bounds)),
+            "subsequent pan overscroll should still bounce back normally"
+        );
     }
 }

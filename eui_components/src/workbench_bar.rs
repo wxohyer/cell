@@ -1090,6 +1090,27 @@ impl WorkbenchBottomBar {
         out
     }
 
+    /// Returns the tooltip text for the currently hovered structured status item, if any.
+    pub fn hovered_tooltip(&self) -> Option<&str> {
+        let hovered = self.hovered_item.as_deref()?;
+        self.items
+            .iter()
+            .find(|item| item.id == hovered)
+            .and_then(|item| item.tooltip.as_deref())
+    }
+
+    /// Returns the tooltip text for the structured status item at `position`, if any.
+    pub fn tooltip_at(&self, position: Vec2) -> Option<&str> {
+        let (id, _) = self
+            .item_bounds
+            .iter()
+            .find(|(_, rect)| rect_contains(*rect, position))?;
+        self.items
+            .iter()
+            .find(|item| item.id == *id)
+            .and_then(|item| item.tooltip.as_deref())
+    }
+
     fn layout_slot(slot: &mut Option<WidgetRef>, bounds: Rect, max_width: f32) {
         let Some(slot) = slot else {
             return;
@@ -1179,7 +1200,8 @@ impl Widget for WorkbenchBottomBar {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
-        let center_text = self.center.is_none() && !self.fallback_center.is_empty();
+        let center_text =
+            self.items.is_empty() && self.center.is_none() && !self.fallback_center.is_empty();
         let center_x = self.bounds.min.x + self.bounds.width() * 0.5;
         let center_width = if center_text {
             eui::widgets::widget::estimate_text_size(&self.fallback_center, 9.5)
@@ -1267,6 +1289,39 @@ impl Widget for WorkbenchBottomBar {
             .flatten()
         {
             renderer.render_widget(slot.as_ref());
+        }
+        if let Some(id) = self.hovered_item.as_deref()
+            && let Some((_, item_rect)) = self.item_bounds.iter().find(|(item_id, _)| item_id == id)
+            && let Some(tooltip) = self
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .and_then(|item| item.tooltip.as_deref())
+        {
+            let font_size = 10.0;
+            let measured = eui::widgets::widget::estimate_text_size(tooltip, font_size);
+            let tip_w = measured.x + 12.0;
+            let tip_h = measured.y + 8.0;
+            let max_x = (self.bounds.max.x - tip_w - 4.0).max(self.bounds.min.x + 4.0);
+            let tip_x = item_rect.min.x.clamp(self.bounds.min.x + 4.0, max_x);
+            let tip_y = self.bounds.min.y - tip_h - 4.0;
+            let tip_rect = rect_xywh(tip_x, tip_y, tip_w, tip_h);
+            renderer.draw_rounded_rect(
+                tip_rect,
+                math::CornerRadii::same(4.0),
+                Some(self.style.background),
+                Some(eui::StrokeStyle::new(
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 36),
+                    1.0,
+                )),
+            );
+            renderer.draw_text(
+                Vec2::new(tip_rect.min.x + 6.0, tip_rect.min.y + 4.0),
+                tooltip,
+                self.style.text,
+                font_size,
+                None,
+            );
         }
     }
 

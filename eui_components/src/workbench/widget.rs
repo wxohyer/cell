@@ -418,16 +418,52 @@ impl Widget for Workbench {
             }
             return;
         }
-        if let UiEventKind::Key(key) = &event.kind
-            && key.key == UiKey::Escape
-            && self.keymap.escape_enabled
-            && self.handle_escape_cascade()
+        if matches!(event.kind, UiEventKind::Frame { .. })
+            && self.splitter_hover_started.is_some()
+            && matches!(ctx.phase(), UiEventPhase::Capture | UiEventPhase::Target)
+            && self.advance_splitter_hover(web_time::Instant::now())
         {
-            ctx.release_pointer();
-            ctx.request_layout();
             ctx.request_paint();
-            ctx.stop_propagation();
-            return;
+        }
+        if matches!(ctx.phase(), UiEventPhase::Target | UiEventPhase::Bubble)
+            && self.overlay.is_none()
+            && self.modal.is_none()
+        {
+            if let UiEventKind::Key(key) = &event.kind
+                && key.key == UiKey::Escape
+                && self.keymap.escape_enabled
+                && self.handle_escape_cascade()
+            {
+                ctx.release_pointer();
+                ctx.request_layout();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+            if let UiEventKind::KeyState {
+                key: eui::UiInputKey::Character(text),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            } = &event.kind
+                && (modifiers.command || modifiers.control)
+                && let Some(ch) = text.chars().next()
+                && text.chars().count() == 1
+            {
+                let chord = super::WorkbenchKeyChord::new(
+                    ch,
+                    modifiers.command || modifiers.control,
+                    modifiers.alt,
+                    modifiers.shift,
+                );
+                let update = self.handle_key_chord(chord);
+                if update.layout_requested || !update.actions.is_empty() {
+                    ctx.apply_widget_update(update);
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
         }
         if let UiEventKind::Pointer(pointer) = &event.kind
             && pointer.button == PointerButton::Primary

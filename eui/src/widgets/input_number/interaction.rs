@@ -52,7 +52,8 @@ impl InputNumber {
             && matches!(
                 self.gesture,
                 GestureState::PressedField { origin }
-                    if (position.x - origin.x).abs() >= crate::widgets::gesture::DRAG_THRESHOLD
+                    if (position.x - origin.x).abs()
+                        >= crate::widgets::gesture::current_gesture_config().drag_threshold
             )
     }
 
@@ -452,7 +453,8 @@ impl InputNumber {
             // 单击仍定位文本光标，横移达到一个完整步长才开始调值。
             if let GestureState::PressedField { origin } = self.gesture
                 && self.field_drag_enabled()
-                && (pointer.position.x - origin.x).abs() >= crate::widgets::gesture::DRAG_THRESHOLD
+                && (pointer.position.x - origin.x).abs()
+                    >= crate::widgets::gesture::current_gesture_config().drag_threshold
             {
                 result = self.commit_edit_buffer().unwrap_or(result);
                 self.gesture = GestureState::ScrubbingField {

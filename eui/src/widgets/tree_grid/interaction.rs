@@ -42,7 +42,7 @@ pub(super) enum Press {
     },
 }
 
-use crate::widgets::gesture::{MULTI_CLICK_INTERVAL, within_click_distance};
+use crate::widgets::gesture::{current_gesture_config, within_click_distance};
 
 const DIVIDER_HIT_HALF_WIDTH: f32 = 4.5;
 
@@ -438,7 +438,7 @@ impl TreeGrid {
                                         && col == column
                                         && within_click_distance(at, scene_point)
                                         && now.saturating_duration_since(time)
-                                            <= MULTI_CLICK_INTERVAL
+                                            <= current_gesture_config().multi_click_interval
                                 }) {
                                     let value = self.keyed_row_action(
                                         hit.id,

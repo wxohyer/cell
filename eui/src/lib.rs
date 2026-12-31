@@ -83,6 +83,9 @@ mod surface;
 mod widget_api;
 /// 各种交互控件与复合组件。
 pub mod widgets;
+pub use widgets::gesture::{
+    GestureConfig, LongPressTracker, current_gesture_config, with_gesture_config,
+};
 
 pub use cell_graphics::paint_image::ExternalImageId;
 pub use cell_graphics::post_process::{

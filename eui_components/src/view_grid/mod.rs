@@ -59,7 +59,7 @@ impl WorkbenchViewGridStyle {
         tabs.font_size = 12.0;
         tabs.tab_min_width = 88.0;
         tabs.tab_bar_height = 34.0;
-        tabs.tab_vertical_inset = 3.0;
+        tabs.tab_vertical_inset = 0.0;
         tabs.tab_corner_radii = CornerRadii::new(8.0, 8.0, 0.0, 0.0);
         tabs.active_fillet_radius = 6.0;
         tabs.close_button_size = Vec2::new(18.0, 18.0);

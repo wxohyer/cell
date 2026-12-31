@@ -1874,12 +1874,19 @@ fn side_bar_drag_ghost_is_painted_after_splitter_chrome() {
         .map(|(index, _)| index)
         .max()
         .unwrap();
+    let ghost_bounds = Rect::from_min_max(ghost.min - Vec2::splat(1.0), ghost.max + Vec2::splat(1.0));
+    let ghost_bg = Color32::from_rgba_unmultiplied(
+        workbench.style.side_bar_background.r(),
+        workbench.style.side_bar_background.g(),
+        workbench.style.side_bar_background.b(),
+        235,
+    );
     let ghost_first = mesh
         .vertices
         .iter()
         .enumerate()
         .skip(splitter_last + 1)
-        .find(|(_, vertex)| rect_contains(ghost, vertex.pos))
+        .find(|(_, vertex)| vertex.color == ghost_bg && rect_contains(ghost_bounds, vertex.pos))
         .map(|(index, _)| index)
         .unwrap();
     assert!(ghost_first > splitter_last);
@@ -1932,7 +1939,7 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
     workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
 
     assert_eq!(workbench.style().splitter_size, 4.0);
-    assert_eq!(workbench.style().splitter_hit_extend, 3.0);
+    assert_eq!(workbench.style().splitter_hit_extend, 2.0);
     assert_eq!(workbench.splitters.len(), 3);
     for splitter in &workbench.splitters {
         let centers = splitter_handle_centers(splitter.visual, splitter.cursor);
@@ -1951,27 +1958,38 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         }
     }
 
+    // Idle sashes stay clean (no grip dots), matching VS Code.
     let handle_color = workbench.style().text;
-    let expected_centers: Vec<_> = workbench
-        .splitters
-        .iter()
-        .flat_map(|splitter| splitter_handle_centers(splitter.visual, splitter.cursor))
-        .collect();
+    let hover_color = workbench.style().splitter_hover;
     let mut font = FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
-    let mesh = renderer.into_mesh();
-    assert!(expected_centers.iter().all(|center| {
-        mesh.vertices.iter().any(|vertex| {
-            vertex.color == handle_color
-                && (vertex.pos.x - center.x).abs() <= 1.0
-                && (vertex.pos.y - center.y).abs() <= 1.0
-                && vertex.clip_min.x <= center.x
-                && vertex.clip_min.y <= center.y
-                && vertex.clip_max.x >= center.x
-                && vertex.clip_max.y >= center.y
-        })
+    let idle_mesh = renderer.into_mesh();
+    let primary_sash = workbench
+        .splitters
+        .iter()
+        .find(|s| s.kind == SplitterKind::Primary)
+        .unwrap()
+        .visual;
+    assert!(!idle_mesh.vertices.iter().any(|vertex| {
+        vertex.color == handle_color && rect_contains(primary_sash, vertex.pos)
     }));
+
+    // Hovering a sash draws a crisp centered 2px accent indicator inside the 4px gutter.
+    workbench.hovered_splitter = Some(SplitterKind::Primary);
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    let hover_mesh = renderer.into_mesh();
+    let accent_xs: Vec<f32> = hover_mesh
+        .vertices
+        .iter()
+        .filter(|v| v.color == hover_color && rect_contains(primary_sash, v.pos))
+        .map(|v| v.pos.x)
+        .collect();
+    assert!(!accent_xs.is_empty());
+    let min_x = accent_xs.iter().copied().fold(f32::INFINITY, f32::min);
+    let max_x = accent_xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    assert!((max_x - min_x - 2.0).abs() <= 0.1);
 }
 
 #[test]

@@ -397,7 +397,22 @@ impl Widget for TabView {
 
         let tab_strip_bounds = self.tab_strip_bounds();
         if self.tab_bar_visibility == TabBarVisibility::Visible {
-            renderer.draw_rect(self.tab_bar_bounds, Some(self.style.bar_background), None);
+            if self.style.appearance == TabBarAppearance::ConnectedFolder {
+                let top_radii = CornerRadii::new(
+                    self.style.tab_corner_radii.top_left.max(0.0),
+                    self.style.tab_corner_radii.top_right.max(0.0),
+                    0.0,
+                    0.0,
+                );
+                renderer.draw_rounded_rect_aa(
+                    self.tab_bar_bounds,
+                    top_radii,
+                    Some(self.style.bar_background),
+                    None,
+                );
+            } else {
+                renderer.draw_rect(self.tab_bar_bounds, Some(self.style.bar_background), None);
+            }
             if self.style.appearance == TabBarAppearance::ConnectedFolder
                 && self.tab_bar_bounds.height() >= 1.0
             {
@@ -896,36 +911,42 @@ impl TabView {
             .min(bounds.height() * 0.5);
 
         const ARC_STEPS: usize = 8;
+        let at_left_edge = bounds.min.x <= self.tab_bar_bounds.min.x + 0.5;
+        let at_right_edge = bounds.max.x >= self.tab_bar_bounds.max.x - 0.5;
         if r_fillet > 0.5 {
-            // Left concave outward fillet: fills the corner between (min.x - r, max.y) and (min.x, max.y - r).
-            let mut left_poly = Vec::with_capacity(ARC_STEPS + 2);
-            left_poly.push(Vec2::new(bounds.min.x, bounds.max.y));
-            let cx_l = bounds.min.x - r_fillet;
-            let cy_l = bounds.max.y - r_fillet;
-            for step in 0..=ARC_STEPS {
-                let t = step as f32 / ARC_STEPS as f32;
-                let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
-                left_poly.push(Vec2::new(
-                    cx_l + r_fillet * angle.cos(),
-                    cy_l + r_fillet * angle.sin(),
-                ));
+            if !at_left_edge {
+                // Left concave outward fillet: fills the corner between (min.x - r, max.y) and (min.x, max.y - r).
+                let mut left_poly = Vec::with_capacity(ARC_STEPS + 2);
+                left_poly.push(Vec2::new(bounds.min.x, bounds.max.y));
+                let cx_l = bounds.min.x - r_fillet;
+                let cy_l = bounds.max.y - r_fillet;
+                for step in 0..=ARC_STEPS {
+                    let t = step as f32 / ARC_STEPS as f32;
+                    let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
+                    left_poly.push(Vec2::new(
+                        cx_l + r_fillet * angle.cos(),
+                        cy_l + r_fillet * angle.sin(),
+                    ));
+                }
+                renderer.draw_polygon_aa(&left_poly, Some(fill), None);
             }
-            renderer.draw_polygon_aa(&left_poly, Some(fill), None);
 
-            // Right concave outward fillet: fills the corner between (max.x, max.y - r) and (max.x + r, max.y).
-            let mut right_poly = Vec::with_capacity(ARC_STEPS + 2);
-            right_poly.push(Vec2::new(bounds.max.x, bounds.max.y));
-            let cx_r = bounds.max.x + r_fillet;
-            let cy_r = bounds.max.y - r_fillet;
-            for step in 0..=ARC_STEPS {
-                let t = step as f32 / ARC_STEPS as f32;
-                let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
-                right_poly.push(Vec2::new(
-                    cx_r + r_fillet * angle.cos(),
-                    cy_r + r_fillet * angle.sin(),
-                ));
+            if !at_right_edge {
+                // Right concave outward fillet: fills the corner between (max.x, max.y - r) and (max.x + r, max.y).
+                let mut right_poly = Vec::with_capacity(ARC_STEPS + 2);
+                right_poly.push(Vec2::new(bounds.max.x, bounds.max.y));
+                let cx_r = bounds.max.x + r_fillet;
+                let cy_r = bounds.max.y - r_fillet;
+                for step in 0..=ARC_STEPS {
+                    let t = step as f32 / ARC_STEPS as f32;
+                    let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
+                    right_poly.push(Vec2::new(
+                        cx_r + r_fillet * angle.cos(),
+                        cy_r + r_fillet * angle.sin(),
+                    ));
+                }
+                renderer.draw_polygon_aa(&right_poly, Some(fill), None);
             }
-            renderer.draw_polygon_aa(&right_poly, Some(fill), None);
         }
 
         // Continuous 1px anti-aliased contour around the active tab silhouette meeting the bar baseline.
@@ -933,7 +954,7 @@ impl TabView {
         if border.a() > 0 {
             let mut contour = Vec::with_capacity(ARC_STEPS * 4 + 8);
             let base_y = bounds.max.y - 0.5;
-            if r_fillet > 0.5 {
+            if r_fillet > 0.5 && !at_left_edge {
                 let cx_l = bounds.min.x - r_fillet;
                 let cy_l = base_y - r_fillet;
                 for step in 0..=ARC_STEPS {
@@ -969,7 +990,7 @@ impl TabView {
                     tr_cy + r_top_r * angle.sin(),
                 ));
             }
-            if r_fillet > 0.5 {
+            if r_fillet > 0.5 && !at_right_edge {
                 let cx_r = bounds.max.x + r_fillet;
                 let cy_r = base_y - r_fillet;
                 for step in 0..=ARC_STEPS {

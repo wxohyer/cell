@@ -1,7 +1,5 @@
-use eui::{EventState, Renderer, WidgetExt, WidgetUpdate};
-use math::Color32;
+use eui::{EventState, WidgetExt, WidgetUpdate};
 
-use super::types::splitter_handle_centers;
 use super::*;
 
 impl Workbench {
@@ -349,20 +347,5 @@ impl Workbench {
             self.layout_dirty = true;
         }
         output
-    }
-
-    pub(super) fn render_splitter_handle(
-        &self,
-        renderer: &mut Renderer,
-        splitter: &WorkbenchSplitter,
-        color: Color32,
-    ) {
-        for center in splitter_handle_centers(splitter.visual, splitter.cursor) {
-            renderer.draw_rect(
-                Rect::from_center_size(center, Vec2::splat(2.0)),
-                Some(color),
-                None,
-            );
-        }
     }
 }

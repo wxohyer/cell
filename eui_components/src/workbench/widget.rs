@@ -344,8 +344,8 @@ impl Widget for Workbench {
                 );
             }
         }
-        // Sashes stay above child backgrounds so the structural gutter and
-        // grip remain visible at fractional window scale factors.
+        // VS Code-style sashes: clean invisible gutter when idle (no dots),
+        // crisp centered 2px accent bar on hover or active drag.
         for splitter in &self.splitters {
             let active = self
                 .dragging_splitter
@@ -354,16 +354,36 @@ impl Widget for Workbench {
             if splitter.collapsed && !active && !hovered {
                 continue;
             }
-            let color = if active {
-                self.style.splitter_active
-            } else if hovered {
-                self.style.splitter_hover
+            if active || hovered {
+                let color = if active {
+                    self.style.splitter_active
+                } else {
+                    self.style.splitter_hover
+                };
+                if !splitter.collapsed {
+                    renderer.draw_rect(splitter.visual, Some(self.style.background), None);
+                }
+                let bar = match splitter.cursor {
+                    CursorIcon::NsResize => {
+                        let thickness = 2.0_f32.min(splitter.visual.height()).max(1.0);
+                        let cy = (splitter.visual.min.y + splitter.visual.max.y) * 0.5;
+                        Rect::from_min_max(
+                            Vec2::new(splitter.visual.min.x, cy - thickness * 0.5),
+                            Vec2::new(splitter.visual.max.x, cy + thickness * 0.5),
+                        )
+                    }
+                    _ => {
+                        let thickness = 2.0_f32.min(splitter.visual.width()).max(1.0);
+                        let cx = (splitter.visual.min.x + splitter.visual.max.x) * 0.5;
+                        Rect::from_min_max(
+                            Vec2::new(cx - thickness * 0.5, splitter.visual.min.y),
+                            Vec2::new(cx + thickness * 0.5, splitter.visual.max.y),
+                        )
+                    }
+                };
+                renderer.draw_rect(bar, Some(color), None);
             } else {
-                self.style.background
-            };
-            renderer.draw_rect(splitter.visual, Some(color), None);
-            if !splitter.collapsed {
-                self.render_splitter_handle(renderer, splitter, self.style.text);
+                renderer.draw_rect(splitter.visual, Some(self.style.background), None);
             }
         }
         if let Some(child) = &self.overlay {

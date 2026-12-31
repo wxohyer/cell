@@ -187,10 +187,10 @@ impl WorkbenchStyle {
             // Editor groups keep their independent one-pixel separator in
             // `WorkbenchViewGridStyle`.
             splitter_size: 4.0,
-            splitter_hit_extend: 3.0,
+            splitter_hit_extend: 2.0,
             splitter_collapse_threshold: 72.0,
             region_border_width: 1.0,
-            region_corner_radius: 5.0,
+            region_corner_radius: 8.0,
             background: theme.palette.canvas,
             title_background: theme.palette.surface,
             activity_background: theme.palette.surface,

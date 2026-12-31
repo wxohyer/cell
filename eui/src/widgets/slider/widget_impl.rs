@@ -472,6 +472,11 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
         Some(self.edit_once(index, value))
     }
     fn semantics(&self) -> WidgetSemantics {
+        let value_step = (!self.marks_only)
+            .then_some(self.step)
+            .flatten()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(f64::from);
         WidgetSemantics {
             role: if self.range {
                 SemanticsRole::Group
@@ -483,6 +488,9 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
             } else {
                 self.value.to_string()
             }),
+            value_min: Some(f64::from(self.min)),
+            value_max: Some(f64::from(self.max)),
+            value_step,
             actions: if self.enabled && !self.range {
                 vec![crate::SemanticsActionKind::SetValue]
             } else {
@@ -495,6 +503,11 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
         if !self.range {
             return vec![];
         }
+        let value_step = (!self.marks_only)
+            .then_some(self.step)
+            .flatten()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(f64::from);
         (0..2)
             .map(|index| super::super::SemanticsNode {
                 id: crate::virtual_semantics_id(
@@ -521,6 +534,9 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
                         .into(),
                     ),
                     value: Some(self.values()[index].to_string()),
+                    value_min: Some(f64::from(self.min)),
+                    value_max: Some(f64::from(self.max)),
+                    value_step,
                     actions: if self.enabled {
                         vec![crate::SemanticsActionKind::SetValue]
                     } else {

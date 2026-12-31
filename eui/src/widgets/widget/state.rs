@@ -123,6 +123,18 @@ pub struct WidgetSemantics {
     pub sensitive: bool,
     pub read_only: bool,
     pub required: bool,
+    /// 当前输入或状态是否校验失败。
+    pub invalid: bool,
+    /// 校验失败时的错误说明文案。
+    pub error_message: Option<String>,
+    /// 控件是否处于加载或忙状态。
+    pub busy: bool,
+    /// 数值控件下限（`Slider`、`InputNumber`、`ProgressBar` 等）。
+    pub value_min: Option<f64>,
+    /// 数值控件上限。
+    pub value_max: Option<f64>,
+    /// 数值控件步进。
+    pub value_step: Option<f64>,
     pub actions: Vec<crate::SemanticsActionKind>,
     /// 可编辑文本中的 UTF-8 字节偏移。
     pub text_selection: Option<(usize, usize)>,

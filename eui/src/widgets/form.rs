@@ -656,7 +656,25 @@ impl WidgetSurface for Form {
 
 impl BoundedSemanticsWidget for Form {
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Group)
+        self.bounded_semantics(&mut crate::SemanticsBudget::unlimited())
+            .expect("unlimited built-in semantics")
+    }
+
+    fn bounded_semantics(
+        &self,
+        budget: &mut crate::SemanticsBudget,
+    ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
+        let first_error = self
+            .first_error_key()
+            .and_then(|key| self.item(key))
+            .and_then(|item| item.error.as_deref());
+        let error_message = budget.copy_optional_text(first_error)?;
+        Ok(WidgetSemantics {
+            role: SemanticsRole::Group,
+            invalid: error_message.is_some(),
+            error_message,
+            ..WidgetSemantics::default()
+        })
     }
 }
 
@@ -775,16 +793,20 @@ mod tests {
         runtime.update(Vec2::new(480.0, 240.0));
         assert_eq!(runtime.scene().focused_widget(), Some(email_id));
 
-        // First error helpers point to the first invalid field.
+        // First error helpers point to the first invalid field and semantics exposes invalid/error_message.
         runtime
             .scene_mut()
             .with_widget_mut_preserving_structure(form_id, |w| {
                 let f = w.as_any_mut().downcast_mut::<Form>().unwrap();
                 assert_eq!(f.first_error_key(), None);
                 assert_eq!(f.first_error_widget(), None);
+                assert!(!f.semantics().invalid);
                 f.set_error("email", Some("邮箱必填".into()));
                 assert_eq!(f.first_error_key(), Some("email"));
                 assert_eq!(f.first_error_widget(), Some(email_id));
+                let sem = f.semantics();
+                assert!(sem.invalid);
+                assert_eq!(sem.error_message.as_deref(), Some("邮箱必填"));
             })
             .unwrap();
     }

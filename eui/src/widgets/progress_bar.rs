@@ -604,6 +604,8 @@ impl crate::widgets::widget::BoundedSemanticsWidget for ProgressBar {
                 _ => "进度",
             })?),
             read_only: true,
+            value_min: Some(f64::from(self.min)),
+            value_max: Some(f64::from(self.max)),
             ..WidgetSemantics::default()
         })
     }

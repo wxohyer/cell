@@ -95,6 +95,8 @@ pub(super) struct ViewDragCandidate {
     pub(super) group: String,
     pub(super) tab: TabId,
     pub(super) origin: Vec2,
+    pub(super) grab_offset: Vec2,
+    pub(super) tab_size: Vec2,
 }
 
 #[derive(Clone)]
@@ -102,6 +104,17 @@ pub(super) struct ViewDrag {
     pub(super) group: String,
     pub(super) tab: TabId,
     pub(super) position: Vec2,
+    pub(super) grab_offset: Vec2,
+    pub(super) tab_size: Vec2,
+    pub(super) copy: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ViewDropVisual {
+    /// Tab-bar insertion caret at `x` spanning `[y_min, y_max]`.
+    TabInsertion { x: f32, y_min: f32, y_max: f32 },
+    /// Content-area split or cross-group drop region.
+    SplitRegion(Rect),
 }
 
 #[derive(Clone)]
@@ -109,7 +122,7 @@ pub(super) struct ViewDropTarget {
     pub(super) group: String,
     pub(super) direction: ViewDropDirection,
     pub(super) index: usize,
-    pub(super) bounds: Rect,
+    pub(super) visual: ViewDropVisual,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

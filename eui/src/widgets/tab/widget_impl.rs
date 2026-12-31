@@ -427,7 +427,12 @@ impl Widget for TabView {
                         break;
                     }
                 }
-                let hover_t = self.tab_hover_factor(index);
+                let hover_t = if self.dragged_tab.is_some() {
+                    0.0
+                } else {
+                    self.tab_hover_factor(index)
+                };
+                let is_dragged = self.dragged_tab == Some(page.id);
                 let mut text_color = if hover_t > 0.0 {
                     super::super::visual::lerp_color(
                         self.style.inactive_text_color,
@@ -437,8 +442,8 @@ impl Widget for TabView {
                 } else {
                     self.style.inactive_text_color
                 };
-                if !self.enabled || !page.enabled {
-                    text_color = super::super::visual::multiply_alpha(text_color, 0.45);
+                if !self.enabled || !page.enabled || is_dragged {
+                    text_color = super::super::visual::multiply_alpha(text_color, 0.42);
                 }
                 if hover_t > 0.0 {
                     let hover_rect = Rect::from_min_max(
@@ -478,7 +483,10 @@ impl Widget for TabView {
                         None,
                     );
                 }
-                let close_alpha = self.close_button_visibility_alpha(index, hover_t);
+                let mut close_alpha = self.close_button_visibility_alpha(index, hover_t);
+                if is_dragged {
+                    close_alpha *= 0.42;
+                }
                 self.render_tab_foreground(renderer, index, page, layout, text_color, close_alpha);
             }
             // Pass 2: 顶层绘制活动页签（顶部圆角 + 底部外展内凹圆角 + 连续 1px 轮廓线，覆盖底边线无缝衔接画布）。
@@ -494,12 +502,16 @@ impl Widget for TabView {
                         && layout.bounds.min.x - self.style.active_fillet_radius
                             <= self.tab_bar_bounds.max.x);
                 if in_view {
+                    let is_dragged = self.dragged_tab == Some(page.id);
                     self.render_connected_folder_active_chrome(renderer, layout.bounds);
                     let mut text_color = self.style.active_text_color;
-                    if !self.enabled || !page.enabled {
-                        text_color = super::super::visual::multiply_alpha(text_color, 0.45);
+                    if !self.enabled || !page.enabled || is_dragged {
+                        text_color = super::super::visual::multiply_alpha(text_color, 0.42);
                     }
-                    let close_alpha = self.close_button_visibility_alpha(active_index, 0.0);
+                    let mut close_alpha = self.close_button_visibility_alpha(active_index, 0.0);
+                    if is_dragged {
+                        close_alpha *= 0.42;
+                    }
                     self.render_tab_foreground(
                         renderer,
                         active_index,
@@ -521,11 +533,14 @@ impl Widget for TabView {
                         break;
                     }
                 }
+                let is_dragged = self.dragged_tab == Some(page.id);
                 let mut color = self.style.inactive_tab_color;
                 let mut text_color = self.style.inactive_text_color;
                 let hover_t = if self.active == Some(index) {
                     color = self.style.active_tab_color;
                     text_color = self.style.active_text_color;
+                    0.0
+                } else if self.dragged_tab.is_some() {
                     0.0
                 } else {
                     let t = self.tab_hover_factor(index);
@@ -543,8 +558,8 @@ impl Widget for TabView {
                     }
                     t
                 };
-                if !self.enabled || !page.enabled {
-                    text_color = super::super::visual::multiply_alpha(text_color, 0.45);
+                if !self.enabled || !page.enabled || is_dragged {
+                    text_color = super::super::visual::multiply_alpha(text_color, 0.42);
                 }
                 renderer.draw_rounded_rect(
                     layout.bounds,
@@ -552,7 +567,10 @@ impl Widget for TabView {
                     Some(color),
                     None,
                 );
-                let close_alpha = self.close_button_visibility_alpha(index, hover_t);
+                let mut close_alpha = self.close_button_visibility_alpha(index, hover_t);
+                if is_dragged {
+                    close_alpha *= 0.42;
+                }
                 self.render_tab_foreground(renderer, index, page, layout, text_color, close_alpha);
             }
         }

@@ -1,6 +1,6 @@
 use super::layout::{
     SplitDrag, SplitterGrab, ViewDrag, ViewDragCandidate, ViewDragOutcome, ViewDropTarget,
-    drop_bounds, rect_contains, set_split_ratio,
+    ViewDropVisual, drop_bounds, rect_contains, set_split_ratio,
 };
 use super::model::{ViewDropDirection, ViewSplitAxis, ViewTransferKind, ViewTransferRequest};
 use super::state::ViewGridGestureState;
@@ -39,10 +39,25 @@ impl WorkbenchViewGrid {
         }
     }
 
+    pub(super) fn sync_dragged_tab_visuals(&mut self) {
+        let active_drag = self
+            .gesture
+            .active_view_drag()
+            .map(|drag| (drag.group.clone(), drag.tab));
+        for group in &mut self.model.groups {
+            let tab = active_drag
+                .as_ref()
+                .filter(|(group_key, _)| *group_key == group.key)
+                .map(|(_, tab)| *tab);
+            group.tabs.set_dragged_tab(tab);
+        }
+    }
+
     pub(super) fn cancel_interactions(&mut self) {
         self.gesture = ViewGridGestureState::Idle;
         self.geometry.drop_target = None;
         self.hovered_splitter = None;
+        self.sync_dragged_tab_visuals();
         self.dirty = true;
     }
 
@@ -149,10 +164,25 @@ impl WorkbenchViewGrid {
                 let Some((_, tab)) = self.model.groups[group_index].tabs.tab_at(position) else {
                     return ViewDragOutcome::None;
                 };
+                let tab_bounds = self.model.groups[group_index].tabs.tab_bounds(tab);
+                let tab_size = tab_bounds
+                    .map(|rect| rect.size())
+                    .filter(|size| size.x > 1.0 && size.y > 1.0)
+                    .unwrap_or(Vec2::new(140.0, self.style.tabs.tab_bar_height));
+                let grab_offset = tab_bounds
+                    .map(|rect| {
+                        Vec2::new(
+                            (position.x - rect.min.x).clamp(0.0, tab_size.x),
+                            (position.y - rect.min.y).clamp(0.0, tab_size.y),
+                        )
+                    })
+                    .unwrap_or(Vec2::new(tab_size.x * 0.5, tab_size.y * 0.5));
                 self.gesture = ViewGridGestureState::PendingViewDrag(ViewDragCandidate {
                     group: self.model.groups[group_index].key.clone(),
                     tab,
                     origin: position,
+                    grab_offset,
+                    tab_size,
                 });
                 ViewDragOutcome::None
             }
@@ -166,11 +196,16 @@ impl WorkbenchViewGrid {
                         group: candidate.group.clone(),
                         tab: candidate.tab,
                         position,
+                        grab_offset: candidate.grab_offset,
+                        tab_size: candidate.tab_size,
+                        copy,
                     });
+                    self.sync_dragged_tab_visuals();
                 }
                 if let Some(drag) = self.gesture.active_view_drag_mut() {
                     drag.position = position;
-                    self.geometry.drop_target = self.drop_target_at(position);
+                    drag.copy = copy;
+                    self.geometry.drop_target = self.drop_target_at(position, copy);
                     self.dirty = true;
                 }
                 ViewDragOutcome::None
@@ -185,11 +220,15 @@ impl WorkbenchViewGrid {
                         group: candidate.group.clone(),
                         tab: candidate.tab,
                         position,
+                        grab_offset: candidate.grab_offset,
+                        tab_size: candidate.tab_size,
+                        copy,
                     });
-                    self.geometry.drop_target = self.drop_target_at(position);
+                    self.geometry.drop_target = self.drop_target_at(position, copy);
                 }
                 let drag = self.gesture.take_view_drag();
                 let target = self.geometry.drop_target.take();
+                self.sync_dragged_tab_visuals();
                 let outcome = match (drag, target) {
                     (Some(drag), Some(target)) if copy => {
                         if let Some(view) = self.view_key_for_tab(&drag.group, drag.tab) {
@@ -237,6 +276,7 @@ impl WorkbenchViewGrid {
             PointerEventKind::Cancel => {
                 self.gesture = ViewGridGestureState::Idle;
                 self.geometry.drop_target = None;
+                self.sync_dragged_tab_visuals();
                 self.dirty = true;
                 ViewDragOutcome::None
             }
@@ -244,23 +284,87 @@ impl WorkbenchViewGrid {
         }
     }
 
-    pub(super) fn drop_target_at(&self, position: Vec2) -> Option<ViewDropTarget> {
+    pub(super) fn drop_target_at(&self, position: Vec2, copy: bool) -> Option<ViewDropTarget> {
         let group = self
             .model
             .groups
             .iter()
             .find(|group| rect_contains(group.bounds, position))?;
-        if rect_contains(group.tabs.tab_bar_bounds(), position) {
-            let index = group
-                .tabs
-                .tab_at(position)
-                .map(|(index, _)| index)
-                .unwrap_or(group.tabs.len());
+        let active_drag = self.gesture.active_view_drag();
+        let drag_source = active_drag.and_then(|drag| {
+            let group_index = self.group_index(&drag.group)?;
+            let pages = self.model.groups[group_index].tabs.pages();
+            let pos = pages.iter().position(|page| page.id() == drag.tab)?;
+            Some((drag.group.as_str(), pos, pages[pos].is_pinned()))
+        });
+        let bar = group.tabs.tab_bar_bounds();
+        if rect_contains(bar, position) {
+            let pages = group.tabs.pages();
+            // VS Code-aligned midpoint insertion: before tab i if pointer is left of its center.
+            let mut raw_index = pages.len();
+            for (index, page) in pages.iter().enumerate() {
+                if let Some(tab_rect) = group.tabs.tab_bounds(page.id()) {
+                    let mid_x = (tab_rect.min.x + tab_rect.max.x) * 0.5;
+                    if position.x < mid_x {
+                        raw_index = index;
+                        break;
+                    }
+                }
+            }
+            // Respect pinned-tab boundary so non-pinned tabs stay right of pinned tabs.
+            let pinned_count = pages.iter().take_while(|page| page.is_pinned()).count();
+            let dragged_is_pinned = drag_source.is_some_and(|(_, _, pinned)| pinned);
+            let index = if dragged_is_pinned {
+                raw_index.min(pinned_count)
+            } else {
+                raw_index.max(pinned_count)
+            };
+            // Suppress no-op insertion line when dropping at the dragged tab's current slot.
+            if !copy
+                && let Some((src_group, src_index, _)) = drag_source
+                && src_group == group.key
+                && (index == src_index || index == src_index + 1)
+            {
+                return None;
+            }
+            let raw_x = if pages.is_empty() {
+                bar.min.x + 2.0
+            } else if index == 0 {
+                group
+                    .tabs
+                    .tab_bounds(pages[0].id())
+                    .map(|rect| rect.min.x)
+                    .unwrap_or(bar.min.x + 2.0)
+            } else if index >= pages.len() {
+                group
+                    .tabs
+                    .tab_bounds(pages[pages.len() - 1].id())
+                    .map(|rect| rect.max.x)
+                    .unwrap_or(bar.max.x - 2.0)
+            } else {
+                let prev_max = group
+                    .tabs
+                    .tab_bounds(pages[index - 1].id())
+                    .map(|rect| rect.max.x);
+                let next_min = group
+                    .tabs
+                    .tab_bounds(pages[index].id())
+                    .map(|rect| rect.min.x);
+                match (prev_max, next_min) {
+                    (Some(a), Some(b)) => (a + b) * 0.5,
+                    (Some(a), None) => a,
+                    (None, Some(b)) => b,
+                    (None, None) => bar.min.x + 2.0,
+                }
+            };
+            let x = raw_x.clamp(bar.min.x + 1.5, (bar.max.x - 1.5).max(bar.min.x + 1.5));
+            let y_min = bar.min.y + self.style.tabs.tab_vertical_inset.max(1.0);
+            let y_max = (bar.max.y - 1.0).max(y_min + 4.0);
             return Some(ViewDropTarget {
                 group: group.key.clone(),
                 direction: ViewDropDirection::Center,
                 index,
-                bounds: group.tabs.tab_bar_bounds(),
+                visual: ViewDropVisual::TabInsertion { x, y_min, y_max },
             });
         }
         let bounds = group.tabs.content_bounds();
@@ -283,12 +387,19 @@ impl WorkbenchViewGrid {
         } else {
             ViewDropDirection::Center
         };
-        let drop_bounds = drop_bounds(bounds, direction);
+        if !copy
+            && let Some((src_group, _, _)) = drag_source
+            && src_group == group.key
+            && (direction == ViewDropDirection::Center || group.tabs.len() <= 1)
+        {
+            return None;
+        }
+        let drop_rect = drop_bounds(bounds, direction);
         Some(ViewDropTarget {
             group: group.key.clone(),
             direction,
             index: group.tabs.len(),
-            bounds: drop_bounds,
+            visual: ViewDropVisual::SplitRegion(drop_rect),
         })
     }
 
@@ -476,7 +587,11 @@ impl WorkbenchViewGrid {
                     ctx.request_paint();
                 }
             }
-            ctx.set_cursor_icon(CursorIcon::Default);
+            ctx.set_cursor_icon(if self.gesture.is_dragging_view() {
+                CursorIcon::Grabbing
+            } else {
+                CursorIcon::Default
+            });
             ctx.stop_propagation();
             return;
         }

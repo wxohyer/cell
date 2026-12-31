@@ -419,6 +419,7 @@ pub struct TabView {
     hovered_close: Option<usize>,
     last_hovered_close: Option<usize>,
     pressed_close: Option<usize>,
+    dragged_tab: Option<TabId>,
     hover_motion: InteractionMotion,
     close_hover_motion: InteractionMotion,
     theme_managed: bool,

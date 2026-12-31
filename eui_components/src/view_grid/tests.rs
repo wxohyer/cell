@@ -573,6 +573,9 @@ use eui::{OverlayWidget, WidgetSurface};
             group: grid.model.groups[index].key.clone(),
             tab,
             position: Vec2::new(400.0, 200.0),
+            grab_offset: Vec2::new(20.0, 14.0),
+            tab_size: Vec2::new(140.0, 31.0),
+            copy: false,
         });
         let mut requests =
             IconRequestCollector::new(Rect::from_min_max(Vec2::ZERO, Vec2::new(800.0, 600.0)), 2.0);
@@ -1585,4 +1588,144 @@ use eui::{OverlayWidget, WidgetSurface};
             assert_eq!(detached.key, "a");
             assert_eq!(grid.group_view_keys("main").unwrap(), vec!["b"]);
         });
+    }
+
+    #[test]
+    fn tab_bar_drag_uses_midpoint_insertion_caret_dims_source_and_suppresses_noop() {
+        let mut grid = WorkbenchViewGrid::new();
+        assert!(grid.add_group("main"));
+        assert!(grid.add_view("main", view("a")));
+        assert!(grid.add_view("main", view("b")));
+        assert!(grid.add_view("main", view("c")));
+        let id = grid.id();
+        let size = Vec2::new(900.0, 600.0);
+        let mut scene = UiScene::new(grid);
+        scene.update(size, UiInput::default());
+
+        let (a_id, a_rect, b_rect) = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                let group = &grid.model.groups[grid.group_index("main").unwrap()];
+                let a_id = group.view_id("a").unwrap();
+                let b_id = group.view_id("b").unwrap();
+                (
+                    a_id,
+                    group.tabs.tab_bounds(a_id).unwrap(),
+                    group.tabs.tab_bounds(b_id).unwrap(),
+                )
+            })
+            .unwrap();
+
+        let start = (a_rect.min + a_rect.max) * 0.5;
+        let b_left_half = Vec2::new(b_rect.min.x + b_rect.width() * 0.25, b_rect.min.y + b_rect.height() * 0.5);
+        let b_right_half = Vec2::new(b_rect.min.x + b_rect.width() * 0.75, b_rect.min.y + b_rect.height() * 0.5);
+
+        // Press on tab "a"
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        // Drag onto left half of "b" (gap 1, adjacent to "a") -> no-op, no drop indicator, Grabbing cursor, source dimmed
+        let noop_frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: b_left_half,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(noop_frame.cursor_icon, Some(CursorIcon::Grabbing));
+        scene.with_widget(id, |widget| {
+            let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+            assert!(grid.geometry.drop_target.is_none());
+            assert_eq!(grid.model.groups[0].tabs.dragged_tab(), Some(a_id));
+        });
+
+        // Drag onto right half of "b" (gap 2, after "b") -> crisp TabInsertion caret at b.max.x
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: b_right_half,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        scene.with_widget(id, |widget| {
+            let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+            let target = grid.geometry.drop_target.as_ref().unwrap();
+            assert_eq!(target.index, 2);
+            assert!(matches!(
+                target.visual,
+                super::layout::ViewDropVisual::TabInsertion { x, .. } if (x - b_rect.max.x).abs() <= 1.5
+            ));
+        });
+
+        // Release -> reorders [a, b, c] to [b, a, c] and clears dragged_tab
+        let drop_frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: b_right_half,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert!(drop_frame
+            .actions
+            .iter()
+            .any(|action| action.source == id && action.kind == UiActionKind::Moved));
+        scene.with_widget(id, |widget| {
+            let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+            assert_eq!(grid.group_view_keys("main").unwrap(), vec!["b", "a", "c"]);
+            assert_eq!(grid.model.groups[0].tabs.dragged_tab(), None);
+        });
+    }
+
+    #[test]
+    fn tab_bar_drag_respects_pinned_tab_boundary() {
+        let mut grid = WorkbenchViewGrid::new();
+        assert!(grid.add_group("main"));
+        assert!(grid.add_view("main", view("pinned").pinned(true)));
+        assert!(grid.add_view("main", view("first")));
+        assert!(grid.add_view("main", view("second")));
+        grid.layout(Vec2::ZERO, Vec2::new(900.0, 600.0));
+
+        let (tabs_id, pinned_rect, second_rect) = {
+            let group = &grid.model.groups[0];
+            (
+                group.tabs.id(),
+                group.tabs.tab_bounds(group.view_id("pinned").unwrap()).unwrap(),
+                group.tabs.tab_bounds(group.view_id("second").unwrap()).unwrap(),
+            )
+        };
+        let start = (second_rect.min + second_rect.max) * 0.5;
+        let pinned_left = Vec2::new(pinned_rect.min.x + 4.0, (pinned_rect.min.y + pinned_rect.max.y) * 0.5);
+
+        grid.update_view_drag(tabs_id, PointerEventKind::Down, start, false);
+        grid.update_view_drag(tabs_id, PointerEventKind::Move, pinned_left, false);
+        let target = grid.geometry.drop_target.as_ref().unwrap();
+        // Clamped to index 1 (right after the pinned tab), never index 0.
+        assert_eq!(target.index, 1);
+
+        grid.update_view_drag(tabs_id, PointerEventKind::Up, pinned_left, false);
+        assert_eq!(
+            grid.group_view_keys("main").unwrap(),
+            vec!["pinned", "second", "first"]
+        );
     }

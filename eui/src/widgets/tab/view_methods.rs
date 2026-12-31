@@ -46,6 +46,7 @@ impl TabView {
             hovered_close: None,
             last_hovered_close: None,
             pressed_close: None,
+            dragged_tab: None,
             hover_motion: InteractionMotion::default(),
             close_hover_motion: InteractionMotion::default(),
             theme_managed,
@@ -302,6 +303,20 @@ impl TabView {
         self.pressed_tab = None;
         self.hovered_close = None;
         self.pressed_close = None;
+    }
+
+    /// 返回当前正在拖拽中的页签 ID（用于源页签淡化与抑制悬停高亮）。
+    pub fn dragged_tab(&self) -> Option<TabId> {
+        self.dragged_tab
+    }
+
+    /// 设置或清除当前正在拖拽中的页签 ID，并同步清理暂态悬停/按压状态。
+    pub fn set_dragged_tab(&mut self, tab: Option<TabId>) {
+        if self.dragged_tab != tab {
+            self.dragged_tab = tab;
+            self.reset_transient_tab_state();
+            self.dirty = true;
+        }
     }
 
     /// 按稳定 ID 可变访问页面，同时请求 Layout 与重绘；未知 ID 返回 None。

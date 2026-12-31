@@ -120,8 +120,10 @@ pub struct StudioCanvasOverlay {
     pub retracting_wires: Vec<RetractingWireOverlay>,
     /// Alt/Option disconnect cursor reticle position (viewport-local screen px).
     pub disconnect_cursor: Option<Vec2>,
-    /// Active Shift-drag marquee box selection rect (viewport-local screen px).
+    /// Active marquee box selection rect (viewport-local screen px).
     pub marquee_rect: Option<Rect>,
+    /// Whether the active marquee uses Crossing/Intersect mode (green) vs Contain/Window mode (blue).
+    pub marquee_crossing: bool,
     /// Active pin distance-field attraction / repulsion visual cue.
     pub pin_field: Option<PinFieldOverlay>,
     /// Drop-on-empty-canvas quick node creation popup.
@@ -696,17 +698,25 @@ impl Widget for StudioCanvasWidget {
             );
         }
 
-        // 5c. Shift-drag marquee box selection rect.
+        // 5c. Marquee box selection rect (green for Crossing/Intersect, blue for Contain/Window).
         if let Some(m) = self.overlay.marquee_rect {
             let mr = Rect::from_min_max(origin + m.min, origin + m.max);
+            let (fill, stroke) = if self.overlay.marquee_crossing {
+                (
+                    Color32::from_rgba_unmultiplied(76, 209, 132, 36),
+                    Color32::from_rgba_unmultiplied(88, 224, 146, 220),
+                )
+            } else {
+                (
+                    Color32::from_rgba_unmultiplied(64, 152, 255, 36),
+                    Color32::from_rgba_unmultiplied(92, 184, 255, 220),
+                )
+            };
             renderer.draw_rounded_rect(
                 mr,
                 CornerRadii::uniform(4.0),
-                Some(Color32::from_rgba_unmultiplied(64, 152, 255, 36)),
-                Some(StrokeStyle::new(
-                    Color32::from_rgba_unmultiplied(92, 184, 255, 220),
-                    1.3,
-                )),
+                Some(fill),
+                Some(StrokeStyle::new(stroke, 1.3)),
             );
         }
 

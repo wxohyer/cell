@@ -429,7 +429,7 @@
               <Button id="btn-spawn-cluster" type="default" size="small" text="多尺寸节点群" on-click="test:spawn-multi-size-cluster"/>
             </HBox>
             <HBox class="btn-row">
-              <Button id="btn-marquee-mode" type="default" size="small" text="框选: 相交 (Intersect)" on-click="test:toggle-marquee-mode"/>
+              <Button id="btn-marquee-mode" type="default" size="small" text="框选: 方向 (左含/右交)" on-click="test:toggle-marquee-mode"/>
             </HBox>
             <Checkbox id="chk-test-left-marquee" text="左键空白直接框选 (免 Shift)" checked="false"/>
             <Checkbox id="chk-test-marquee-wires" text="框选同时选中连线" checked="true"/>

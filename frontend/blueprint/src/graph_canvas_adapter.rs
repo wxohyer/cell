@@ -16,11 +16,13 @@ use blueprint_editor::{
 };
 use graph_canvas::{
     ConnectDecision, DiagnosticSeverity, GraphCamera, GraphCommand, GraphCommentView,
-    GraphDiagnosticBadge, GraphHostDelegate, GraphId, GraphNodeView, GraphPinView, GraphViewModel,
-    GraphWireView, GridStyleTokens, NodeBatchParams, NodeKey, NodeLayoutCache, NodePinGpuBatch,
+    GraphDiagnosticBadge, GraphHostDelegate, GraphId, GraphNodeView, GraphPinView,
+    GraphSelectionIntent, GraphSelectionState, GraphViewModel, GraphWireView, GridStyleTokens,
+    MarqueeMatchMode, MarqueeSession, NodeBatchParams, NodeKey, NodeLayoutCache, NodePinGpuBatch,
     NodePinInteractionState, NullSlotWidgetBuilder, PinDirection, PinKey, PinShape, RerouteAnchor,
     RerouteKey, TabletWireInteraction, WireGeometryCache, WireKey, WireKind, WireQualityConfig,
     WireStyleTokens, WireSyncParams, ZoomDecoupledTextCache, ZoomTextConfig,
+    selection_or_all_world_bounds,
 };
 use math::{Color32, Rect, Vec2};
 use render::{GraphCanvasDrawData, GraphCanvasGpuTarget, GraphGpuFrameStats};
@@ -100,6 +102,7 @@ pub fn connection_edge_hash(edge: &BlueprintConnection) -> u64 {
 #[derive(Clone, Debug, Default)]
 pub struct BlueprintProjectionContext {
     pub revision: u64,
+    pub primary_node: Option<NodeId>,
     pub selected_nodes: Vec<NodeId>,
     pub selected_wire: Option<(NodeId, BlueprintPinId)>,
     /// Active VM execution `frame.pc` node (if paused or stepping).
@@ -363,6 +366,7 @@ pub enum BlueprintAdapterEvent {
     Redo,
     Select {
         nodes: Vec<NodeId>,
+        primary: Option<NodeId>,
         wire: Option<(NodeId, BlueprintPinId)>,
     },
     ContextMenu {
@@ -583,10 +587,13 @@ impl GraphHostDelegate for BlueprintGraphDelegate<'_> {
                 }
             }
             GraphCommand::Select { nodes, wires } => {
-                let mapped_nodes: Vec<NodeId> = nodes
+                let mut mapped_nodes: Vec<NodeId> = nodes
                     .into_iter()
                     .filter_map(|k| self.id_map.key_to_node.get(&k).copied())
                     .collect();
+                mapped_nodes.sort_unstable();
+                mapped_nodes.dedup();
+                let primary = mapped_nodes.last().copied();
                 let wire_sel = wires.first().and_then(|w| {
                     let edge = self.id_map.wire_to_edge.get(w)?;
                     let pin = self.editor.node(edge.to_node)?.pin_id(edge.to_pin)?;
@@ -594,6 +601,7 @@ impl GraphHostDelegate for BlueprintGraphDelegate<'_> {
                 });
                 self.events.push(BlueprintAdapterEvent::Select {
                     nodes: mapped_nodes,
+                    primary,
                     wire: wire_sel,
                 });
             }
@@ -626,6 +634,9 @@ pub struct BlueprintGraphCanvasRuntime {
     pub wire_cache: WireGeometryCache,
     pub text_cache: ZoomDecoupledTextCache,
     pub touch_kit: TabletWireInteraction,
+    pub selection: GraphSelectionState,
+    pub marquee: Option<MarqueeSession>,
+    pub marquee_match_mode: MarqueeMatchMode,
     gpu_target: GraphCanvasGpuTarget,
 }
 
@@ -655,8 +666,228 @@ impl BlueprintGraphCanvasRuntime {
             wire_cache: WireGeometryCache::new(),
             text_cache: ZoomDecoupledTextCache::new(),
             touch_kit: TabletWireInteraction::default(),
+            selection: GraphSelectionState::default(),
+            marquee: None,
+            marquee_match_mode: MarqueeMatchMode::Directional,
             gpu_target: GraphCanvasGpuTarget::default(),
         }
+    }
+
+    /// Synchronizes local `graph_canvas` selection state from authoritative `BlueprintEditor` selection.
+    pub fn sync_selection_from_editor(
+        &mut self,
+        editor: &BlueprintEditor,
+        id_map: &BlueprintIdMap,
+        selected_nodes: &[NodeId],
+        primary: Option<NodeId>,
+        selected_wire: Option<(NodeId, BlueprintPinId)>,
+    ) {
+        let mapped_nodes: Vec<NodeKey> = selected_nodes
+            .iter()
+            .filter_map(|id| id_map.node_to_key.get(id).copied())
+            .collect();
+        let mapped_primary = primary.and_then(|id| id_map.node_to_key.get(&id).copied());
+        let mapped_wires: Vec<WireKey> = selected_wire
+            .into_iter()
+            .filter_map(|(node_id, pin_id)| {
+                let edge = editor.connections.iter().find(|c| {
+                    let from_match = c.from_node == node_id
+                        && editor
+                            .node(c.from_node)
+                            .and_then(|n| n.pin_id(c.from_pin))
+                            == Some(pin_id);
+                    let to_match = c.to_node == node_id
+                        && editor.node(c.to_node).and_then(|n| n.pin_id(c.to_pin))
+                            == Some(pin_id);
+                    from_match || to_match
+                })?;
+                id_map.edge_to_wire.get(&connection_edge_hash(edge)).copied()
+            })
+            .collect();
+        self.selection
+            .apply_set(mapped_nodes, mapped_wires, mapped_primary);
+    }
+
+    /// Handles primary press on a node with full legacy selection semantics.
+    ///
+    /// Returns `true` if a node drag should begin (multi-select press preserves the whole group).
+    pub fn handle_primary_press_node(
+        &mut self,
+        node: NodeKey,
+        intent: GraphSelectionIntent,
+        delegate: &mut dyn GraphHostDelegate,
+    ) -> bool {
+        let (changed, should_drag) = self.selection.press_node(node, intent);
+        if changed {
+            delegate.on_command(GraphCommand::Select {
+                nodes: self.selection.nodes.clone(),
+                wires: self.selection.wires.clone(),
+            });
+        }
+        should_drag
+    }
+
+    /// Handles primary press on a wire with legacy mutual-exclusion semantics on `Replace`.
+    pub fn handle_primary_press_wire(
+        &mut self,
+        wire: WireKey,
+        intent: GraphSelectionIntent,
+        delegate: &mut dyn GraphHostDelegate,
+    ) {
+        if self.selection.select_wire(wire, intent) {
+            delegate.on_command(GraphCommand::Select {
+                nodes: self.selection.nodes.clone(),
+                wires: self.selection.wires.clone(),
+            });
+        }
+    }
+
+    /// Begins a marquee box-selection gesture on blank canvas.
+    pub fn begin_marquee(
+        &mut self,
+        local_pos: Vec2,
+        viewport_size: Vec2,
+        intent: GraphSelectionIntent,
+    ) {
+        self.marquee = Some(MarqueeSession::begin(
+            local_pos,
+            &self.camera,
+            viewport_size,
+            intent,
+            self.marquee_match_mode,
+            false,
+            &self.selection,
+        ));
+    }
+
+    /// Begins a forced `Replace` marquee (`Shift + Ctrl/Cmd + Primary`, without `Alt`),
+    /// even when the pointer press starts inside a node, pin, or wire.
+    pub fn begin_force_marquee(&mut self, local_pos: Vec2, viewport_size: Vec2) {
+        self.begin_marquee(local_pos, viewport_size, GraphSelectionIntent::Replace);
+    }
+
+    /// Updates the active marquee corner (clamped to canvas viewport).
+    pub fn update_marquee(&mut self, local_pos: Vec2, viewport_size: Vec2) {
+        if let Some(m) = self.marquee.as_mut() {
+            m.update(local_pos, viewport_size);
+        }
+    }
+
+    /// Steps edge auto-pan while an active marquee drag exceeds the 4px threshold.
+    pub fn tick_marquee_edge_pan(
+        &mut self,
+        local_pos: Vec2,
+        viewport_size: Vec2,
+        dt: f32,
+        pan_bounds: Option<(Vec2, Vec2)>,
+    ) -> Vec2 {
+        let should_pan = self
+            .marquee
+            .as_ref()
+            .is_some_and(|m| m.exceeded_threshold(&self.camera));
+        if !should_pan {
+            return Vec2::ZERO;
+        }
+        self.camera
+            .step_edge_auto_pan(local_pos, viewport_size, dt, pan_bounds)
+    }
+
+    /// Returns the view-local live marquee selection preview without mutating authoritative selection.
+    pub fn active_marquee_preview(
+        &self,
+        nodes: &[GraphNodeView],
+        wires: &[GraphWireView],
+    ) -> Option<GraphSelectionState> {
+        self.marquee.as_ref().map(|m| {
+            m.preview_selection(
+                &self.camera,
+                nodes,
+                wires,
+                self.node_layout.world_pin_positions(),
+            )
+        })
+    }
+
+    /// Returns `(screen_rect, is_crossing)` for rendering the active marquee overlay.
+    pub fn active_marquee_overlay(&self) -> Option<(Rect, bool)> {
+        self.marquee
+            .as_ref()
+            .map(|m| (m.screen_rect(&self.camera), m.is_crossing(&self.camera)))
+    }
+
+    /// Commits the active marquee selection on pointer release and notifies `delegate` if changed.
+    pub fn finish_marquee(
+        &mut self,
+        nodes: &[GraphNodeView],
+        wires: &[GraphWireView],
+        delegate: &mut dyn GraphHostDelegate,
+    ) -> bool {
+        let Some(m) = self.marquee.take() else {
+            return false;
+        };
+        let next = m.finish(
+            &self.camera,
+            nodes,
+            wires,
+            self.node_layout.world_pin_positions(),
+        );
+        let changed = self
+            .selection
+            .apply_set(next.nodes, next.wires, next.primary);
+        if changed {
+            delegate.on_command(GraphCommand::Select {
+                nodes: self.selection.nodes.clone(),
+                wires: self.selection.wires.clone(),
+            });
+        }
+        changed
+    }
+
+    /// Cancels an active marquee (`Escape` / pointer cancel / focus lost) without mutating selection.
+    pub fn cancel_marquee(&mut self) -> bool {
+        self.marquee.take().is_some()
+    }
+
+    /// Selects all visible nodes (`Cmd/Ctrl + A`).
+    pub fn select_all(
+        &mut self,
+        nodes: &[GraphNodeView],
+        delegate: &mut dyn GraphHostDelegate,
+    ) -> bool {
+        let changed = self
+            .selection
+            .select_all(nodes.iter().map(|n| n.key), std::iter::empty());
+        if changed {
+            delegate.on_command(GraphCommand::Select {
+                nodes: self.selection.nodes.clone(),
+                wires: self.selection.wires.clone(),
+            });
+        }
+        changed
+    }
+
+    /// Frames the current node selection (`F` shortcut), falling back to fitting all nodes.
+    pub fn focus_selection_or_fit(
+        &mut self,
+        nodes: &[GraphNodeView],
+        viewport_size: Vec2,
+    ) -> bool {
+        let Some(world_rect) = selection_or_all_world_bounds(nodes, &self.selection.nodes) else {
+            return false;
+        };
+        self.camera.focus_world_rect(world_rect, viewport_size, 56.0)
+    }
+
+    /// Deletes currently selected nodes and/or wires (`Delete` / `Backspace`).
+    pub fn delete_selection(&mut self, delegate: &mut dyn GraphHostDelegate) -> bool {
+        if self.selection.is_empty() {
+            return false;
+        }
+        delegate.on_command(GraphCommand::DeleteSelection {
+            nodes: self.selection.nodes.clone(),
+            wires: self.selection.wires.clone(),
+        });
+        true
     }
 
     #[inline]
@@ -692,6 +923,16 @@ impl BlueprintGraphCanvasRuntime {
         let now = Instant::now();
 
         self.node_layout.sync_nodes(projection.nodes());
+        let mut effective_interaction;
+        let batch_interaction = if let Some(preview) =
+            self.active_marquee_preview(projection.nodes(), projection.wires())
+        {
+            effective_interaction = interaction.clone();
+            effective_interaction.marquee_preview_nodes = Some(preview.node_set());
+            &effective_interaction
+        } else {
+            interaction
+        };
         let mut null_slots = NullSlotWidgetBuilder;
         self.node_layout.build_gpu_batch(
             projection.nodes(),
@@ -701,7 +942,7 @@ impl BlueprintGraphCanvasRuntime {
                 camera: &self.camera,
                 visible_world,
                 dark_theme: ctx.dark_theme,
-                interaction,
+                interaction: batch_interaction,
             },
             &mut null_slots,
             &mut self.node_batch,
@@ -956,5 +1197,113 @@ mod tests {
                 ..
             })) if *from_node == begin && *to_node == print
         ));
+    }
+
+    #[test]
+    fn parity_selection_multi_drag_preservation_and_modifiers() {
+        let (editor, begin, print, float_lit) = build_sample_blueprint();
+        let ctx = BlueprintProjectionContext::default();
+        let mut reroutes = BTreeMap::new();
+        let proj = BlueprintGraphProjection::from_editor(&editor, &ctx, &reroutes);
+        let mut delegate = BlueprintGraphDelegate::new(&editor, &proj.id_map, &mut reroutes);
+        let mut rt = BlueprintGraphCanvasRuntime::default();
+
+        let k_begin = proj.id_map.node_to_key[&begin];
+        let k_print = proj.id_map.node_to_key[&print];
+        let k_float = proj.id_map.node_to_key[&float_lit];
+
+        // Plain click selects begin.
+        assert!(rt.handle_primary_press_node(k_begin, GraphSelectionIntent::Replace, &mut delegate));
+        assert_eq!(rt.selection.nodes, vec![k_begin]);
+        assert_eq!(rt.selection.primary, Some(k_begin));
+
+        // Shift+click adds print without removing begin.
+        assert!(rt.handle_primary_press_node(k_print, GraphSelectionIntent::Add, &mut delegate));
+        assert_eq!(rt.selection.nodes.len(), 2);
+        assert!(rt.selection.contains_node(k_begin));
+        assert!(rt.selection.contains_node(k_print));
+        assert_eq!(rt.selection.primary, Some(k_print));
+
+        // Plain press on already-selected begin in multi-select preserves both for group drag.
+        assert!(rt.handle_primary_press_node(k_begin, GraphSelectionIntent::Replace, &mut delegate));
+        assert_eq!(rt.selection.nodes.len(), 2);
+        assert_eq!(rt.selection.primary, Some(k_begin));
+
+        // Ctrl/Cmd+click toggles print off and does NOT start drag.
+        assert!(!rt.handle_primary_press_node(k_print, GraphSelectionIntent::Toggle, &mut delegate));
+        assert_eq!(rt.selection.nodes, vec![k_begin]);
+
+        // SelectAll selects all 3 nodes.
+        assert!(rt.select_all(proj.nodes(), &mut delegate));
+        assert_eq!(rt.selection.nodes.len(), 3);
+        assert!(rt.selection.contains_node(k_float));
+    }
+
+    #[test]
+    fn parity_marquee_directional_subtract_cancel_and_focus() {
+        let (editor, begin, print, _float_lit) = build_sample_blueprint();
+        let ctx = BlueprintProjectionContext::default();
+        let mut reroutes = BTreeMap::new();
+        let proj = BlueprintGraphProjection::from_editor(&editor, &ctx, &reroutes);
+        let mut delegate = BlueprintGraphDelegate::new(&editor, &proj.id_map, &mut reroutes);
+        let mut rt = BlueprintGraphCanvasRuntime::default();
+        let vp = Vec2::new(1200.0, 800.0);
+
+        let k_begin = proj.id_map.node_to_key[&begin];
+        let k_print = proj.id_map.node_to_key[&print];
+        let begin_rect = proj.nodes().iter().find(|n| n.key == k_begin).unwrap().world_rect();
+
+        // Left-to-right (Contain) partial box must NOT select begin.
+        let p_left = rt.camera.world_to_screen(begin_rect.min - Vec2::splat(10.0));
+        let p_mid = rt.camera.world_to_screen(Vec2::new(
+            (begin_rect.min.x + begin_rect.max.x) * 0.5,
+            begin_rect.max.y + 10.0,
+        ));
+        rt.begin_marquee(p_left, vp, GraphSelectionIntent::Replace);
+        rt.update_marquee(p_mid, vp);
+        assert_eq!(rt.active_marquee_overlay().map(|(_, c)| c), Some(false));
+        assert!(
+            rt.active_marquee_preview(proj.nodes(), proj.wires())
+                .unwrap()
+                .nodes
+                .is_empty()
+        );
+        rt.finish_marquee(proj.nodes(), proj.wires(), &mut delegate);
+        assert!(rt.selection.nodes.is_empty());
+
+        // Force-marquee right-to-left (Crossing) starting INSIDE begin MUST select begin.
+        let p_inside = rt.camera.world_to_screen((begin_rect.min + begin_rect.max) * 0.5);
+        rt.begin_force_marquee(p_inside, vp);
+        rt.update_marquee(p_left, vp);
+        assert_eq!(rt.active_marquee_overlay().map(|(_, c)| c), Some(true));
+        assert_eq!(
+            rt.active_marquee_preview(proj.nodes(), proj.wires())
+                .unwrap()
+                .nodes,
+            vec![k_begin]
+        );
+        // Live preview must not have mutated authoritative selection before release.
+        assert!(rt.selection.nodes.is_empty());
+        assert!(rt.finish_marquee(proj.nodes(), proj.wires(), &mut delegate));
+        assert_eq!(rt.selection.nodes, vec![k_begin]);
+
+        // Escape cancel during marquee preserves existing selection and emits no new Select event.
+        let events_before = delegate.events.len();
+        rt.begin_marquee(Vec2::new(5.0, 5.0), vp, GraphSelectionIntent::Replace);
+        rt.update_marquee(Vec2::new(900.0, 600.0), vp);
+        assert!(rt.cancel_marquee());
+        assert_eq!(rt.selection.nodes, vec![k_begin]);
+        assert_eq!(delegate.events.len(), events_before);
+
+        // Ctrl/Cmd marquee subtracts k_begin and does NOT add k_print.
+        rt.begin_marquee(Vec2::new(0.0, 0.0), vp, GraphSelectionIntent::Toggle);
+        rt.update_marquee(Vec2::new(900.0, 600.0), vp);
+        assert!(rt.finish_marquee(proj.nodes(), proj.wires(), &mut delegate));
+        assert!(rt.selection.nodes.is_empty());
+        assert!(!rt.selection.contains_node(k_print));
+
+        // Focus selection / fit all (`F` shortcut) centers camera cleanly.
+        assert!(rt.focus_selection_or_fit(proj.nodes(), vp));
+        assert!(rt.camera.zoom >= rt.camera.config.min_zoom);
     }
 }

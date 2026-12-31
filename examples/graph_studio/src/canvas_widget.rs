@@ -360,7 +360,7 @@ impl StudioCanvasWidget {
         let sample_px = (13.0 * cmp.zoom).clamp(5.0, 34.0);
         let fade_t = ((sample_px - 8.0) / 1.5).clamp(0.0, 1.0);
         let sample_opacity = fade_t * fade_t * (3.0 - 2.0 * fade_t);
-        let sample_col = Self::color_with_opacity(title_col, sample_opacity.max(0.15));
+        let sample_col = Self::color_with_opacity(title_col, sample_opacity);
 
         // Left column: MSDF continuous matrix-scaled track
         renderer.draw_text(
@@ -370,14 +370,16 @@ impl StudioCanvasWidget {
             11.5,
             None,
         );
-        renderer.draw_text_with_raster_lod(
-            min + Vec2::new(14.0, 62.0),
-            "Principled BSDF · 0.016 ms",
-            sample_col,
-            sample_px,
-            None,
-            16.0,
-        );
+        if sample_opacity > 0.005 {
+            renderer.draw_text_with_raster_lod(
+                min + Vec2::new(14.0, 62.0),
+                "Principled BSDF · 0.016 ms",
+                sample_col,
+                sample_px,
+                None,
+                16.0,
+            );
+        }
         renderer.draw_text_with_raster_lod(
             min + Vec2::new(14.0, 108.0),
             "Roughness 0.42  |  tnum 123.45",
@@ -396,14 +398,16 @@ impl StudioCanvasWidget {
             None,
         );
         let snapped_px = sample_px.round().clamp(8.0, 34.0);
-        renderer.draw_text_with_raster_lod(
-            Vec2::new((mid_x + 12.0).round(), (min.y + 62.0).round()),
-            "Principled BSDF · 0.016 ms",
-            sample_col,
-            snapped_px,
-            None,
-            snapped_px,
-        );
+        if sample_opacity > 0.005 {
+            renderer.draw_text_with_raster_lod(
+                Vec2::new((mid_x + 12.0).round(), (min.y + 62.0).round()),
+                "Principled BSDF · 0.016 ms",
+                sample_col,
+                snapped_px,
+                None,
+                snapped_px,
+            );
+        }
         let snapped_sub = (11.0 * cmp.zoom).round().clamp(8.0, 24.0);
         renderer.draw_text_with_raster_lod(
             Vec2::new((mid_x + 12.0).round(), (min.y + 108.0).round()),

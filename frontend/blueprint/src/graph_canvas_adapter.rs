@@ -744,6 +744,7 @@ impl BlueprintGraphCanvasRuntime {
             node_surfaces: &self.node_batch.node_surfaces,
             node_depths: &self.node_batch.node_depths,
             pins: &self.node_batch.pins,
+            static_batch_revision: None,
         };
 
         let stats = self.gpu_target.encode(

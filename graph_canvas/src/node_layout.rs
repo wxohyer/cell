@@ -204,9 +204,7 @@ impl NodeLayoutCache {
                 }
                 for (idx, pin) in node.outputs.iter().enumerate() {
                     let y = DEFAULT_NODE_HEADER_HEIGHT + 18.0 + idx as f32 * DEFAULT_PIN_ROW_GAP;
-                    let local_offset = pin
-                        .local_offset
-                        .unwrap_or(Vec2::new(node.size.x - 8.0, y));
+                    let local_offset = pin.local_offset.unwrap_or(Vec2::new(node.size.x - 8.0, y));
                     pins.push(CachedPinLocal {
                         key: pin.key,
                         direction: pin.direction,
@@ -407,7 +405,12 @@ impl NodeLayoutCache {
             inst.fill_color = srgb_norm_arr(body_col);
             inst.stroke_color = srgb_norm_arr(stroke_col);
             let sd = ns.shadow_depth.clamp(0.0, 2.5);
-            inst.shadow_offset = [0.0, 6.0 * sd * zoom, 14.0 * sd * zoom, (0.34 * sd).clamp(0.0, 0.72)];
+            inst.shadow_offset = [
+                0.0,
+                6.0 * sd * zoom,
+                14.0 * sd * zoom,
+                (0.34 * sd).clamp(0.0, 0.72),
+            ];
             if node.has_error {
                 inst.outer_glow = [0.96, 0.24, 0.28, 0.45];
                 inst.edge_cfg = [10.0 * zoom, ns.inner_highlight.clamp(0.0, 1.0), 0.0, 0.0];
@@ -440,7 +443,8 @@ impl NodeLayoutCache {
                     let hdr_min = Vec2::new(min.x + inset, min.y + inset);
                     let hdr_max = Vec2::new(
                         max.x - inset,
-                        (min.y + DEFAULT_NODE_HEADER_HEIGHT * zoom).min(max.y - inset),
+                        (min.y + DEFAULT_NODE_HEADER_HEIGHT * zoom * camera.stretch.scale.y)
+                            .min(max.y - inset),
                     );
                     if hdr_max.x > hdr_min.x + 1.0 && hdr_max.y > hdr_min.y + 1.0 {
                         let hdr_center = (hdr_min + hdr_max) * 0.5;
@@ -465,7 +469,8 @@ impl NodeLayoutCache {
                     let pad_x = inset + 6.0 * zoom.clamp(0.5, 1.5);
                     let div_min_x = min.x + pad_x;
                     let div_max_x = max.x - pad_x;
-                    let div_y = (min.y + DEFAULT_NODE_HEADER_HEIGHT * zoom).min(max.y - inset - 1.0);
+                    let div_y =
+                        (min.y + DEFAULT_NODE_HEADER_HEIGHT * zoom).min(max.y - inset - 1.0);
                     if div_max_x > div_min_x + 2.0 && div_y > min.y + inset + 2.0 {
                         let mut div = SurfaceInstance::default();
                         div.rect = [
@@ -739,12 +744,19 @@ mod tests {
                 &mut builder,
                 &mut batch,
             );
-            assert_eq!(batch.node_surfaces.len(), 2, "shell + GPU header at zoom={zoom}");
+            assert_eq!(
+                batch.node_surfaces.len(),
+                2,
+                "shell + GPU header at zoom={zoom}"
+            );
             assert_eq!(batch.node_depths.len(), 2);
             let shell = &batch.node_surfaces[0];
             let header = &batch.node_surfaces[1];
             assert!((header.shape_cfg[0] - shell.shape_cfg[0]).abs() < 1.0e-5);
-            assert!(header.fill_color[3] <= 0.95, "header must stay out of Early-Z prepass");
+            assert!(
+                header.fill_color[3] <= 0.95,
+                "header must stay out of Early-Z prepass"
+            );
             assert_eq!(batch.node_depths[0], batch.node_depths[1]);
             let stroke_w = shell.shape_cfg[1];
             let inset = (stroke_w - 0.35).max(0.0);

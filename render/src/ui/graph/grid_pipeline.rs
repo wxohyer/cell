@@ -5,7 +5,7 @@
 //! so opaque node bodies rendered earlier reject background grid fragments in hardware Early-Z.
 
 use bytemuck::bytes_of;
-use cell_graphics::GridUniform;
+use cell_graphics::{GraphCameraUniform, GridUniform};
 use wgpu::util::DeviceExt;
 
 use crate::ui::surface::EARLY_Z_DEPTH_FORMAT;
@@ -17,8 +17,10 @@ pub struct GraphGridPipeline {
     pipeline_depth: wgpu::RenderPipeline,
     pipeline_no_depth: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
+    camera_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     last_uniform: Option<GridUniform>,
+    last_camera: Option<GraphCameraUniform>,
 }
 
 impl GraphGridPipeline {
@@ -73,18 +75,32 @@ impl GraphGridPipeline {
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render.ui.graph.grid.bind_group_layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<GridUniform>() as u64,
-                    ),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<GridUniform>() as u64
+                        ),
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<
+                            GraphCameraUniform,
+                        >() as u64),
+                    },
+                    count: None,
+                },
+            ],
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -123,25 +139,39 @@ impl GraphGridPipeline {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.ui.graph.grid.camera"),
+            contents: bytes_of(&GraphCameraUniform::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.graph.grid.bind_group"),
             layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: camera_buffer.as_entire_binding(),
+                },
+            ],
         });
 
         Self {
             pipeline_depth,
             pipeline_no_depth,
             uniform_buffer,
+            camera_buffer,
             bind_group,
             last_uniform: None,
+            last_camera: None,
         }
     }
 
-    /// Uploads uniform only when changed.
+    /// 仅在网格参数变更时上传 uniform。
     pub fn write_uniform(&mut self, queue: &wgpu::Queue, uniform: &GridUniform) -> bool {
         if self
             .last_uniform
@@ -151,6 +181,19 @@ impl GraphGridPipeline {
         }
         queue.write_buffer(&self.uniform_buffer, 0, bytes_of(uniform));
         self.last_uniform = Some(*uniform);
+        true
+    }
+
+    /// 仅在相机/拉伸参数变更时上传 `GraphCameraUniform`，保证背景网格与节点/连线同步拉伸。
+    pub fn write_camera(&mut self, queue: &wgpu::Queue, camera: &GraphCameraUniform) -> bool {
+        if self
+            .last_camera
+            .is_some_and(|prev| bytes_of(&prev) == bytes_of(camera))
+        {
+            return false;
+        }
+        queue.write_buffer(&self.camera_buffer, 0, bytes_of(camera));
+        self.last_camera = Some(*camera);
         true
     }
 
@@ -187,7 +230,11 @@ mod tests {
             .validate(&module)
             .expect("grid.wgsl must pass full Naga validation");
 
-        let names: Vec<&str> = module.entry_points.iter().map(|e| e.name.as_str()).collect();
+        let names: Vec<&str> = module
+            .entry_points
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         for expected in ["vs_main", "fs_main"] {
             assert!(
                 names.contains(&expected),

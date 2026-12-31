@@ -15,8 +15,17 @@ struct GridUniform {
     axis_y_color: vec4<f32>,
 };
 
+struct GraphCameraUniform {
+    viewport: vec4<f32>,      // (vp_w_logical, vp_h_logical, dpr, zoom)
+    pan_origin: vec4<f32>,    // (view_origin_x, view_origin_y, stretch_pivot_x, stretch_pivot_y)
+    stretch_flags: vec4<f32>, // (stretch_scale_x, stretch_scale_y, output_srgb_flag, _reserved)
+};
+
 @group(0) @binding(0)
 var<uniform> grid: GridUniform;
+
+@group(0) @binding(1)
+var<uniform> cam: GraphCameraUniform;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -98,7 +107,11 @@ fn fs_main(inp: VsOut) -> @location(0) vec4<f32> {
     let dpr = max(grid.camera.w, 1.0);
 
     let local_px = inp.clip_pos.xy - vp_min;
-    let world_pos = grid.camera.xy + local_px / zoom;
+    // 与节点/引脚/连线共享同一边缘微拉伸变换的精确逆映射，保证背景网格与画布内容同步拉伸不滑移。
+    let pivot_px = cam.pan_origin.zw * dpr;
+    let stretch = max(cam.stretch_flags.xy, vec2<f32>(1e-4, 1e-4));
+    let unstretched_px = (local_px - pivot_px) / stretch + pivot_px;
+    let world_pos = grid.camera.xy + unstretched_px / zoom;
     // Uniform analytic derivative across all grid levels and origin axes.
     let world_deriv = max(fwidth(world_pos), vec2<f32>(1e-5));
 

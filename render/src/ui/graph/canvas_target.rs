@@ -133,7 +133,7 @@ impl NodeDepthPrepass {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
                     min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<NodeDepthRect>() as u64,
+                        std::mem::size_of::<NodeDepthRect>() as u64
                     ),
                 },
                 count: None,
@@ -203,11 +203,7 @@ impl NodeDepthPrepass {
             if inst.fill_color[3] < 0.96 || inst.rect[2] <= 2.0 || inst.rect[3] <= 2.0 {
                 continue;
             }
-            let max_r = inst
-                .corner_radii
-                .iter()
-                .copied()
-                .fold(0.0_f32, f32::max);
+            let max_r = inst.corner_radii.iter().copied().fold(0.0_f32, f32::max);
             self.scratch.push(NodeDepthRect {
                 rect: inst.rect,
                 params: [
@@ -485,6 +481,7 @@ impl GraphCanvasGpuTarget {
         grid_uniform.line_params[3] = srgb_flag;
 
         pipes.grid.write_uniform(queue, &grid_uniform);
+        pipes.grid.write_camera(queue, &camera);
 
         pipes.wires.write_camera(queue, &camera);
         pipes.wires.write_theme(queue, &data.wire_theme);

@@ -260,8 +260,8 @@
               <Slider id="sld-cam-padding" class="inspector-slider" min="60" max="480" value="220" slot-grow="1"/>
             </HBox>
             <HBox class="slider-row" cross-align="center">
-              <Label class="slider-label" text="阻尼刚度"/>
-              <Slider id="sld-cam-stiffness" class="inspector-slider" min="32" max="220" value="96" slot-grow="1"/>
+              <Label class="slider-label" text="阻尼系数"/>
+              <Slider id="sld-cam-stiffness" class="inspector-slider" min="0.15" max="0.85" value="0.55" slot-grow="1"/>
             </HBox>
             <HBox class="slider-row" cross-align="center">
               <Label class="slider-label" text="越界上限"/>
@@ -269,7 +269,7 @@
             </HBox>
             <HBox class="slider-row" cross-align="center">
               <Label class="slider-label" text="回弹 ω"/>
-              <Slider id="sld-cam-omega" class="inspector-slider" min="6" max="32" value="16" slot-grow="1"/>
+              <Slider id="sld-cam-omega" class="inspector-slider" min="16" max="20" value="16" slot-grow="1"/>
             </HBox>
             <Checkbox id="chk-cam-stretch" text="越界微缩放 (±1.8%)" checked="true"/>
             <HBox class="slider-row" cross-align="center">

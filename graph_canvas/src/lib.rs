@@ -17,8 +17,9 @@ pub mod touch;
 pub mod wire_cache;
 
 pub use camera::{
-    CAMERA_BOUNCE_STOP_PX, CAMERA_BOUNCE_STOP_VEL, CAMERA_MICRO_STRETCH_MAX, GraphCamera,
-    GraphCameraConfig, ScrollPhase,
+    BOUNCE_SPRING_OMEGA, BOUNCE_SPRING_OMEGA_MAX, BOUNCE_SPRING_OMEGA_MIN, CAMERA_BOUNCE_STOP_PX,
+    CAMERA_BOUNCE_STOP_VEL, CAMERA_MICRO_STRETCH_MAX, CAMERA_RUBBER_BAND_COEFF,
+    CanvasStretchTransform, GraphCamera, GraphCameraConfig, ScrollPhase,
 };
 pub use delegate::{
     ConnectDecision, GraphCommand, GraphHostDelegate, NullSlotWidgetBuilder, SlotWidgetBuilder,

@@ -1,20 +1,31 @@
-//! Graph camera with legal pan bounds, separated `raw_pan` / damped `render_pan`,
-//! asymptotic overscroll rubber-banding (with optional ±1-2% micro-scale stretch),
-//! velocity-inheriting critically damped spring bounce-back, macOS trackpad `ScrollPhase`
-//! momentum handling, and Edge Auto-Pan when dragging nodes near viewport edges.
+//! 节点图画布相机：基于 Apple `UIScrollView` / Fluid Interfaces 规范实现。
+//!
+//! 核心约束：
+//! 1. 合法包围盒内的主动拖拽严格保持 1:1 逻辑像素跟手，零 lerp、零惯性尾巴；界内松手清零速度。
+//! 2. 越界阻尼仅作用于超出合法包围盒的距离 `abs_over`，采用 iOS 双曲公式
+//!    `damped = abs_over * c * d / (d + c * abs_over)`（默认 `c = 0.55`），边界初始斜率严格 ∈ (0, 1)。
+//! 3. 边缘回弹统一采用解析解临界阻尼弹簧（`dampingRatio = 1.0`，`omega ∈ [16.0, 20.0]`，
+//!    收敛阈值 `< 0.5px` 且 `< 2.0px/s`），未越界轴直接锁定目标并归零速度与拉伸。
+//! 4. 拖拽与回弹共用同一 `config.micro_stretch_max` 与连续微拉伸计算，`pivot` 禁止跨 0 瞬时翻边。
 
 use cell_graphics::GraphCameraUniform;
 use math::{Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
-/// Default critically damped spring angular frequency (rad/s) for boundary bounce-back.
+/// 边缘回弹默认临界阻尼弹簧角频率（rad/s，规范区间 `16.0..=20.0`）。
 pub const BOUNCE_SPRING_OMEGA: f32 = 16.0;
-/// Position stop threshold for spring bounce-back (`< 0.5px` snaps cleanly to zero).
+/// 边缘回弹角频率下限（rad/s）。
+pub const BOUNCE_SPRING_OMEGA_MIN: f32 = 16.0;
+/// 边缘回弹角频率上限（rad/s）。
+pub const BOUNCE_SPRING_OMEGA_MAX: f32 = 20.0;
+/// 边缘回弹位置收敛阈值（`< 0.5px` 归零停帧）。
 pub const CAMERA_BOUNCE_STOP_PX: f32 = 0.5;
-/// Velocity stop threshold for spring bounce-back (`< 2.0px/s` snaps cleanly to zero).
+/// 边缘回弹速度收敛阈值（`< 2.0px/s` 归零停帧）。
 pub const CAMERA_BOUNCE_STOP_VEL: f32 = 2.0;
-/// Maximum micro-stretch amplitude (±1.8%) when dragging past the legal pan boundary.
+/// 越界微拉伸默认上限（±1.8%）。
 pub const CAMERA_MICRO_STRETCH_MAX: f32 = 0.018;
+/// Apple `UIScrollView` 默认越界双曲阻尼系数 `c`（边界初始斜率，严格 ∈ (0, 1)）。
+pub const CAMERA_RUBBER_BAND_COEFF: f32 = 0.55;
 
 /// Subtle edge-anchored stretch transform when overscrolled past legal pan bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,27 +99,29 @@ pub enum ScrollPhase {
     Cancelled,
 }
 
-/// Configuration for camera zoom limits, boundary padding, rubber-banding, and edge auto-pan.
+/// 相机缩放区间、边界留白、iOS 双曲越界阻尼、临界阻尼回弹与边缘自动平移配置。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GraphCameraConfig {
     pub min_zoom: f32,
     pub max_zoom: f32,
-    /// Padding around the content bounding box in world units.
+    /// 内容包围盒四周留白（世界单位）。
     pub content_padding_world: f32,
-    /// Characteristic stiffness distance for asymptotic rubber-band damping (screen px).
+    /// 兼容旧预设 JSON 的历史刚度字段（当前阻尼由 `rubber_band_coeff` 与 `max_overscroll_px` 决定）。
     pub rubber_band_stiffness_px: f32,
-    /// Maximum allowed rendered overscroll per axis (screen px).
+    /// iOS 双曲越界阻尼系数 `c`（默认 `0.55`，严格钳位在 `(0, 1)`，即边界处初始斜率）。
+    pub rubber_band_coeff: f32,
+    /// 单轴最大渲染越界渐近距离 `d`（逻辑像素）。
     pub max_overscroll_px: f32,
-    /// Critically damped spring angular frequency `omega` (rad/s, default `16.0`).
+    /// 解析解临界阻尼弹簧角频率 `omega`（rad/s，规范区间 `16.0..=20.0`，默认 `16.0`）。
     pub bounce_spring_omega: f32,
-    /// Enables subtle ±1-2% micro-scale stretch during boundary overscroll.
+    /// 是否启用越界边缘微缩放拉伸。
     pub micro_stretch_enabled: bool,
-    /// Maximum micro-scale stretch amplitude (`0.0..=0.04`, default `0.018`).
+    /// 越界微缩放最大幅度（`0.0..=0.05`，默认 `0.018`，拖拽与回弹严格共用）。
     pub micro_stretch_max: f32,
-    /// Edge auto-pan activation band thickness in logical px from viewport border.
+    /// 拖拽节点触发边缘自动平移的响应带宽度（逻辑像素）。
     pub edge_auto_pan_margin_px: f32,
-    /// Maximum edge auto-pan speed in logical px/s.
+    /// 边缘自动平移最大速度（逻辑像素/秒）。
     pub edge_auto_pan_max_speed_px: f32,
 }
 
@@ -119,6 +132,7 @@ impl Default for GraphCameraConfig {
             max_zoom: 4.0,
             content_padding_world: 220.0,
             rubber_band_stiffness_px: 96.0,
+            rubber_band_coeff: CAMERA_RUBBER_BAND_COEFF,
             max_overscroll_px: 140.0,
             bounce_spring_omega: BOUNCE_SPRING_OMEGA,
             micro_stretch_enabled: true,
@@ -129,25 +143,27 @@ impl Default for GraphCameraConfig {
     }
 }
 
-/// Graph canvas camera state separating unconstrained `raw_pan` from damped `render_pan`.
+/// 画布相机状态：分离未受限的 `raw_pan` 与阻尼渲染用的 `render_pan`。
 #[derive(Clone, Copy, Debug)]
 pub struct GraphCamera {
-    /// Unconstrained target pan (screen-space translation of world origin).
+    /// 未阻尼的原始目标平移（世界原点在视口内的逻辑像素偏移）。
     pub raw_pan: Vec2,
-    /// Damped pan actually used for rendering & hit-testing.
+    /// 经越界阻尼/回弹后的实际渲染与命中检测平移。
     pub render_pan: Vec2,
-    /// Current zoom factor (`1.0` = 100%).
+    /// 当前缩放倍率（`1.0` = 100%）。
     pub zoom: f32,
-    /// Current pan velocity in logical px/s (inherited by spring bounce-back on release).
+    /// 当前平移速度（逻辑像素/秒；仅越界轴在松手回弹时继承，界内轴恒归零）。
     pub pan_velocity: Vec2,
-    /// Whether the user is actively dragging or holding a trackpad gesture.
+    /// 用户是否处于主动拖拽或触控板双指滚动手势中。
     pub gesture_active: bool,
-    /// Whether OS momentum scrolling (e.g. macOS trackpad inertia) is currently active.
+    /// 系统惯性滚动（如 macOS `ScrollMomentum`）是否活跃。
     pub os_momentum_active: bool,
-    /// Subtle ±1-2% micro-stretch transform when pulled past the boundary.
+    /// 越界边缘微拉伸变换（同时作用于节点/引脚/连线/文字/背景网格）。
     pub stretch: CanvasStretchTransform,
-    /// Configuration knobs.
+    /// 相机配置项。
     pub config: GraphCameraConfig,
+    /// 最近一次布局/拖拽计算得到的各轴渲染越界向量（界内轴为 `0.0`，用于界内松手严格清零速度）。
+    last_overscroll: Vec2,
 }
 
 impl Default for GraphCamera {
@@ -167,6 +183,7 @@ impl GraphCamera {
             os_momentum_active: false,
             stretch: CanvasStretchTransform::IDENTITY,
             config,
+            last_overscroll: Vec2::ZERO,
         }
     }
 
@@ -242,8 +259,17 @@ impl GraphCamera {
         Some((Vec2::new(min_x, min_y), Vec2::new(max_x, max_y)))
     }
 
-    /// Asymptotic rubber-band mapping from unconstrained `raw_pan` to damped `render_pan`.
-    fn map_asymptotic_axis(raw: f32, min_b: f32, max_b: f32, stiffness: f32, max_over: f32) -> f32 {
+    /// Apple `UIScrollView` 双曲阻尼映射：
+    /// - 合法包围盒 `[min_b, max_b]` 内严格 1:1 透传（零阻尼、零 lerp）。
+    /// - 仅对越界距离 `abs_over` 应用 `damped = abs_over * c * d / (d + c * abs_over)`，
+    ///   边界处初始斜率恒为 `c ∈ (0, 1)`（默认 `0.55`），渐近上限为 `d = max_over`，严禁斜率 > 1。
+    pub(crate) fn map_asymptotic_axis(
+        raw: f32,
+        min_b: f32,
+        max_b: f32,
+        coeff: f32,
+        max_over: f32,
+    ) -> f32 {
         if raw >= min_b && raw <= max_b {
             return raw;
         }
@@ -254,67 +280,102 @@ impl GraphCamera {
         };
         let sign = over.signum();
         let abs_over = over.abs();
-        let s = stiffness.max(1.0);
-        // Smooth asymptotic curve: `max_over * (1 - 1 / (1 + abs_over / s))`
-        let damped = max_over * (abs_over / (abs_over + s));
+        let c = coeff.clamp(0.05, 0.95);
+        let d = max_over.max(1.0);
+        // Apple UIScrollView 双曲阻尼：f'(0) = c ∈ (0, 1)，lim_{x->∞} f(x) = d
+        let damped = (abs_over * c * d) / (d + c * abs_over);
         edge + sign * damped
     }
 
-    fn update_render_pan_and_stretch(
-        &mut self,
-        viewport_size: Vec2,
-        bounds: Option<(Vec2, Vec2)>,
-    ) {
+    /// 拖拽与回弹共用同一单轴微拉伸计算：
+    /// - 统一使用 `self.config.micro_stretch_max`，杜绝拖拽与回弹切档跳变；
+    /// - 未越界或已收敛（`|over| <= CAMERA_BOUNCE_STOP_PX`）时 `scale = 1.0` 且保留原 `pivot`，
+    ///   禁止跨 0 时瞬时翻边；
+    /// - 从收敛阈值处连续起幅，保证 `C⁰` 平滑无突变。
+    #[inline]
+    fn compute_axis_stretch(
+        over: f32,
+        edge_extent: f32,
+        prev_pivot: f32,
+        max_over: f32,
+        stretch_max: f32,
+    ) -> (f32, f32) {
+        let abs_over = over.abs();
+        if abs_over <= CAMERA_BOUNCE_STOP_PX {
+            return (prev_pivot, 1.0);
+        }
+        let denom = (max_over.max(1.0) - CAMERA_BOUNCE_STOP_PX).max(1.0);
+        let frac = ((abs_over - CAMERA_BOUNCE_STOP_PX) / denom).clamp(0.0, 1.0);
+        let pivot = if over > 0.0 { 0.0 } else { edge_extent };
+        let amp = stretch_max.clamp(0.0, 0.05);
+        (pivot, 1.0 + amp * frac)
+    }
+
+    /// 根据当前两轴越界量 `over` 刷新 `self.stretch`（拖拽与回弹共用同一入口）。
+    fn update_stretch_from_overscroll(&mut self, over: Vec2, viewport_size: Vec2) {
+        if !self.config.micro_stretch_enabled {
+            self.stretch = CanvasStretchTransform::IDENTITY;
+            return;
+        }
+        let (px, sx) = Self::compute_axis_stretch(
+            over.x,
+            viewport_size.x,
+            self.stretch.pivot.x,
+            self.config.max_overscroll_px,
+            self.config.micro_stretch_max,
+        );
+        let (py, sy) = Self::compute_axis_stretch(
+            over.y,
+            viewport_size.y,
+            self.stretch.pivot.y,
+            self.config.max_overscroll_px,
+            self.config.micro_stretch_max,
+        );
+        self.stretch = CanvasStretchTransform {
+            pivot: Vec2::new(px, py),
+            scale: Vec2::new(sx, sy),
+        };
+    }
+
+    fn update_render_pan_and_stretch(&mut self, viewport_size: Vec2, bounds: Option<(Vec2, Vec2)>) {
         if let Some((min_b, max_b)) = bounds {
             self.render_pan = Vec2::new(
                 Self::map_asymptotic_axis(
                     self.raw_pan.x,
                     min_b.x,
                     max_b.x,
-                    self.config.rubber_band_stiffness_px,
+                    self.config.rubber_band_coeff,
                     self.config.max_overscroll_px,
                 ),
                 Self::map_asymptotic_axis(
                     self.raw_pan.y,
                     min_b.y,
                     max_b.y,
-                    self.config.rubber_band_stiffness_px,
+                    self.config.rubber_band_coeff,
                     self.config.max_overscroll_px,
                 ),
             );
             let over = self.render_pan - clamp_pan(self.render_pan, Some((min_b, max_b)));
-            if self.config.micro_stretch_enabled && over.length() > CAMERA_BOUNCE_STOP_PX {
-                let axis_scale = |o: f32, edge: f32| -> (f32, f32) {
-                    if o.abs() <= CAMERA_BOUNCE_STOP_PX {
-                        return (0.0, 1.0);
-                    }
-                    let frac = (o.abs() / self.config.max_overscroll_px.max(1.0)).clamp(0.0, 1.0);
-                    let pivot = if o > 0.0 { 0.0 } else { edge };
-                    (pivot, 1.0 + self.config.micro_stretch_max.clamp(0.0, 0.05) * frac)
-                };
-                let (px, sx) = axis_scale(over.x, viewport_size.x);
-                let (py, sy) = axis_scale(over.y, viewport_size.y);
-                self.stretch = CanvasStretchTransform {
-                    pivot: Vec2::new(px, py),
-                    scale: Vec2::new(sx, sy),
-                };
-            } else {
-                self.stretch = CanvasStretchTransform::IDENTITY;
-            }
+            self.last_overscroll = over;
+            self.update_stretch_from_overscroll(over, viewport_size);
         } else {
             self.render_pan = self.raw_pan;
+            self.last_overscroll = Vec2::ZERO;
             self.stretch = CanvasStretchTransform::IDENTITY;
         }
     }
 
-    /// Starts an interactive pan drag gesture.
+    /// 开始交互式平移拖拽手势。
     pub fn begin_pan_drag(&mut self) {
         self.gesture_active = true;
         self.os_momentum_active = false;
         self.pan_velocity = Vec2::ZERO;
+        self.raw_pan = self.render_pan;
     }
 
-    /// Applies an interactive pan delta (screen logical px) while tracking instantaneous velocity.
+    /// 应用交互式平移增量（逻辑像素）：
+    /// - 界内轴严格 1:1 逻辑像素跟手（零 lerp），且直接归零该轴 `pan_velocity`；
+    /// - 仅在越界轴上跟踪渲染速度供松手回弹平滑衔接。
     pub fn apply_pan_drag(
         &mut self,
         delta_px: Vec2,
@@ -326,20 +387,49 @@ impl GraphCamera {
         self.raw_pan += delta_px;
         let prev_render = self.render_pan;
         self.update_render_pan_and_stretch(viewport_size, bounds);
+        let overscrolled_x = self.last_overscroll.x.abs() > 1.0e-4;
+        let overscrolled_y = self.last_overscroll.y.abs() > 1.0e-4;
         if dt > 1.0e-4 {
             let inst_vel = (self.render_pan - prev_render) / dt;
-            // Exponential smoothing for clean release velocity inheritance.
-            self.pan_velocity = self.pan_velocity * 0.65 + inst_vel * 0.35;
+            // 仅越界轴平滑累计释放初速；界内轴严格清零，杜绝松手后携带旧速度漂移。
+            self.pan_velocity.x = if overscrolled_x {
+                self.pan_velocity.x * 0.65 + inst_vel.x * 0.35
+            } else {
+                0.0
+            };
+            self.pan_velocity.y = if overscrolled_y {
+                self.pan_velocity.y * 0.65 + inst_vel.y * 0.35
+            } else {
+                0.0
+            };
+        } else {
+            if !overscrolled_x {
+                self.pan_velocity.x = 0.0;
+            }
+            if !overscrolled_y {
+                self.pan_velocity.y = 0.0;
+            }
         }
     }
 
-    /// Ends an interactive pan drag gesture; spring bounce-back inherits `pan_velocity`.
+    /// 结束交互式平移拖拽手势：
+    /// 界内松手直接清零 `pan_velocity`（严禁带着旧速度跑弹簧）；仅越界轴保留释放速度进入回弹。
     pub fn end_pan_drag(&mut self) {
         self.gesture_active = false;
         self.raw_pan = self.render_pan;
+        if self.last_overscroll.x.abs() <= 1.0e-4 {
+            self.pan_velocity.x = 0.0;
+        }
+        if self.last_overscroll.y.abs() <= 1.0e-4 {
+            self.pan_velocity.y = 0.0;
+        }
+        if self.last_overscroll.length_squared() <= 1.0e-8 {
+            self.pan_velocity = Vec2::ZERO;
+            self.stretch = CanvasStretchTransform::IDENTITY;
+        }
     }
 
-    /// Handles trackpad / mouse-wheel scroll deltas with explicit macOS `ScrollPhase` support.
+    /// 处理触控板 / 鼠标滚轮平移增量，区分 `Began` / `Changed` / `Ended` / `Momentum` / `Discrete`。
     pub fn handle_scroll(
         &mut self,
         delta_px: Vec2,
@@ -353,6 +443,7 @@ impl GraphCamera {
                 self.gesture_active = true;
                 self.os_momentum_active = false;
                 self.raw_pan = self.render_pan;
+                self.pan_velocity = Vec2::ZERO;
             }
             ScrollPhase::Changed => {
                 self.gesture_active = true;
@@ -363,11 +454,20 @@ impl GraphCamera {
                 self.gesture_active = false;
                 self.os_momentum_active = false;
                 self.raw_pan = self.render_pan;
+                if self.last_overscroll.x.abs() <= 1.0e-4 {
+                    self.pan_velocity.x = 0.0;
+                }
+                if self.last_overscroll.y.abs() <= 1.0e-4 {
+                    self.pan_velocity.y = 0.0;
+                }
+                if self.last_overscroll.length_squared() <= 1.0e-8 {
+                    self.stretch = CanvasStretchTransform::IDENTITY;
+                }
             }
             ScrollPhase::Momentum => {
                 self.gesture_active = false;
                 self.os_momentum_active = true;
-                // Damp momentum aggressively if already overscrolled so spring wins smoothly.
+                // 若已越界则强阻尼系统惯性，把控制权平稳交给边界临界阻尼弹簧。
                 let overscrolled = bounds.is_some_and(|b| {
                     let c = clamp_pan(self.render_pan, Some(b));
                     (self.render_pan - c).length() > 1.0
@@ -377,15 +477,30 @@ impl GraphCamera {
                 let prev = self.render_pan;
                 self.update_render_pan_and_stretch(viewport_size, bounds);
                 if dt > 1.0e-4 {
-                    self.pan_velocity = (self.render_pan - prev) / dt;
+                    let inst_vel = (self.render_pan - prev) / dt;
+                    // 仅越界轴继承惯性速度，界内轴由 OS 自身减速曲线主导且保持 pan_velocity=0。
+                    self.pan_velocity = Vec2::new(
+                        if self.last_overscroll.x.abs() > 1.0e-4 {
+                            inst_vel.x
+                        } else {
+                            0.0
+                        },
+                        if self.last_overscroll.y.abs() > 1.0e-4 {
+                            inst_vel.y
+                        } else {
+                            0.0
+                        },
+                    );
                 }
             }
             ScrollPhase::Discrete => {
+                // 离散滚动（无 Started 阶段的默认分支）：即刻 1:1 跟进，不注入惯性速度尾巴。
                 self.gesture_active = false;
                 self.os_momentum_active = false;
                 self.raw_pan += delta_px;
                 self.update_render_pan_and_stretch(viewport_size, bounds);
                 self.raw_pan = self.render_pan;
+                self.pan_velocity = Vec2::ZERO;
             }
         }
     }
@@ -451,9 +566,10 @@ impl GraphCamera {
         -applied_px / self.zoom.max(1.0e-4)
     }
 
-    /// Steps critically damped spring bounce-back when released outside legal bounds.
-    /// Returns `true` if still animating (caller should request another frame);
-    /// returns `false` once `< 0.5px` and `< 2.0px/s`, snapping cleanly to target and stopping redraws.
+    /// 推进边缘越界回弹（解析解临界阻尼弹簧，`dampingRatio = 1.0`，`omega ∈ [16.0, 20.0]`）：
+    /// - 未越界轴直接锁定目标并清零速度与微拉伸，绝不携带旧速度产生界内漂移；
+    /// - 越界轴收敛至 `< 0.5px` 且 `< 2.0px/s` 或触达边界（防跨 0 过冲翻边）时归零停帧；
+    /// - 返回 `true` 表示仍在回弹中；返回 `false` 表示已完全静止。
     pub fn step_bounce_back(
         &mut self,
         dt: f32,
@@ -464,72 +580,104 @@ impl GraphCamera {
             return false;
         }
         let Some((min_b, max_b)) = bounds else {
+            self.pan_velocity = Vec2::ZERO;
+            self.os_momentum_active = false;
+            self.last_overscroll = Vec2::ZERO;
             self.stretch = CanvasStretchTransform::IDENTITY;
             return false;
         };
+
         let target = clamp_pan(self.render_pan, Some((min_b, max_b)));
-        let over = self.render_pan - target;
-        if over.length() <= CAMERA_BOUNCE_STOP_PX && self.pan_velocity.length() <= CAMERA_BOUNCE_STOP_VEL {
-            self.render_pan = target;
-            self.raw_pan = target;
-            self.pan_velocity = Vec2::ZERO;
+        let over_before = self.render_pan - target;
+        let x_overscrolled = over_before.x.abs() > 1.0e-4;
+        let y_overscrolled = over_before.y.abs() > 1.0e-4;
+
+        // 未越界轴直接锁定目标并归零速度，避免携带旧速度触发伪弹簧漂移。
+        if !x_overscrolled {
+            self.render_pan.x = target.x;
+            self.raw_pan.x = target.x;
+            self.pan_velocity.x = 0.0;
+        }
+        if !y_overscrolled {
+            self.render_pan.y = target.y;
+            self.raw_pan.y = target.y;
+            self.pan_velocity.y = 0.0;
+        }
+        if !x_overscrolled && !y_overscrolled {
             self.os_momentum_active = false;
+            self.last_overscroll = Vec2::ZERO;
             self.stretch = CanvasStretchTransform::IDENTITY;
             return false;
         }
+
         let dt = dt.clamp(0.0, 0.05);
         if dt <= 0.0 {
+            self.last_overscroll = over_before;
+            self.update_stretch_from_overscroll(over_before, viewport_size);
             return true;
         }
 
-        let omega = self.config.bounce_spring_omega.clamp(4.0, 40.0);
-        let moved_x = step_critically_damped_axis_with_thresholds(
+        let omega = self
+            .config
+            .bounce_spring_omega
+            .clamp(BOUNCE_SPRING_OMEGA_MIN, BOUNCE_SPRING_OMEGA_MAX);
+
+        let step_axis = |pos: &mut f32, vel: &mut f32, axis_target: f32, over0: f32| -> bool {
+            if over0.abs() <= 1.0e-4 {
+                *pos = axis_target;
+                *vel = 0.0;
+                return false;
+            }
+            let moved = step_critically_damped_axis_with_thresholds(
+                pos,
+                vel,
+                axis_target,
+                omega,
+                CAMERA_BOUNCE_STOP_PX,
+                CAMERA_BOUNCE_STOP_VEL,
+                dt,
+            );
+            let next_over = *pos - axis_target;
+            // 禁止跨 0 过冲进入反向侧，既消除越界反向回弹又杜绝 stretch.pivot 瞬时翻边。
+            if next_over * over0 <= 0.0
+                || (next_over.abs() <= CAMERA_BOUNCE_STOP_PX && vel.abs() <= CAMERA_BOUNCE_STOP_VEL)
+            {
+                *pos = axis_target;
+                *vel = 0.0;
+                return false;
+            }
+            moved
+        };
+
+        let active_x = step_axis(
             &mut self.render_pan.x,
             &mut self.pan_velocity.x,
             target.x,
-            omega,
-            CAMERA_BOUNCE_STOP_PX,
-            CAMERA_BOUNCE_STOP_VEL,
-            dt,
+            over_before.x,
         );
-        let moved_y = step_critically_damped_axis_with_thresholds(
+        let active_y = step_axis(
             &mut self.render_pan.y,
             &mut self.pan_velocity.y,
             target.y,
-            omega,
-            CAMERA_BOUNCE_STOP_PX,
-            CAMERA_BOUNCE_STOP_VEL,
-            dt,
+            over_before.y,
         );
         self.raw_pan = self.render_pan;
 
-        let remaining = (self.render_pan - target).length();
-        let speed = self.pan_velocity.length();
-        if remaining <= CAMERA_BOUNCE_STOP_PX && speed <= CAMERA_BOUNCE_STOP_VEL {
+        let cur_over = self.render_pan - target;
+        self.last_overscroll = cur_over;
+        if !active_x && !active_y {
             self.render_pan = target;
             self.raw_pan = target;
             self.pan_velocity = Vec2::ZERO;
             self.os_momentum_active = false;
+            self.last_overscroll = Vec2::ZERO;
             self.stretch = CanvasStretchTransform::IDENTITY;
             return false;
         }
 
-        if self.config.micro_stretch_enabled {
-            let cur_over = self.render_pan - target;
-            let frac_x = (cur_over.x.abs() / self.config.max_overscroll_px.max(1.0)).clamp(0.0, 1.0);
-            let frac_y = (cur_over.y.abs() / self.config.max_overscroll_px.max(1.0)).clamp(0.0, 1.0);
-            self.stretch = CanvasStretchTransform {
-                pivot: Vec2::new(
-                    if cur_over.x > 0.0 { 0.0 } else { viewport_size.x },
-                    if cur_over.y > 0.0 { 0.0 } else { viewport_size.y },
-                ),
-                scale: Vec2::new(
-                    1.0 + CAMERA_MICRO_STRETCH_MAX * frac_x,
-                    1.0 + CAMERA_MICRO_STRETCH_MAX * frac_y,
-                ),
-            };
-        }
-        moved_x || moved_y
+        // 与拖拽共用同一 `self.config.micro_stretch_max` 及连续 pivot 保护逻辑。
+        self.update_stretch_from_overscroll(cur_over, viewport_size);
+        true
     }
 
     /// Exports the current camera state as a 48B GPU [`GraphCameraUniform`].
@@ -542,7 +690,12 @@ impl GraphCamera {
                 dpr.max(1.0),
                 self.zoom.max(1.0e-4),
             ],
-            pan_origin: [origin.x, origin.y, self.stretch.pivot.x, self.stretch.pivot.y],
+            pan_origin: [
+                origin.x,
+                origin.y,
+                self.stretch.pivot.x,
+                self.stretch.pivot.y,
+            ],
             stretch_flags: [self.stretch.scale.x, self.stretch.scale.y, 0.0, 0.0],
         }
     }
@@ -561,9 +714,13 @@ mod tests {
 
         cam.begin_pan_drag();
         cam.apply_pan_drag(Vec2::new(1200.0, 0.0), 1.0 / 60.0, vp, bounds);
-        assert!(cam.raw_pan.x > cam.render_pan.x, "render_pan must be damped");
         assert!(
-            cam.stretch.scale.x > 1.0 && cam.stretch.scale.x <= 1.0 + CAMERA_MICRO_STRETCH_MAX + 1e-5,
+            cam.raw_pan.x > cam.render_pan.x,
+            "render_pan must be damped"
+        );
+        assert!(
+            cam.stretch.scale.x > 1.0
+                && cam.stretch.scale.x <= 1.0 + CAMERA_MICRO_STRETCH_MAX + 1e-5,
             "micro-stretch must stay within ±1-2% range, got {}",
             cam.stretch.scale.x
         );
@@ -587,7 +744,10 @@ mod tests {
             steps += 1;
         }
         assert!(!active, "bounce-back must converge and stop redrawing");
-        assert!(steps < 120, "should settle promptly within ~2s, took {steps} frames");
+        assert!(
+            steps < 120,
+            "should settle promptly within ~2s, took {steps} frames"
+        );
         assert_eq!(cam.pan_velocity, Vec2::ZERO);
         assert!(cam.stretch.is_identity());
     }
@@ -599,7 +759,175 @@ mod tests {
         let center_delta = cam.step_edge_auto_pan(Vec2::new(500.0, 300.0), vp, 1.0 / 60.0, None);
         assert_eq!(center_delta, Vec2::ZERO);
 
-        let right_edge_delta = cam.step_edge_auto_pan(Vec2::new(990.0, 300.0), vp, 1.0 / 60.0, None);
-        assert!(right_edge_delta.x > 0.0, "dragging near right edge pans world right");
+        let right_edge_delta =
+            cam.step_edge_auto_pan(Vec2::new(990.0, 300.0), vp, 1.0 / 60.0, None);
+        assert!(
+            right_edge_delta.x > 0.0,
+            "dragging near right edge pans world right"
+        );
+    }
+
+    #[test]
+    fn rubber_band_boundary_slope_is_strictly_between_zero_and_one() {
+        // 校验 iOS 双曲公式在任意 max_overscroll_px 下，边界处初始斜率严格等于 c ∈ (0, 1)，绝不 > 1。
+        let min_b = -200.0_f32;
+        let max_b = 200.0_f32;
+        let eps = 1.0e-3_f32;
+        for &d in &[40.0_f32, 96.0, 140.0, 260.0] {
+            let c = CAMERA_RUBBER_BAND_COEFF;
+            // 界内严格 1:1
+            assert_eq!(
+                GraphCamera::map_asymptotic_axis(0.0, min_b, max_b, c, d),
+                0.0
+            );
+            assert_eq!(
+                GraphCamera::map_asymptotic_axis(199.5, min_b, max_b, c, d),
+                199.5
+            );
+            // 正向越界边界初始斜率
+            let y_hi = GraphCamera::map_asymptotic_axis(max_b + eps, min_b, max_b, c, d);
+            let slope_hi = (y_hi - max_b) / eps;
+            assert!(
+                (slope_hi - c).abs() < 1.0e-3 && slope_hi > 0.0 && slope_hi < 1.0,
+                "正向边界斜率必须等于 c={c} 且严格 ∈ (0,1)，实得 {slope_hi} (d={d})"
+            );
+            // 负向越界边界初始斜率
+            let y_lo = GraphCamera::map_asymptotic_axis(min_b - eps, min_b, max_b, c, d);
+            let slope_lo = (min_b - y_lo) / eps;
+            assert!(
+                (slope_lo - c).abs() < 1.0e-3 && slope_lo > 0.0 && slope_lo < 1.0,
+                "负向边界斜率必须等于 c={c} 且严格 ∈ (0,1)，实得 {slope_lo} (d={d})"
+            );
+            // 全程单调且不超过渐近上限 d，局部切线斜率严格递减且 < 1
+            let mut prev = max_b;
+            for step in 1..=200 {
+                let raw = max_b + step as f32 * 5.0;
+                let cur = GraphCamera::map_asymptotic_axis(raw, min_b, max_b, c, d);
+                let secant = (cur - prev) / 5.0;
+                assert!(
+                    secant > 0.0 && secant < 1.0,
+                    "越界区间局部斜率严禁 >= 1，实得 {secant}"
+                );
+                assert!(cur - max_b < d, "越界渲染偏移必须严格小于渐近上限 d={d}");
+                prev = cur;
+            }
+        }
+    }
+
+    #[test]
+    fn in_bounds_mouse_drag_is_one_to_one_with_zero_drift_on_release() {
+        let mut cam = GraphCamera::default();
+        let vp = Vec2::new(1000.0, 600.0);
+        // 大内容包围盒，确保 (0,0) 附近有宽裕合法拖动范围
+        let content = Rect::from_min_max(Vec2::new(-500.0, -500.0), Vec2::new(2000.0, 1500.0));
+        let bounds = cam.compute_pan_bounds(vp, Some(content));
+
+        cam.begin_pan_drag();
+        let total_delta = Vec2::new(42.5, -27.25);
+        cam.apply_pan_drag(Vec2::new(20.0, -10.0), 1.0 / 60.0, vp, bounds);
+        cam.apply_pan_drag(Vec2::new(22.5, -17.25), 1.0 / 60.0, vp, bounds);
+        assert_eq!(cam.raw_pan, total_delta, "界内 raw_pan 必须严格 1:1 累加");
+        assert_eq!(
+            cam.render_pan, total_delta,
+            "界内 render_pan 必须与鼠标位移严格 1:1，零 lerp"
+        );
+        assert_eq!(cam.pan_velocity, Vec2::ZERO, "界内拖动不得残余越界速度");
+        assert!(cam.stretch.is_identity(), "界内拖动微拉伸必须保持恒等");
+
+        // 界内松手：清零速度，且多帧 step_bounce_back 零漂移、不重绘
+        cam.end_pan_drag();
+        assert_eq!(cam.pan_velocity, Vec2::ZERO);
+        for _ in 0..30 {
+            let animating = cam.step_bounce_back(1.0 / 60.0, vp, bounds);
+            assert!(!animating, "界内松手绝不能触发弹簧动画");
+            assert_eq!(cam.render_pan, total_delta, "界内松手后必须零漂移");
+            assert_eq!(cam.pan_velocity, Vec2::ZERO);
+        }
+
+        // 即使外部注入残留旧速度，只要当前处于合法包围盒内，step_bounce_back 仍必须锁死零漂移
+        cam.pan_velocity = Vec2::new(800.0, -600.0);
+        assert!(!cam.step_bounce_back(1.0 / 60.0, vp, bounds));
+        assert_eq!(cam.render_pan, total_delta);
+        assert_eq!(cam.pan_velocity, Vec2::ZERO);
+    }
+
+    #[test]
+    fn single_axis_overscroll_locks_other_axis_shares_stretch_max_and_no_pivot_flip() {
+        let mut cfg = GraphCameraConfig::default();
+        cfg.micro_stretch_max = 0.032; // 自定义幅度，检验拖拽与回弹共用 config.micro_stretch_max
+        let mut cam = GraphCamera::new(cfg);
+        let vp = Vec2::new(1000.0, 600.0);
+        let content = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(1600.0, 1200.0));
+        let bounds = cam.compute_pan_bounds(vp, Some(content)).unwrap();
+
+        // 仅在 X 轴拉过上界，Y 轴保持在合法范围内
+        let y_in_bounds = (bounds.0.y + bounds.1.y) * 0.5;
+        cam.raw_pan = Vec2::new(bounds.1.x, y_in_bounds);
+        cam.render_pan = cam.raw_pan;
+        cam.begin_pan_drag();
+        cam.apply_pan_drag(Vec2::new(400.0, 15.0), 1.0 / 60.0, vp, Some(bounds));
+        let y_expected = y_in_bounds + 15.0;
+        assert_eq!(cam.render_pan.y, y_expected, "未越界 Y 轴必须 1:1 跟手");
+        assert_eq!(cam.pan_velocity.y, 0.0, "未越界 Y 轴速度必须归零");
+        assert!((cam.stretch.scale.y - 1.0).abs() < 1.0e-6);
+        // X 轴幅度应反映自定义 0.032（大于默认 0.018）
+        assert!(
+            cam.stretch.scale.x > 1.0 + CAMERA_MICRO_STRETCH_MAX,
+            "拖拽应使用 config.micro_stretch_max=0.032，实得 {}",
+            cam.stretch.scale.x
+        );
+        assert_eq!(cam.stretch.pivot.x, 0.0);
+
+        cam.end_pan_drag();
+        // 人为给未越界 Y 轴注入速度，验证 step_bounce_back 直接锁死 Y 并清零
+        cam.pan_velocity.y = -500.0;
+        // 给 X 轴施加较大回拉速度以验证不会跨 0 反向翻边
+        cam.pan_velocity.x = -2400.0;
+
+        let mut prev_scale_x = cam.stretch.scale.x;
+        let mut active = true;
+        let mut steps = 0;
+        while active && steps < 180 {
+            active = cam.step_bounce_back(1.0 / 60.0, vp, Some(bounds));
+            assert_eq!(cam.render_pan.y, y_expected, "未越界 Y 轴回弹期间严禁漂移");
+            assert_eq!(cam.pan_velocity.y, 0.0);
+            assert!((cam.stretch.scale.y - 1.0).abs() < 1.0e-6);
+            // X 轴 pivot 绝不能在正向越界回弹过程中翻边至 vp.x
+            assert_eq!(
+                cam.stretch.pivot.x, 0.0,
+                "正向越界回弹期间 X 轴 pivot 禁止跨 0 翻边"
+            );
+            assert!(
+                cam.stretch.scale.x <= prev_scale_x + 1.0e-4,
+                "回弹与拖拽共用 micro_stretch_max，拉伸不得突增"
+            );
+            prev_scale_x = cam.stretch.scale.x;
+            steps += 1;
+        }
+        assert!(!active);
+        assert_eq!(cam.render_pan.x, bounds.1.x);
+        assert_eq!(cam.render_pan.y, y_expected);
+        assert!(cam.stretch.is_identity());
+    }
+
+    #[test]
+    fn discrete_scroll_in_bounds_produces_zero_velocity_and_zero_drift() {
+        let mut cam = GraphCamera::default();
+        let vp = Vec2::new(1000.0, 600.0);
+        let content = Rect::from_min_max(Vec2::new(-400.0, -400.0), Vec2::new(1600.0, 1200.0));
+        let bounds = cam.compute_pan_bounds(vp, Some(content));
+
+        cam.handle_scroll(
+            Vec2::new(-32.0, 18.0),
+            ScrollPhase::Discrete,
+            1.0 / 60.0,
+            vp,
+            bounds,
+        );
+        assert_eq!(cam.render_pan, Vec2::new(-32.0, 18.0));
+        assert_eq!(cam.pan_velocity, Vec2::ZERO);
+        assert!(!cam.os_momentum_active);
+        assert!(!cam.step_bounce_back(1.0 / 60.0, vp, bounds));
+        assert_eq!(cam.render_pan, Vec2::new(-32.0, 18.0));
     }
 }

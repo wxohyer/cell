@@ -24,13 +24,12 @@ use eui_components::{SideBarHost, Workbench, WorkbenchRegion, WorkbenchView, Wor
 use eui_winit::{EuiApplication, FrameOutput, FramePolicy, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
     ConnectDecision, GraphCamera, GraphCommand, GraphFrameTelemetry, GraphHostDelegate,
-    GraphViewModel, GridPattern,
-    GridStyleTokens, InteractionTokens, NodeBatchParams, NodeHeaderStyle, NodeKey, NodeLayoutCache,
-    NodePinGpuBatch, NodePinInteractionState, NodeStyleTokens, NullSlotWidgetBuilder,
-    PerfToggleConfig, PinFieldCandidate, PinFieldFeedback, PinFieldOutcome, PinKey, RerouteKey,
-    ScrollPhase, StudioPreset, TabletWireInteraction, TextProjectParams, WireGeometryCache,
-    WireKey, WireQualityConfig, WireStyleTokens, WireSyncParams, ZoomDecoupledTextCache,
-    ZoomTextConfig, ZoomTextTrackMode,
+    GraphViewModel, GridPattern, GridStyleTokens, InteractionTokens, NodeBatchParams,
+    NodeHeaderStyle, NodeKey, NodeLayoutCache, NodePinGpuBatch, NodePinInteractionState,
+    NodeStyleTokens, NullSlotWidgetBuilder, PerfToggleConfig, PinFieldCandidate, PinFieldFeedback,
+    PinFieldOutcome, PinKey, RerouteKey, ScrollPhase, StudioPreset, TabletWireInteraction,
+    TextProjectParams, WireGeometryCache, WireKey, WireQualityConfig, WireStyleTokens,
+    WireSyncParams, ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
 };
 use input::{
     UiGesture, UiGesturePhase, UiInputCommand, UiInputEventKind, UiInputFrame, UiInputKey,
@@ -72,6 +71,11 @@ struct NodeBatchCacheKey {
     zoom_bits: u32,
     pan_x_bits: u32,
     pan_y_bits: u32,
+    /// 将微拉伸 pivot/scale 纳入批次缓存键，确保拉伸与收敛阶段节点/引脚/文字批次及时更新。
+    stretch_pivot_x_bits: u32,
+    stretch_pivot_y_bits: u32,
+    stretch_scale_x_bits: u32,
+    stretch_scale_y_bits: u32,
     vp_w_bits: u32,
     vp_h_bits: u32,
     dark_theme: bool,
@@ -257,7 +261,10 @@ pub struct GraphStudioApp {
     last_overlay_key: Option<OverlayCacheKey>,
     last_wire_click: Option<(WireKey, Vec2, Instant)>,
     last_pointer_local: Option<Vec2>,
+    /// 是否正处于显式 `UiGesture::Scroll` 手指滑动阶段。
     touchpad_scrolling: bool,
+    /// 是否正处于显式 `UiGesture::ScrollMomentum` 系统惯性阶段（无 Started 默认走 Discrete）。
+    touchpad_momentum: bool,
     pending_pointer_up: bool,
     wire_gpu_needs_full_upload: bool,
     last_exported_json: Option<String>,
@@ -673,6 +680,9 @@ impl GraphStudioApp {
             }
         }
         self.camera.pan_velocity = Vec2::ZERO;
+        self.camera.gesture_active = false;
+        self.camera.os_momentum_active = false;
+        self.camera.stretch = graph_canvas::CanvasStretchTransform::IDENTITY;
         self.wire_cache.notify_zoom_changed(self.camera.zoom);
         self.telemetry_dirty = true;
     }
@@ -1061,7 +1071,7 @@ impl GraphStudioApp {
         self.set_slider_by_xml("sld-grid-lod-span", gs.lod_crossfade_span);
 
         self.set_slider_by_xml("sld-cam-padding", it.camera.content_padding_world);
-        self.set_slider_by_xml("sld-cam-stiffness", it.camera.rubber_band_stiffness_px);
+        self.set_slider_by_xml("sld-cam-stiffness", it.camera.rubber_band_coeff);
         self.set_slider_by_xml("sld-cam-overscroll", it.camera.max_overscroll_px);
         self.set_slider_by_xml("sld-cam-omega", it.camera.bounce_spring_omega);
         self.set_checkbox_by_xml("chk-cam-stretch", it.camera.micro_stretch_enabled);
@@ -1195,14 +1205,14 @@ impl GraphStudioApp {
         vm.insert(
             "test.drag_status".into(),
             UiValue::Text(format!(
-                "左键:{} · ω:{:.1} 刚度:{:.0} · {}",
+                "左键:{} · ω:{:.1} c:{:.2} · {}",
                 if self.left_drag_marquee_mode {
                     "框选"
                 } else {
                     "平移"
                 },
                 self.interaction_tokens.camera.bounce_spring_omega,
-                self.interaction_tokens.camera.rubber_band_stiffness_px,
+                self.interaction_tokens.camera.rubber_band_coeff,
                 self.last_drag_test_note,
             )),
         );
@@ -2092,10 +2102,14 @@ impl GraphStudioApp {
                     if in_canvas {
                         let phase = if self.touchpad_scrolling {
                             ScrollPhase::Changed
-                        } else if self.interaction_tokens.trackpad_momentum_enabled {
+                        } else if self.touchpad_momentum {
+                            if !self.interaction_tokens.trackpad_momentum_enabled {
+                                continue;
+                            }
                             ScrollPhase::Momentum
                         } else {
-                            continue;
+                            // 无 Started 阶段的滚动默认走 Discrete，禁止误判为 Momentum 惯性。
+                            ScrollPhase::Discrete
                         };
                         self.camera
                             .handle_scroll(*delta, phase, dt, vp_size, pan_bounds);
@@ -2105,6 +2119,7 @@ impl GraphStudioApp {
                 UiInputEventKind::Gesture { gesture, phase } => match (gesture, phase) {
                     (UiGesture::Scroll, UiGesturePhase::Started) => {
                         self.touchpad_scrolling = true;
+                        self.touchpad_momentum = false;
                         self.camera.handle_scroll(
                             Vec2::ZERO,
                             ScrollPhase::Began,
@@ -2113,12 +2128,25 @@ impl GraphStudioApp {
                             pan_bounds,
                         );
                     }
-                    (UiGesture::Scroll, UiGesturePhase::Ended | UiGesturePhase::Cancelled)
-                    | (
+                    (UiGesture::Scroll, UiGesturePhase::Ended | UiGesturePhase::Cancelled) => {
+                        self.touchpad_scrolling = false;
+                        self.camera.handle_scroll(
+                            Vec2::ZERO,
+                            ScrollPhase::Ended,
+                            dt,
+                            vp_size,
+                            pan_bounds,
+                        );
+                    }
+                    (UiGesture::ScrollMomentum, UiGesturePhase::Started) => {
+                        self.touchpad_scrolling = false;
+                        self.touchpad_momentum = true;
+                    }
+                    (
                         UiGesture::ScrollMomentum,
                         UiGesturePhase::Ended | UiGesturePhase::Cancelled,
                     ) => {
-                        self.touchpad_scrolling = false;
+                        self.touchpad_momentum = false;
                         self.camera.handle_scroll(
                             Vec2::ZERO,
                             ScrollPhase::Ended,
@@ -2368,14 +2396,22 @@ impl GraphStudioApp {
                         - Vec2::new(140.0, 90.0);
                     match test_cmd {
                         "bounce" => self.trigger_bounce_demo(),
-                        "bounce-left" => self.trigger_bounce_dir(Vec2::new(720.0, 0.0), "向左越界回弹"),
-                        "bounce-right" => self.trigger_bounce_dir(Vec2::new(-720.0, 0.0), "向右越界回弹"),
-                        "bounce-up" => self.trigger_bounce_dir(Vec2::new(0.0, 520.0), "向上越界回弹"),
-                        "bounce-down" => self.trigger_bounce_dir(Vec2::new(0.0, -520.0), "向下越界回弹"),
+                        "bounce-left" => {
+                            self.trigger_bounce_dir(Vec2::new(720.0, 0.0), "向左越界回弹")
+                        }
+                        "bounce-right" => {
+                            self.trigger_bounce_dir(Vec2::new(-720.0, 0.0), "向右越界回弹")
+                        }
+                        "bounce-up" => {
+                            self.trigger_bounce_dir(Vec2::new(0.0, 520.0), "向上越界回弹")
+                        }
+                        "bounce-down" => {
+                            self.trigger_bounce_dir(Vec2::new(0.0, -520.0), "向下越界回弹")
+                        }
                         "cam-preset-soft" => {
-                            self.interaction_tokens.camera.rubber_band_stiffness_px = 52.0;
+                            self.interaction_tokens.camera.rubber_band_coeff = 0.72;
                             self.interaction_tokens.camera.max_overscroll_px = 210.0;
-                            self.interaction_tokens.camera.bounce_spring_omega = 10.0;
+                            self.interaction_tokens.camera.bounce_spring_omega = 16.0;
                             self.last_drag_test_note = "预设: 柔软弹簧".into();
                             self.sync_subsystems_from_tokens();
                             self.sync_all_inspector_controls();
@@ -2387,9 +2423,9 @@ impl GraphStudioApp {
                             self.sync_all_inspector_controls();
                         }
                         "cam-preset-stiff" => {
-                            self.interaction_tokens.camera.rubber_band_stiffness_px = 180.0;
+                            self.interaction_tokens.camera.rubber_band_coeff = 0.35;
                             self.interaction_tokens.camera.max_overscroll_px = 85.0;
-                            self.interaction_tokens.camera.bounce_spring_omega = 26.0;
+                            self.interaction_tokens.camera.bounce_spring_omega = 20.0;
                             self.last_drag_test_note = "预设: 硬朗回弹".into();
                             self.sync_subsystems_from_tokens();
                             self.sync_all_inspector_controls();
@@ -2402,8 +2438,11 @@ impl GraphStudioApp {
                             readout_dirty = true;
                         }
                         "insert-reroute" => {
-                            let preferred = self.graph.wires.iter().find(|w| w.selected).map(|w| w.key);
-                            if let Some((wk, rrk)) = self.graph.insert_reroute_on_wire_midpoint(preferred) {
+                            let preferred =
+                                self.graph.wires.iter().find(|w| w.selected).map(|w| w.key);
+                            if let Some((wk, rrk)) =
+                                self.graph.insert_reroute_on_wire_midpoint(preferred)
+                            {
                                 self.selected_reroute = Some((wk, rrk));
                                 self.interaction_rev = self.interaction_rev.wrapping_add(1);
                             }
@@ -2437,7 +2476,8 @@ impl GraphStudioApp {
                             self.sync_all_inspector_controls();
                         }
                         "pin-preset-default" => {
-                            self.interaction_tokens.pin_field = graph_canvas::PinFieldConfig::default();
+                            self.interaction_tokens.pin_field =
+                                graph_canvas::PinFieldConfig::default();
                             self.sync_subsystems_from_tokens();
                             self.sync_all_inspector_controls();
                         }
@@ -2446,7 +2486,8 @@ impl GraphStudioApp {
                             readout_dirty = true;
                         }
                         "spawn-multi-size-cluster" => {
-                            self.graph.spawn_multi_size_cluster(spawn_center - Vec2::new(140.0, 40.0));
+                            self.graph
+                                .spawn_multi_size_cluster(spawn_center - Vec2::new(140.0, 40.0));
                             readout_dirty = true;
                         }
                         "toggle-marquee-mode" => {
@@ -2771,7 +2812,7 @@ impl GraphStudioApp {
                 } else if match_id("sld-cam-padding") {
                     self.interaction_tokens.camera.content_padding_world = val;
                 } else if match_id("sld-cam-stiffness") {
-                    self.interaction_tokens.camera.rubber_band_stiffness_px = val;
+                    self.interaction_tokens.camera.rubber_band_coeff = val;
                 } else if match_id("sld-cam-overscroll") {
                     self.interaction_tokens.camera.max_overscroll_px = val;
                 } else if match_id("sld-cam-omega") {
@@ -3288,6 +3329,7 @@ impl EuiApplication for GraphStudioApp {
             last_wire_click: None,
             last_pointer_local: None,
             touchpad_scrolling: false,
+            touchpad_momentum: false,
             pending_pointer_up: false,
             wire_gpu_needs_full_upload: true,
             last_exported_json: None,
@@ -3440,12 +3482,16 @@ impl EuiApplication for GraphStudioApp {
             Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
         };
 
-        // 2. 仅当图/相机/交互/样式变化时重建 96B 节点与 32B 引脚 GPU 批次。
+        // 2. 仅当图/相机/微拉伸/交互/样式变化时重建 96B 节点与 32B 引脚 GPU 批次。
         let batch_key = NodeBatchCacheKey {
             graph_revision: rev,
             zoom_bits: self.camera.zoom.to_bits(),
             pan_x_bits: self.camera.render_pan.x.to_bits(),
             pan_y_bits: self.camera.render_pan.y.to_bits(),
+            stretch_pivot_x_bits: self.camera.stretch.pivot.x.to_bits(),
+            stretch_pivot_y_bits: self.camera.stretch.pivot.y.to_bits(),
+            stretch_scale_x_bits: self.camera.stretch.scale.x.to_bits(),
+            stretch_scale_y_bits: self.camera.stretch.scale.y.to_bits(),
             vp_w_bits: vp_size.x.to_bits(),
             vp_h_bits: vp_size.y.to_bits(),
             dark_theme: self.dark_theme,
@@ -3994,7 +4040,10 @@ mod tests {
         let _ = app.process_frame(f1, size);
         // Contain mode must NOT select the 360x280 large node when marquee only covers 160x160.
         assert!(
-            !app.graph.nodes.iter().any(|n| n.key == large_key && n.selected),
+            !app.graph
+                .nodes
+                .iter()
+                .any(|n| n.key == large_key && n.selected),
             "Contain marquee must not select partially covered large node"
         );
 
@@ -4009,8 +4058,76 @@ mod tests {
         let f2 = app.update(&frame_in2, size);
         let _ = app.process_frame(f2, size);
         assert!(
-            app.graph.nodes.iter().any(|n| n.key == large_key && n.selected),
+            app.graph
+                .nodes
+                .iter()
+                .any(|n| n.key == large_key && n.selected),
             "Intersect marquee must select partially covered large node"
+        );
+    }
+
+    #[test]
+    fn touchpad_scroll_without_started_defaults_to_discrete_and_batch_key_tracks_stretch() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1520.0, 940.0);
+        let f0 = app.update(&UiInputFrame::default(), size);
+        let _ = app.process_frame(f0, size);
+
+        // 1. 将相机放在合法包围盒中心，验证无 Started 阶段的 TouchpadScroll 必须默认走 Discrete
+        //    而非 Momentum，且界内严格 1:1 跟手、零残余速度、零漂移。
+        let vp_size = app.viewport_bounds.size();
+        let (min_b, max_b) = app
+            .camera
+            .compute_pan_bounds(vp_size, app.graph.content_bounds())
+            .expect("WireLab 必须存在合法平移包围盒");
+        let mid_pan = (min_b + max_b) * 0.5;
+        app.camera.raw_pan = mid_pan;
+        app.camera.render_pan = mid_pan;
+        app.camera.pan_velocity = Vec2::ZERO;
+        let step_delta = Vec2::new(
+            ((max_b.x - min_b.x) * 0.25).min(24.0),
+            ((max_b.y - min_b.y) * 0.25).min(16.0),
+        );
+
+        let canvas_center = app.viewport_bounds.min + vp_size * 0.5;
+        let pan_before = app.camera.render_pan;
+        let mut collector = input::UiInputCollector::default();
+        collector.pointer_moved(canvas_center);
+        collector.touchpad_scroll(step_delta);
+        let frame_in = collector.next_frame_with_delta(Some(canvas_center), 1.0 / 60.0);
+        let f1 = app.update(&frame_in, size);
+        let _ = app.process_frame(f1, size);
+
+        assert!(
+            !app.camera.os_momentum_active,
+            "无 Started 阶段的滚动必须走 Discrete，不得标记 os_momentum_active"
+        );
+        assert_eq!(
+            app.camera.pan_velocity,
+            Vec2::ZERO,
+            "Discrete 滚动界内必须零残余速度"
+        );
+        assert_eq!(
+            app.camera.render_pan,
+            pan_before + step_delta,
+            "Discrete 滚动界内必须 1:1 跟手"
+        );
+
+        // 2. 在 render_pan/zoom/rev 完全不变的前提下仅变更 camera.stretch，
+        //    验证 NodeBatchCacheKey 必失效并递增 node_batch_revision。
+        app.camera.gesture_active = true;
+        let f2a = app.update(&UiInputFrame::default(), size);
+        let _ = app.process_frame(f2a, size);
+        let rev_before = app.node_batch_revision;
+        app.camera.stretch = graph_canvas::CanvasStretchTransform {
+            pivot: Vec2::new(0.0, 0.0),
+            scale: Vec2::new(1.015, 1.0),
+        };
+        let f2b = app.update(&UiInputFrame::default(), size);
+        let _ = app.process_frame(f2b, size);
+        assert!(
+            app.node_batch_revision > rev_before,
+            "stretch 变更必须触发 NodeBatchCacheKey 失效并重建节点/引脚批次"
         );
     }
 }

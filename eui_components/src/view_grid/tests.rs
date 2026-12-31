@@ -1065,13 +1065,25 @@ use eui::{OverlayWidget, WidgetSurface};
 
         assert_eq!(grid.style().splitter_size, 1.0);
         assert_eq!(grid.style().tabs.container.border_width, 0.0);
-        assert_eq!(grid.style().tabs.tab_bar_height, 28.0);
-        assert_eq!(grid.style().tabs.tab_min_width, 148.0);
-        assert_eq!(grid.style().tabs.tab_corner_radii, CornerRadii::same(4.0));
+        assert_eq!(grid.style().tabs.tab_bar_height, 34.0);
+        assert_eq!(grid.style().tabs.tab_min_width, 88.0);
+        assert_eq!(
+            grid.style().tabs.tab_corner_radii,
+            CornerRadii::new(8.0, 8.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            grid.style().tabs.appearance,
+            eui::TabBarAppearance::ConnectedFolder
+        );
+        assert_eq!(
+            grid.style().tabs.close_button_visibility,
+            eui::TabCloseButtonVisibility::ActiveOrHover
+        );
         assert_eq!(grid.style().background, light.palette.canvas);
         assert_eq!(grid.style().drop_border, light.palette.accent);
         assert!(grid.model.groups.iter().all(|group| {
             group.tabs.style().bar_background == light.palette.surface
+                && group.tabs.style().active_tab_color == light.palette.canvas
                 && group.tabs.style().active_text_color == light.palette.text
         }));
     }

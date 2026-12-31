@@ -249,7 +249,10 @@ pub use surface::{
     render_decorated_node, render_decorated_surface,
 };
 pub use switch::{Switch, SwitchEvent, SwitchSize, SwitchStyle};
-pub use tab::{TabBarVisibility, TabEvent, TabId, TabPage, TabStyle, TabView};
+pub use tab::{
+    TabBarAppearance, TabBarVisibility, TabCloseButtonVisibility, TabEvent, TabId, TabPage,
+    TabStyle, TabView,
+};
 pub use tag::{Tag, TagStyle, TagTone};
 pub use text::{Text, TextStyle};
 pub use text_input::{

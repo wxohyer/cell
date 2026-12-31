@@ -244,9 +244,13 @@ impl Widget for TabView {
                 .tab_vertical_inset
                 .max(0.0)
                 .min(self.tab_bar_bounds.height() * 0.5);
+            let bottom_inset = match self.style.appearance {
+                TabBarAppearance::Classic => vertical_inset,
+                TabBarAppearance::ConnectedFolder => 0.0,
+            };
             let tab_bounds = Rect::from_min_max(
                 Vec2::new(cursor_x, self.tab_bar_bounds.min.y + vertical_inset),
-                Vec2::new(tab_max_x, self.tab_bar_bounds.max.y - vertical_inset),
+                Vec2::new(tab_max_x, self.tab_bar_bounds.max.y - bottom_inset),
             );
             let mut text_area_min = tab_bounds.min.x + self.style.tab_padding.x;
             let mut text_area_max = tab_bounds.max.x - self.style.tab_padding.x;
@@ -282,8 +286,14 @@ impl Widget for TabView {
             let display_title =
                 ellipsize_tab_title(&page.title, self.style.font_size, available_width);
             let label_size = estimate_text_size(&display_title, self.style.font_size);
+            let text_x = match self.style.appearance {
+                TabBarAppearance::Classic => {
+                    text_area_min + (available_width - label_size.x).max(0.0) * 0.5
+                }
+                TabBarAppearance::ConnectedFolder => text_area_min,
+            };
             let text_origin = Vec2::new(
-                text_area_min + (available_width - label_size.x).max(0.0) * 0.5,
+                text_x,
                 tab_bounds.min.y + (tab_bounds.height() - label_size.y).max(0.0) * 0.5,
             );
             let text_clip = Rect::from_min_max(
@@ -385,162 +395,165 @@ impl Widget for TabView {
 
         if self.tab_bar_visibility == TabBarVisibility::Visible {
             renderer.draw_rect(self.tab_bar_bounds, Some(self.style.bar_background), None);
-        }
-
-        if self.tab_bar_visibility == TabBarVisibility::Visible {
+            if self.style.appearance == TabBarAppearance::ConnectedFolder
+                && self.tab_bar_bounds.height() >= 1.0
+            {
+                // 底部 1px 分隔线（活动页签将在第二遍绘制中以同色底面和外展内凹圆角无缝覆盖其下方）。
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(self.tab_bar_bounds.min.x, self.tab_bar_bounds.max.y - 1.0),
+                        self.tab_bar_bounds.max,
+                    ),
+                    Some(self.style.bar_border_color),
+                    None,
+                );
+            }
             renderer.push_clip(self.tab_bar_bounds);
         }
         let cull_tabs = self.tab_bar_visibility == TabBarVisibility::Visible
             && !renderer.is_recording_widgets();
-        for (index, page) in self.pages.iter().enumerate().take(self.layouts.len()) {
-            let layout = &self.layouts[index];
-            if cull_tabs {
-                if layout.bounds.max.x < self.tab_bar_bounds.min.x {
+        if self.style.appearance == TabBarAppearance::ConnectedFolder {
+            // Pass 1: 绘制非活动页签（悬停柔光底面、相邻非活动页签间的细微竖线、悬停淡入关闭按钮）。
+            for (index, page) in self.pages.iter().enumerate().take(self.layouts.len()) {
+                if self.active == Some(index) {
                     continue;
                 }
-                if layout.bounds.min.x > self.tab_bar_bounds.max.x {
-                    break;
+                let layout = &self.layouts[index];
+                if cull_tabs {
+                    if layout.bounds.max.x < self.tab_bar_bounds.min.x {
+                        continue;
+                    }
+                    if layout.bounds.min.x > self.tab_bar_bounds.max.x {
+                        break;
+                    }
                 }
-            }
-            let mut color = self.style.inactive_tab_color;
-            let mut text_color = self.style.inactive_text_color;
-            if self.active == Some(index) {
-                color = self.style.active_tab_color;
-                text_color = self.style.active_text_color;
-            } else {
-                let hover_t = if self.hovered_tab == Some(index)
-                    || (self.hovered_tab.is_none() && self.last_hovered_tab == Some(index))
-                {
-                    self.hover_motion.hover()
-                } else {
-                    0.0
-                };
-                if hover_t > 0.0 {
-                    color = super::super::visual::lerp_color(
-                        self.style.inactive_tab_color,
-                        self.style.hover_tab_color,
-                        hover_t,
-                    );
-                    text_color = super::super::visual::lerp_color(
+                let hover_t = self.tab_hover_factor(index);
+                let mut text_color = if hover_t > 0.0 {
+                    super::super::visual::lerp_color(
                         self.style.inactive_text_color,
                         self.style.hover_text_color,
                         hover_t,
-                    );
+                    )
+                } else {
+                    self.style.inactive_text_color
+                };
+                if !self.enabled || !page.enabled {
+                    text_color = super::super::visual::multiply_alpha(text_color, 0.45);
                 }
-            }
-
-            if !self.enabled || !page.enabled {
-                text_color = super::super::visual::multiply_alpha(text_color, 0.45);
-            }
-
-            renderer.draw_rounded_rect(
-                layout.bounds,
-                self.style.tab_corner_radii,
-                Some(color),
-                None,
-            );
-
-            if self.focus_visible
-                && self.focused
-                && self.focused_tab == Some(page.id)
-                && page.enabled
-            {
-                renderer.draw_rounded_rect(
-                    Rect::from_min_max(
-                        layout.bounds.min + Vec2::splat(2.),
-                        layout.bounds.max - Vec2::splat(2.),
-                    ),
-                    self.style.tab_corner_radii,
-                    None,
-                    Some(StrokeStyle::new(self.style.active_text_color, 1.5)),
-                );
-            }
-
-            if page.pinned {
-                renderer.draw_rect(
-                    Rect::from_min_max(
+                if hover_t > 0.0 {
+                    let hover_rect = Rect::from_min_max(
                         layout.bounds.min,
-                        Vec2::new(layout.bounds.min.x + 3.0, layout.bounds.max.y),
-                    ),
-                    Some(self.style.pinned_indicator_color),
-                    None,
-                );
-            } else if page.preview {
-                renderer.draw_rect(
-                    Rect::from_min_max(
-                        Vec2::new(layout.bounds.min.x, layout.bounds.max.y - 1.0),
-                        layout.bounds.max,
-                    ),
-                    Some(self.style.preview_indicator_color),
-                    None,
-                );
-            }
-
-            if let (Some(icon), Some(rect)) = (page.icon(), layout.icon_rect)
-                && renderer.is_rect_visible(rect)
-            {
-                renderer.draw_icon(icon, rect, text_color);
-            }
-
-            if layout.text_clip.width() > 0.0 {
-                // 标题保持单行；裁剪同时处理仅部分滚入可见区的页签。
-                renderer.push_clip(layout.text_clip);
-                renderer.draw_text(
-                    layout.text_origin,
-                    &layout.display_title,
-                    text_color,
-                    self.style.font_size,
-                    None,
-                );
-                renderer.pop_clip();
-            }
-
-            if let Some(close_rect) = layout.close_rect {
-                let mut icon_color = self.style.close_icon_color;
-                if self.pressed_close == Some(index) {
-                    icon_color = self.style.close_icon_pressed_color;
-                    renderer.draw_rounded_rect(
-                        close_rect,
-                        CornerRadii::same(self.style.close_corner_radius.max(0.0)),
-                        Some(self.style.close_pressed_background),
+                        Vec2::new(
+                            layout.bounds.max.x,
+                            (self.tab_bar_bounds.max.y - 1.0).max(layout.bounds.min.y),
+                        ),
+                    );
+                    let hover_fill = super::super::visual::lerp_color(
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+                        self.style.hover_tab_color,
+                        hover_t,
+                    );
+                    renderer.draw_rounded_rect_aa(
+                        hover_rect,
+                        self.style.tab_corner_radii,
+                        Some(hover_fill),
                         None,
                     );
-                } else {
-                    let close_hover_t = if self.hovered_close == Some(index)
-                        || (self.hovered_close.is_none() && self.last_hovered_close == Some(index))
-                    {
-                        self.close_hover_motion.hover()
-                    } else {
-                        0.0
-                    };
-                    if close_hover_t > 0.0 {
-                        icon_color = super::super::visual::lerp_color(
-                            self.style.close_icon_color,
-                            self.style.close_icon_hover_color,
-                            close_hover_t,
-                        );
-                        renderer.draw_rounded_rect(
-                            close_rect,
-                            CornerRadii::same(self.style.close_corner_radius.max(0.0)),
-                            Some(super::super::visual::lerp_color(
-                                Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-                                self.style.close_hover_background,
-                                close_hover_t,
-                            )),
-                            None,
-                        );
+                }
+                // 相邻非活动页签且两侧均未悬停时绘制 1px 居中竖向分隔线。
+                if index + 1 < self.pages.len()
+                    && self.active != Some(index + 1)
+                    && self.hovered_tab != Some(index)
+                    && self.hovered_tab != Some(index + 1)
+                {
+                    let div_h = (layout.bounds.height() * 0.46).clamp(10.0, 16.0);
+                    let div_y0 = layout.bounds.min.y + (layout.bounds.height() - div_h) * 0.5;
+                    let div_x = (layout.bounds.max.x - 0.5).round();
+                    renderer.draw_rect(
+                        Rect::from_min_max(
+                            Vec2::new(div_x, div_y0),
+                            Vec2::new(div_x + 1.0, div_y0 + div_h),
+                        ),
+                        Some(self.style.divider_color),
+                        None,
+                    );
+                }
+                let close_alpha = self.close_button_visibility_alpha(index, hover_t);
+                self.render_tab_foreground(renderer, index, page, layout, text_color, close_alpha);
+            }
+            // Pass 2: 顶层绘制活动页签（顶部圆角 + 底部外展内凹圆角 + 连续 1px 轮廓线，覆盖底边线无缝衔接画布）。
+            if let Some(active_index) = self.active
+                && active_index < self.layouts.len()
+                && active_index < self.pages.len()
+            {
+                let page = &self.pages[active_index];
+                let layout = &self.layouts[active_index];
+                let in_view = !cull_tabs
+                    || (layout.bounds.max.x + self.style.active_fillet_radius
+                        >= self.tab_bar_bounds.min.x
+                        && layout.bounds.min.x - self.style.active_fillet_radius
+                            <= self.tab_bar_bounds.max.x);
+                if in_view {
+                    self.render_connected_folder_active_chrome(renderer, layout.bounds);
+                    let mut text_color = self.style.active_text_color;
+                    if !self.enabled || !page.enabled {
+                        text_color = super::super::visual::multiply_alpha(text_color, 0.45);
+                    }
+                    let close_alpha = self.close_button_visibility_alpha(active_index, 0.0);
+                    self.render_tab_foreground(
+                        renderer,
+                        active_index,
+                        page,
+                        layout,
+                        text_color,
+                        close_alpha,
+                    );
+                }
+            }
+        } else {
+            for (index, page) in self.pages.iter().enumerate().take(self.layouts.len()) {
+                let layout = &self.layouts[index];
+                if cull_tabs {
+                    if layout.bounds.max.x < self.tab_bar_bounds.min.x {
+                        continue;
+                    }
+                    if layout.bounds.min.x > self.tab_bar_bounds.max.x {
+                        break;
                     }
                 }
-                let stroke = StrokeStyle::new(icon_color, self.style.close_icon_thickness);
-                let icon_inset = close_rect.width().min(close_rect.height()) * 0.3;
-                let min = close_rect.min + Vec2::splat(icon_inset);
-                let max = close_rect.max - Vec2::splat(icon_inset);
-                renderer.draw_polyline(&[min, max], stroke, false);
-                renderer.draw_polyline(
-                    &[Vec2::new(min.x, max.y), Vec2::new(max.x, min.y)],
-                    stroke,
-                    false,
+                let mut color = self.style.inactive_tab_color;
+                let mut text_color = self.style.inactive_text_color;
+                let hover_t = if self.active == Some(index) {
+                    color = self.style.active_tab_color;
+                    text_color = self.style.active_text_color;
+                    0.0
+                } else {
+                    let t = self.tab_hover_factor(index);
+                    if t > 0.0 {
+                        color = super::super::visual::lerp_color(
+                            self.style.inactive_tab_color,
+                            self.style.hover_tab_color,
+                            t,
+                        );
+                        text_color = super::super::visual::lerp_color(
+                            self.style.inactive_text_color,
+                            self.style.hover_text_color,
+                            t,
+                        );
+                    }
+                    t
+                };
+                if !self.enabled || !page.enabled {
+                    text_color = super::super::visual::multiply_alpha(text_color, 0.45);
+                }
+                renderer.draw_rounded_rect(
+                    layout.bounds,
+                    self.style.tab_corner_radii,
+                    Some(color),
+                    None,
                 );
+                let close_alpha = self.close_button_visibility_alpha(index, hover_t);
+                self.render_tab_foreground(renderer, index, page, layout, text_color, close_alpha);
             }
         }
         if self.tab_bar_visibility == TabBarVisibility::Visible {
@@ -795,4 +808,282 @@ impl crate::widgets::widget::WidgetSurface for TabView {
             && rect_contains(self.tab_bar_bounds(), position)
     }
 }
+
+impl TabView {
+    fn tab_hover_factor(&self, index: usize) -> f32 {
+        if self.hovered_tab == Some(index)
+            || (self.hovered_tab.is_none() && self.last_hovered_tab == Some(index))
+        {
+            self.hover_motion.hover()
+        } else {
+            0.0
+        }
+    }
+
+    fn close_button_visibility_alpha(&self, index: usize, hover_t: f32) -> f32 {
+        match self.style.close_button_visibility {
+            TabCloseButtonVisibility::Always => 1.0,
+            TabCloseButtonVisibility::ActiveOrHover => {
+                if self.active == Some(index)
+                    || self.pressed_close == Some(index)
+                    || self.hovered_close == Some(index)
+                {
+                    1.0
+                } else {
+                    hover_t.clamp(0.0, 1.0)
+                }
+            }
+            TabCloseButtonVisibility::HoverOnly => {
+                if self.pressed_close == Some(index) || self.hovered_close == Some(index) {
+                    1.0
+                } else if self.active == Some(index) {
+                    if self.hovered_tab == Some(index) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                } else {
+                    hover_t.clamp(0.0, 1.0)
+                }
+            }
+        }
+    }
+
+    fn render_connected_folder_active_chrome(&self, renderer: &mut Renderer, bounds: Rect) {
+        let fill = self.style.active_tab_color;
+        renderer.draw_rounded_rect_aa(bounds, self.style.tab_corner_radii, Some(fill), None);
+
+        let r_fillet = self
+            .style
+            .active_fillet_radius
+            .max(0.0)
+            .min(bounds.height() * 0.45);
+        let r_top_l = self
+            .style
+            .tab_corner_radii
+            .top_left
+            .max(0.0)
+            .min(bounds.width() * 0.5)
+            .min(bounds.height() * 0.5);
+        let r_top_r = self
+            .style
+            .tab_corner_radii
+            .top_right
+            .max(0.0)
+            .min(bounds.width() * 0.5)
+            .min(bounds.height() * 0.5);
+
+        const ARC_STEPS: usize = 8;
+        if r_fillet > 0.5 {
+            // Left concave outward fillet: fills the corner between (min.x - r, max.y) and (min.x, max.y - r).
+            let mut left_poly = Vec::with_capacity(ARC_STEPS + 2);
+            left_poly.push(Vec2::new(bounds.min.x, bounds.max.y));
+            let cx_l = bounds.min.x - r_fillet;
+            let cy_l = bounds.max.y - r_fillet;
+            for step in 0..=ARC_STEPS {
+                let t = step as f32 / ARC_STEPS as f32;
+                let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
+                left_poly.push(Vec2::new(
+                    cx_l + r_fillet * angle.cos(),
+                    cy_l + r_fillet * angle.sin(),
+                ));
+            }
+            renderer.draw_polygon_aa(&left_poly, Some(fill), None);
+
+            // Right concave outward fillet: fills the corner between (max.x, max.y - r) and (max.x + r, max.y).
+            let mut right_poly = Vec::with_capacity(ARC_STEPS + 2);
+            right_poly.push(Vec2::new(bounds.max.x, bounds.max.y));
+            let cx_r = bounds.max.x + r_fillet;
+            let cy_r = bounds.max.y - r_fillet;
+            for step in 0..=ARC_STEPS {
+                let t = step as f32 / ARC_STEPS as f32;
+                let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
+                right_poly.push(Vec2::new(
+                    cx_r + r_fillet * angle.cos(),
+                    cy_r + r_fillet * angle.sin(),
+                ));
+            }
+            renderer.draw_polygon_aa(&right_poly, Some(fill), None);
+        }
+
+        // Continuous 1px anti-aliased contour around the active tab silhouette meeting the bar baseline.
+        let border = self.style.active_border_color;
+        if border.a() > 0 {
+            let mut contour = Vec::with_capacity(ARC_STEPS * 4 + 8);
+            let base_y = bounds.max.y - 0.5;
+            if r_fillet > 0.5 {
+                let cx_l = bounds.min.x - r_fillet;
+                let cy_l = base_y - r_fillet;
+                for step in 0..=ARC_STEPS {
+                    let t = step as f32 / ARC_STEPS as f32;
+                    let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
+                    contour.push(Vec2::new(
+                        cx_l + r_fillet * angle.cos(),
+                        cy_l + r_fillet * angle.sin(),
+                    ));
+                }
+            } else {
+                contour.push(Vec2::new(bounds.min.x + 0.5, base_y));
+            }
+            // Top-left rounded corner (pi -> 3*pi/2)
+            let tl_cx = bounds.min.x + 0.5 + r_top_l;
+            let tl_cy = bounds.min.y + 0.5 + r_top_l;
+            for step in 0..=ARC_STEPS {
+                let t = step as f32 / ARC_STEPS as f32;
+                let angle = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
+                contour.push(Vec2::new(
+                    tl_cx + r_top_l * angle.cos(),
+                    tl_cy + r_top_l * angle.sin(),
+                ));
+            }
+            // Top-right rounded corner (3*pi/2 -> 2*pi)
+            let tr_cx = bounds.max.x - 0.5 - r_top_r;
+            let tr_cy = bounds.min.y + 0.5 + r_top_r;
+            for step in 0..=ARC_STEPS {
+                let t = step as f32 / ARC_STEPS as f32;
+                let angle = 1.5 * std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
+                contour.push(Vec2::new(
+                    tr_cx + r_top_r * angle.cos(),
+                    tr_cy + r_top_r * angle.sin(),
+                ));
+            }
+            if r_fillet > 0.5 {
+                let cx_r = bounds.max.x + r_fillet;
+                let cy_r = base_y - r_fillet;
+                for step in 0..=ARC_STEPS {
+                    let t = step as f32 / ARC_STEPS as f32;
+                    let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
+                    contour.push(Vec2::new(
+                        cx_r + r_fillet * angle.cos(),
+                        cy_r + r_fillet * angle.sin(),
+                    ));
+                }
+            } else {
+                contour.push(Vec2::new(bounds.max.x - 0.5, base_y));
+            }
+            renderer.draw_polyline_aa(&contour, StrokeStyle::new(border, 1.0));
+        }
+    }
+
+    fn render_tab_foreground(
+        &self,
+        renderer: &mut Renderer,
+        index: usize,
+        page: &TabPage,
+        layout: &TabLayout,
+        text_color: Color32,
+        close_alpha: f32,
+    ) {
+        if self.focus_visible
+            && self.focused
+            && self.focused_tab == Some(page.id)
+            && page.enabled
+        {
+            renderer.draw_rounded_rect(
+                Rect::from_min_max(
+                    layout.bounds.min + Vec2::splat(2.0),
+                    layout.bounds.max - Vec2::splat(2.0),
+                ),
+                self.style.tab_corner_radii,
+                None,
+                Some(StrokeStyle::new(self.style.active_text_color, 1.5)),
+            );
+        }
+
+        if self.style.appearance == TabBarAppearance::Classic {
+            if page.pinned {
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        layout.bounds.min,
+                        Vec2::new(layout.bounds.min.x + 3.0, layout.bounds.max.y),
+                    ),
+                    Some(self.style.pinned_indicator_color),
+                    None,
+                );
+            } else if page.preview {
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(layout.bounds.min.x, layout.bounds.max.y - 1.0),
+                        layout.bounds.max,
+                    ),
+                    Some(self.style.preview_indicator_color),
+                    None,
+                );
+            }
+        }
+
+        if let (Some(icon), Some(rect)) = (page.icon(), layout.icon_rect)
+            && renderer.is_rect_visible(rect)
+        {
+            renderer.draw_icon(icon, rect, text_color);
+        }
+
+        if layout.text_clip.width() > 0.0 {
+            // 标题保持单行；裁剪同时处理仅部分滚入可见区的页签。
+            renderer.push_clip(layout.text_clip);
+            renderer.draw_text(
+                layout.text_origin,
+                &layout.display_title,
+                text_color,
+                self.style.font_size,
+                None,
+            );
+            renderer.pop_clip();
+        }
+
+        if let Some(close_rect) = layout.close_rect
+            && close_alpha > 0.01
+        {
+            let mut icon_color = self.style.close_icon_color;
+            if self.pressed_close == Some(index) {
+                icon_color = self.style.close_icon_pressed_color;
+                renderer.draw_rounded_rect_aa(
+                    close_rect,
+                    CornerRadii::same(self.style.close_corner_radius.max(0.0)),
+                    Some(super::super::visual::multiply_alpha(
+                        self.style.close_pressed_background,
+                        close_alpha,
+                    )),
+                    None,
+                );
+            } else {
+                let close_hover_t = if self.hovered_close == Some(index)
+                    || (self.hovered_close.is_none() && self.last_hovered_close == Some(index))
+                {
+                    self.close_hover_motion.hover()
+                } else {
+                    0.0
+                };
+                if close_hover_t > 0.0 {
+                    icon_color = super::super::visual::lerp_color(
+                        self.style.close_icon_color,
+                        self.style.close_icon_hover_color,
+                        close_hover_t,
+                    );
+                    renderer.draw_rounded_rect_aa(
+                        close_rect,
+                        CornerRadii::same(self.style.close_corner_radius.max(0.0)),
+                        Some(super::super::visual::multiply_alpha(
+                            super::super::visual::lerp_color(
+                                Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+                                self.style.close_hover_background,
+                                close_hover_t,
+                            ),
+                            close_alpha,
+                        )),
+                        None,
+                    );
+                }
+            }
+            icon_color = super::super::visual::multiply_alpha(icon_color, close_alpha);
+            let stroke = StrokeStyle::new(icon_color, self.style.close_icon_thickness);
+            let icon_inset = close_rect.width().min(close_rect.height()) * 0.30;
+            let min = close_rect.min + Vec2::splat(icon_inset);
+            let max = close_rect.max - Vec2::splat(icon_inset);
+            renderer.draw_polyline_aa(&[min, max], stroke);
+            renderer.draw_polyline_aa(&[Vec2::new(min.x, max.y), Vec2::new(max.x, min.y)], stroke);
+        }
+    }
+}
+
 

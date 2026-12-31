@@ -248,14 +248,43 @@ pub enum TabBarVisibility {
     Hidden,
 }
 
+/// 页签栏整体外观模式。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TabBarAppearance {
+    /// 传统扁平/胶囊页签。
+    #[default]
+    Classic,
+    /// 类 VS Code / 现代浏览器联通文件夹式页签：活动页签底部与内容区无缝融合并带外展内凹圆角，
+    /// 非活动页签间显示细微竖向分隔线（相邻活动或悬停页签时自动隐藏）。
+    ConnectedFolder,
+}
+
+/// 页签关闭按钮（`×`）的显隐策略。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TabCloseButtonVisibility {
+    /// 所有可关闭页签常驻显示关闭按钮。
+    #[default]
+    Always,
+    /// 对齐 VS Code：活动页签常驻显示，非活动页签仅在悬停时淡入显示（布局仍预留宽度避免抖动）。
+    ActiveOrHover,
+    /// 仅当前悬停页签显示关闭按钮。
+    HoverOnly,
+}
+
 /// 选项卡控件的样式配置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TabStyle {
     pub container: ContainerStyle,
+    pub appearance: TabBarAppearance,
+    pub close_button_visibility: TabCloseButtonVisibility,
     pub outer_padding: Vec2,
     pub tab_padding: Vec2,
     pub tab_spacing: f32,
     pub bar_background: Color32,
+    pub bar_border_color: Color32,
+    pub active_border_color: Color32,
+    pub divider_color: Color32,
+    pub active_fillet_radius: f32,
     pub bar_content_gap: f32,
     pub font_size: f32,
     pub tab_min_width: f32,
@@ -304,10 +333,21 @@ impl TabStyle {
         let palette = theme.palette;
         Self {
             container: ContainerStyle::from_theme(theme),
+            appearance: TabBarAppearance::Classic,
+            close_button_visibility: TabCloseButtonVisibility::Always,
             outer_padding: Vec2::splat(12.0),
             tab_padding: Vec2::new(16.0, 8.0),
             tab_spacing: 8.0,
             bar_background: palette.surface,
+            bar_border_color: palette.border,
+            active_border_color: palette.border,
+            divider_color: Color32::from_rgba_unmultiplied(
+                palette.border.r(),
+                palette.border.g(),
+                palette.border.b(),
+                110,
+            ),
+            active_fillet_radius: 6.0,
             bar_content_gap: 8.0,
             font_size: theme.typography.text.font_size,
             tab_min_width: 80.0,

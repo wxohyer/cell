@@ -49,29 +49,49 @@ impl WorkbenchViewGridStyle {
         tabs.container.border_color = None;
         tabs.container.border_width = 0.0;
         tabs.container.corner_radii = CornerRadii::ZERO;
+        tabs.appearance = eui::TabBarAppearance::ConnectedFolder;
+        tabs.close_button_visibility = eui::TabCloseButtonVisibility::ActiveOrHover;
         tabs.outer_padding = Vec2::ZERO;
         tabs.content_padding = Vec2::ZERO;
-        tabs.tab_padding = Vec2::new(9.0, 4.0);
-        tabs.tab_spacing = 2.0;
+        tabs.tab_padding = Vec2::new(12.0, 0.0);
+        tabs.tab_spacing = 0.0;
         tabs.bar_content_gap = 0.0;
-        tabs.font_size = 10.5;
-        tabs.tab_min_width = 148.0;
-        tabs.tab_bar_height = 28.0;
+        tabs.font_size = 12.0;
+        tabs.tab_min_width = 88.0;
+        tabs.tab_bar_height = 34.0;
         tabs.tab_vertical_inset = 3.0;
-        tabs.tab_corner_radii = CornerRadii::same(4.0);
-        tabs.close_button_size = Vec2::new(14.0, 14.0);
-        tabs.close_button_padding = 4.0;
+        tabs.tab_corner_radii = CornerRadii::new(8.0, 8.0, 0.0, 0.0);
+        tabs.active_fillet_radius = 6.0;
+        tabs.close_button_size = Vec2::new(18.0, 18.0);
+        tabs.close_button_padding = 6.0;
         tabs.close_icon_thickness = 1.25;
+        tabs.close_corner_radius = 4.0;
         tabs.bar_background = theme.palette.surface;
-        tabs.active_tab_color = theme.palette.selection_surface();
-        tabs.inactive_tab_color = theme.palette.surface;
-        tabs.hover_tab_color = theme.palette.elevated;
-        tabs.active_text_color = match theme.mode {
-            eui::ThemeMode::Dark => theme.palette.accent,
-            eui::ThemeMode::Light => theme.palette.text,
+        tabs.active_tab_color = theme.palette.canvas;
+        tabs.inactive_tab_color = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        tabs.hover_tab_color = match theme.mode {
+            eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+            eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 12),
         };
+        tabs.active_text_color = theme.palette.text;
         tabs.inactive_text_color = theme.palette.muted;
         tabs.hover_text_color = theme.palette.text;
+        tabs.bar_border_color = theme.palette.border;
+        tabs.active_border_color = theme.palette.border;
+        tabs.divider_color = match theme.mode {
+            eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+            eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 22),
+        };
+        tabs.close_icon_color = theme.palette.muted;
+        tabs.close_icon_hover_color = theme.palette.text;
+        tabs.close_hover_background = match theme.mode {
+            eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+            eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 20),
+        };
+        tabs.close_pressed_background = match theme.mode {
+            eui::ThemeMode::Dark => Color32::from_rgba_unmultiplied(255, 255, 255, 42),
+            eui::ThemeMode::Light => Color32::from_rgba_unmultiplied(0, 0, 0, 32),
+        };
 
         let accent = theme.palette.accent;
         Self {

@@ -1288,7 +1288,10 @@ impl Widget for Typography {
                                 text: None,
                             });
                         }
-                        EditMenuCommand::SelectAll => {}
+                        EditMenuCommand::Undo
+                        | EditMenuCommand::Redo
+                        | EditMenuCommand::Delete
+                        | EditMenuCommand::SelectAll => {}
                     }
                 } else if self.copyable.is_some() && matches!(command, EditMenuCommand::Copy) {
                     let text = self.copyable_text();

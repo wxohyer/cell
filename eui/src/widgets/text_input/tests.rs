@@ -1151,6 +1151,9 @@ mod clipboard_and_context_menu_tests {
             assert!(enabled_of("copy"));
             assert!(enabled_of("paste"));
             assert!(enabled_of("select_all"));
+            assert!(enabled_of("delete"));
+            assert!(!enabled_of("undo"));
+            assert!(!enabled_of("redo"));
         });
 
         // 只读模式：禁止剪切和粘贴，保留复制与全选
@@ -1176,6 +1179,9 @@ mod clipboard_and_context_menu_tests {
             assert!(!enabled_of("cut"));
             assert!(enabled_of("copy"));
             assert!(!enabled_of("paste"));
+            assert!(!enabled_of("delete"));
+            assert!(!enabled_of("undo"));
+            assert!(!enabled_of("redo"));
             assert!(enabled_of("select_all"));
         });
 
@@ -1203,7 +1209,44 @@ mod clipboard_and_context_menu_tests {
             assert!(!enabled_of("cut"));
             assert!(!enabled_of("copy"));
             assert!(enabled_of("paste"));
+            assert!(enabled_of("delete"));
             assert!(enabled_of("select_all"));
+        });
+    }
+
+    #[test]
+    fn context_menu_delete_undo_and_redo_roundtrip_in_runtime() {
+        let mut input = TextInput::new();
+        input.set_text("hello cell");
+        input.select_all();
+        let id = input.id();
+        let mut runtime = UiRuntime::new(UiScene::new(input));
+        runtime.update(scene_size());
+
+        let click_menu = |runtime: &mut UiRuntime, key: &str| {
+            let mut collector = UiInputCollector::default();
+            right_click(&mut collector, Vec2::new(40.0, 16.0));
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+            let pos = menu_item_center(runtime, id, key);
+            let mut collector = UiInputCollector::default();
+            left_click(&mut collector, pos);
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+        };
+
+        click_menu(&mut runtime, "delete");
+        runtime.scene().with_widget(id, |w| {
+            assert_eq!(w.as_any().downcast_ref::<TextInput>().unwrap().text(), "");
+        });
+
+        click_menu(&mut runtime, "undo");
+        runtime.scene().with_widget(id, |w| {
+            let input = w.as_any().downcast_ref::<TextInput>().unwrap();
+            assert_eq!(input.text(), "hello cell");
+        });
+
+        click_menu(&mut runtime, "redo");
+        runtime.scene().with_widget(id, |w| {
+            assert_eq!(w.as_any().downcast_ref::<TextInput>().unwrap().text(), "");
         });
     }
 

@@ -1059,6 +1059,11 @@ impl TextInput {
             !self.model.password && has_selection,
             !self.model.read_only,
             !self.model.text.is_empty(),
+        )
+        .with_history(
+            !self.model.read_only && !self.edit.undo_stack.is_empty(),
+            !self.model.read_only && !self.edit.redo_stack.is_empty(),
+            !self.model.read_only && has_selection,
         );
         self.context_menu.open(
             self.id,

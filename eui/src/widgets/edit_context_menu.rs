@@ -1,4 +1,4 @@
-//! 文本与数值编辑控件共享的内置右键编辑菜单（剪切 / 复制 / 粘贴 / 全选）。
+//! 文本与数值编辑控件共享的内置右键编辑菜单（撤销 / 重做 / 剪切 / 复制 / 粘贴 / 删除 / 全选）。
 
 use math::{Rect, Vec2};
 
@@ -7,9 +7,12 @@ use crate::{ContextMenu, MenuItem, TextEditState, Theme, Widget, WidgetId};
 /// 右键编辑菜单触发的标准编辑命令。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditMenuCommand {
+    Undo,
+    Redo,
     Cut,
     Copy,
     Paste,
+    Delete,
     SelectAll,
 }
 
@@ -17,6 +20,14 @@ impl EditMenuCommand {
     /// 将菜单命令转为 `TextInput` / `InputNumber` / `DatePicker` 共用的 `TextEditState`。
     pub(crate) fn into_text_edit(self) -> TextEditState {
         match self {
+            Self::Undo => TextEditState {
+                undo: true,
+                ..Default::default()
+            },
+            Self::Redo => TextEditState {
+                redo: true,
+                ..Default::default()
+            },
             Self::Cut => TextEditState {
                 cut: true,
                 ..Default::default()
@@ -27,6 +38,10 @@ impl EditMenuCommand {
             },
             Self::Paste => TextEditState {
                 paste_requested: true,
+                ..Default::default()
+            },
+            Self::Delete => TextEditState {
+                delete: 1,
                 ..Default::default()
             },
             Self::SelectAll => TextEditState {
@@ -40,10 +55,15 @@ impl EditMenuCommand {
 /// 描述当前编辑态下各标准编辑命令的可用性与展示形态。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EditMenuCapabilities {
+    pub(crate) can_undo: bool,
+    pub(crate) can_redo: bool,
     pub(crate) can_cut: bool,
     pub(crate) can_copy: bool,
     pub(crate) can_paste: bool,
+    pub(crate) can_delete: bool,
     pub(crate) can_select_all: bool,
+    pub(crate) show_undo_redo: bool,
+    pub(crate) show_delete: bool,
     pub(crate) show_select_all: bool,
     pub(crate) copy_only: bool,
 }
@@ -63,7 +83,18 @@ impl EditMenuCapabilities {
             can_select_all,
             show_select_all: true,
             copy_only: false,
+            ..Self::default()
         }
+    }
+
+    /// 附带撤销、重做与删除项（供拥有局部编辑历史的 `TextInput` 使用）。
+    pub(crate) fn with_history(mut self, can_undo: bool, can_redo: bool, can_delete: bool) -> Self {
+        self.can_undo = can_undo;
+        self.can_redo = can_redo;
+        self.can_delete = can_delete;
+        self.show_undo_redo = true;
+        self.show_delete = true;
+        self
     }
 
     /// 轻量行内编辑菜单：剪切 / 复制 / 粘贴（无独立选区时省略全选）。
@@ -72,9 +103,9 @@ impl EditMenuCapabilities {
             can_cut,
             can_copy,
             can_paste,
-            can_select_all: false,
             show_select_all: false,
             copy_only: false,
+            ..Self::default()
         }
     }
 
@@ -130,12 +161,19 @@ impl EditContextMenu {
         capabilities: EditMenuCapabilities,
     ) {
         #[cfg(target_os = "macos")]
-        let (cut_key, copy_key, paste_key, select_all_key) = ("⌘X", "⌘C", "⌘V", "⌘A");
+        let (undo_key, redo_key, cut_key, copy_key, paste_key, select_all_key) =
+            ("⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⌘A");
         #[cfg(not(target_os = "macos"))]
-        let (cut_key, copy_key, paste_key, select_all_key) =
-            ("Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A");
+        let (undo_key, redo_key, cut_key, copy_key, paste_key, select_all_key) = (
+            "Ctrl+Z",
+            "Ctrl+Shift+Z",
+            "Ctrl+X",
+            "Ctrl+C",
+            "Ctrl+V",
+            "Ctrl+A",
+        );
 
-        let mut items = Vec::with_capacity(5);
+        let mut items = Vec::with_capacity(9);
         if capabilities.copy_only {
             let mut copy = MenuItem::new("复制")
                 .with_key("copy")
@@ -143,6 +181,19 @@ impl EditContextMenu {
             copy.enabled = capabilities.can_copy;
             items.push(copy);
         } else {
+            if capabilities.show_undo_redo {
+                let mut undo = MenuItem::new("撤销")
+                    .with_key("undo")
+                    .with_shortcut(undo_key);
+                undo.enabled = capabilities.can_undo;
+                let mut redo = MenuItem::new("重做")
+                    .with_key("redo")
+                    .with_shortcut(redo_key);
+                redo.enabled = capabilities.can_redo;
+                items.push(undo);
+                items.push(redo);
+                items.push(MenuItem::separator());
+            }
             let mut cut = MenuItem::new("剪切")
                 .with_key("cut")
                 .with_shortcut(cut_key);
@@ -158,6 +209,13 @@ impl EditContextMenu {
             items.push(cut);
             items.push(copy);
             items.push(paste);
+            if capabilities.show_delete {
+                let mut delete = MenuItem::new("删除")
+                    .with_key("delete")
+                    .with_shortcut("Delete");
+                delete.enabled = capabilities.can_delete;
+                items.push(delete);
+            }
             if capabilities.show_select_all {
                 let mut select_all = MenuItem::new("全选")
                     .with_key("select_all")
@@ -188,9 +246,12 @@ impl EditContextMenu {
         let menu = self.menu.as_mut()?;
         let selected_id = menu.take_last_selected()?;
         let command = match menu.key_for(selected_id) {
+            Some("undo") => Some(EditMenuCommand::Undo),
+            Some("redo") => Some(EditMenuCommand::Redo),
             Some("cut") => Some(EditMenuCommand::Cut),
             Some("copy") => Some(EditMenuCommand::Copy),
             Some("paste") => Some(EditMenuCommand::Paste),
+            Some("delete") => Some(EditMenuCommand::Delete),
             Some("select_all") => Some(EditMenuCommand::SelectAll),
             _ => None,
         };

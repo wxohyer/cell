@@ -196,6 +196,23 @@ impl TouchGestureTracker {
                     self.primary_moved_beyond_slop = false;
                     self.long_press_triggered = false;
                     *cursor_position = Some(point);
+                    let pressure = match touch.force {
+                        Some(winit::event::Force::Normalized(p)) => p as f32,
+                        Some(winit::event::Force::Calibrated { force, max_possible_force, .. })
+                            if max_possible_force > 0.0 =>
+                        {
+                            (force / max_possible_force) as f32
+                        }
+                        _ => 0.5,
+                    };
+                    ui.set_pointer_meta(crate::UiPointerMeta {
+                        pointer_id: crate::UiPointerId(touch.id),
+                        source: crate::UiPointerSource::Touch,
+                        is_primary: true,
+                        pressure,
+                        tilt: None,
+                        contact_size: None,
+                    });
                     ui.pointer_moved(point);
                     ui.primary_pressed();
                 } else {

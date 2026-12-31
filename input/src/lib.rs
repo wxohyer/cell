@@ -57,5 +57,5 @@ pub fn set_tablet_touch_host(is_tablet_touch: bool) {
 pub use ui::{
     UiFocusNavigation, UiGesture, UiGesturePhase, UiImePreedit, UiInputCollector, UiInputCommand,
     UiInputEvent, UiInputEventKind, UiInputFrame, UiInputKey, UiKeyBinding, UiKeyStroke, UiKeypadKey,
-    UiModifiers, UiPointerButton,
+    UiModifiers, UiPointerButton, UiPointerId, UiPointerMeta, UiPointerSource,
 };

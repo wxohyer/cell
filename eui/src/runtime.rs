@@ -468,6 +468,7 @@ impl UiRuntime {
             key_binding: None,
             pointer_binding_consumed: false,
             pointer_position: self.pointer_position,
+            pointer_meta: input::UiPointerMeta::default(),
             pointer_down: self.pointer_down,
             secondary_pointer_down: false,
             modifiers: UiModifiers::default(),
@@ -597,6 +598,8 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             (UiPointerButton::Secondary, true) => input.secondary_pointer_pressed = true,
             (UiPointerButton::Secondary, false) => input.secondary_pointer_released = true,
             (UiPointerButton::Middle, pressed) => input.middle_pointer = Some(*pressed),
+            // 侧键（Back / Forward）暂保留在有序事件流中，供宿主/上层绑定按需消费。
+            (UiPointerButton::Back | UiPointerButton::Forward, _) => return None,
         },
         UiInputEventKind::Wheel(delta) => input.scroll_delta = *delta,
         UiInputEventKind::TouchpadScroll(delta) => {
@@ -758,6 +761,7 @@ mod tests {
             key_binding: None,
             pointer_binding_consumed: false,
             pointer_position: Some(Vec2::new(4., 8.)),
+            pointer_meta: input::UiPointerMeta::default(),
             pointer_down: true,
             secondary_pointer_down: false,
             modifiers: UiModifiers {

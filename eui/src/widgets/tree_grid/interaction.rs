@@ -315,6 +315,7 @@ impl TreeGrid {
                 } else if contains(self.header_bounds(), point) {
                     let clicked_column = self
                         .column_rects(self.row_viewport())
+                        .into_iter()
                         .find(|(_, rect)| point.x >= rect.min.x && point.x < rect.max.x)
                         .map(|(index, _)| index);
                     if let Some(column) = clicked_column {
@@ -462,6 +463,7 @@ impl TreeGrid {
 
     fn activation_column(&self, point: Vec2) -> Option<usize> {
         self.column_rects(self.row_viewport())
+            .into_iter()
             .find_map(|(index, bounds)| {
                 (self.columns[index].double_click_key.is_some() && contains(bounds, point))
                     .then_some(index)
@@ -482,19 +484,23 @@ impl TreeGrid {
         }
     }
 
-    fn divider_hit(&self, point: Vec2) -> Option<(usize, usize)> {
+    pub(super) fn divider_hit(&self, point: Vec2) -> Option<(usize, usize)> {
         let content = self.header_content_bounds();
         if point.y < content.min.y || point.y >= content.max.y {
             return None;
         }
         let visible: Vec<(usize, Rect)> = self
             .column_rects(content)
+            .into_iter()
             .filter(|(_, rect)| rect.width() > 0.0)
             .collect();
         let mut best: Option<(f32, usize, usize)> = None;
         for pair in visible.windows(2) {
             let (left, left_rect) = pair[0];
             let (right, _) = pair[1];
+            if right != left + 1 {
+                continue;
+            }
             let distance = (point.x - left_rect.max.x).abs();
             if distance <= DIVIDER_HIT_HALF_WIDTH
                 && best.is_none_or(|(best_distance, _, _)| distance < best_distance)

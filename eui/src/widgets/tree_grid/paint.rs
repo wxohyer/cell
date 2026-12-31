@@ -165,9 +165,15 @@ impl TreeGrid {
         });
         let leading = icons.leading.as_ref().and_then(|icon| {
             let left = self.disclosure_bounds(row, rect)?.max.x + 3.;
-            let right = action.map_or(self.column_rects(rect).next()?.1.max.x, |(_, button)| {
-                button.min.x
-            });
+            let right = action.map_or(
+                self.column_rects(rect)
+                    .into_iter()
+                    .find(|(index, _)| *index == 0)?
+                    .1
+                    .max
+                    .x,
+                |(_, button)| button.min.x,
+            );
             let size = rect.height().min(16.);
             let origin = Vec2::new(left, (rect.min.y + rect.max.y - size) * 0.5);
             (left + size <= right)
@@ -212,6 +218,7 @@ impl TreeGrid {
             if let Some(Press::ColumnResize { left, .. }) = self.press
                 && let Some((_, col_rect)) = self
                     .column_rects(viewport)
+                    .into_iter()
                     .find(|(index, _)| *index == left)
             {
                 let guide = Rect::from_min_max(
@@ -236,6 +243,39 @@ impl TreeGrid {
             let thumb = Rect::from_min_max(bar.thumb.min + inset, bar.thumb.max - inset);
             if thumb.width() > 0.0 && intersect(thumb, clip).is_some() {
                 renderer.draw_rounded_rect(thumb, CornerRadii::same(3.0), Some(color), None);
+            }
+        }
+        let max_h = self.max_horizontal_scroll_offset();
+        if self.inline.is_none() && max_h > 0.0 && viewport.width() > 8.0 && viewport.height() > 8.0
+        {
+            let total_w = self.total_column_width();
+            let track_w = viewport.width() - 4.0;
+            let thumb_w = (track_w * viewport.width() / total_w)
+                .max((track_w * 0.5).min(24.0))
+                .min(track_w);
+            let progress = (self.h_offset / max_h).clamp(0.0, 1.0);
+            let x = viewport.min.x + 2.0 + (track_w - thumb_w) * progress;
+            let thumb = Rect::from_min_max(
+                Vec2::new(x, viewport.max.y - 6.0),
+                Vec2::new(x + thumb_w, viewport.max.y - 2.0),
+            );
+            if intersect(thumb, clip).is_some() {
+                renderer.draw_rounded_rect(
+                    thumb,
+                    CornerRadii::same(3.0),
+                    Some(self.style.scrollbar),
+                    None,
+                );
+            }
+        }
+        if self.frozen_columns() > 0 && self.h_offset > 0.0 {
+            let seam_x = (viewport.min.x + self.frozen_column_width()).min(viewport.max.x);
+            if seam_x > viewport.min.x && seam_x < viewport.max.x {
+                let seam = Rect::from_min_max(
+                    Vec2::new(seam_x - 0.5, header.min.y),
+                    Vec2::new(seam_x + 0.5, viewport.max.y),
+                );
+                renderer.draw_rect(seam, Some(self.style.border), None);
             }
         }
         renderer.pop_clip();
@@ -355,8 +395,8 @@ impl TreeGrid {
             renderer.draw_icon(icon, action_icon_rect(bounds), tint);
         }
         let mut laid_out_cells = 0;
-        for (index, mut cell_rect) in self.column_rects(rect).take(row.data.cells.len()) {
-            if intersect(cell_rect, clip).is_none() {
+        for (index, mut cell_rect) in self.column_rects(rect) {
+            if index >= row.data.cells.len() || intersect(cell_rect, clip).is_none() {
                 continue;
             }
             if index == 0

@@ -811,6 +811,44 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_fast_swipe_with_tiny_liftoff_sample_still_classifies_momentum() {
+        use crate::{UiGesture, UiGesturePhase, UiInputEventKind};
+
+        let mut manager = InputManager::new();
+        manager.set_pointer_scale_factor(1.0);
+        let wheel = |dx: f64, dy: f64, phase: winit::event::TouchPhase| WindowEvent::MouseWheel {
+            device_id: winit::event::DeviceId::dummy(),
+            delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(dx, dy)),
+            phase,
+        };
+
+        // Fast swipe where the final sample right before finger lift is tiny (2px),
+        // followed immediately by a large AppKit momentumPhase::Began delta (55px).
+        manager.handle_window_event(&wheel(0.0, 0.0, winit::event::TouchPhase::Started));
+        manager.handle_window_event(&wheel(-60.0, 0.0, winit::event::TouchPhase::Moved));
+        manager.handle_window_event(&wheel(-2.0, 0.0, winit::event::TouchPhase::Moved));
+        manager.handle_window_event(&wheel(0.0, 0.0, winit::event::TouchPhase::Ended));
+        let _ = manager.next_frame_with_delta(1.0 / 60.0);
+
+        manager.handle_window_event(&wheel(-55.0, 0.0, winit::event::TouchPhase::Started));
+        manager.handle_window_event(&wheel(-44.0, 0.0, winit::event::TouchPhase::Moved));
+        let frame2 = manager.next_frame_with_delta(1.0 / 60.0);
+        let kinds2: Vec<_> = frame2.ui().events().iter().map(|e| &e.kind).collect();
+        assert_eq!(
+            kinds2,
+            vec![
+                &UiInputEventKind::Gesture {
+                    gesture: UiGesture::ScrollMomentum,
+                    phase: UiGesturePhase::Started,
+                },
+                &UiInputEventKind::TouchpadScroll(Vec2::new(55.0, 0.0)),
+                &UiInputEventKind::TouchpadScroll(Vec2::new(44.0, 0.0)),
+            ]
+        );
+    }
+
     #[test]
     fn consecutive_delta_frames_do_not_restart_or_complete_an_active_action() {
         let mut manager = InputManager::new();

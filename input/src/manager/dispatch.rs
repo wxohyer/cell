@@ -501,6 +501,7 @@ impl InputManager {
                                 self.scroll_phase.fingers_touching = true;
                                 self.scroll_phase.in_momentum = false;
                                 self.scroll_phase.since_touch_ended = None;
+                                self.scroll_phase.peak_touch_delta_len = 0.0;
                                 observe_gesture(
                                     &mut self.ui,
                                     crate::UiGesture::Scroll,
@@ -513,8 +514,12 @@ impl InputManager {
                                     .is_some_and(|elapsed| elapsed <= 0.15);
                                 let same_dir =
                                     logical.dot(self.scroll_phase.last_touch_delta) > 0.0;
-                                let plausible_speed = logical.length()
-                                    <= self.scroll_phase.last_touch_delta.length() * 1.5 + 8.0;
+                                let ref_speed = self
+                                    .scroll_phase
+                                    .last_touch_delta
+                                    .length()
+                                    .max(self.scroll_phase.peak_touch_delta_len);
+                                let plausible_speed = logical.length() <= ref_speed * 2.0 + 16.0;
                                 if !self.scroll_phase.fingers_touching
                                     && within_window
                                     && same_dir
@@ -541,6 +546,7 @@ impl InputManager {
                                     self.scroll_phase.in_momentum = false;
                                     self.scroll_phase.since_touch_ended = None;
                                     self.scroll_phase.last_touch_delta = logical;
+                                    self.scroll_phase.peak_touch_delta_len = logical.length();
                                     observe_gesture(
                                         &mut self.ui,
                                         crate::UiGesture::Scroll,
@@ -569,7 +575,14 @@ impl InputManager {
                                     TouchPhase::Started,
                                 );
                             } else if has_delta {
-                                self.scroll_phase.last_touch_delta = logical;
+                                let len = logical.length();
+                                self.scroll_phase.peak_touch_delta_len =
+                                    self.scroll_phase.peak_touch_delta_len.max(len);
+                                if len >= 1.0
+                                    || self.scroll_phase.last_touch_delta.length_squared() <= 1.0e-6
+                                {
+                                    self.scroll_phase.last_touch_delta = logical;
+                                }
                             }
                         }
                         TouchPhase::Ended | TouchPhase::Cancelled => {
@@ -577,6 +590,7 @@ impl InputManager {
                                 self.scroll_phase.in_momentum = false;
                                 self.scroll_phase.fingers_touching = false;
                                 self.scroll_phase.since_touch_ended = None;
+                                self.scroll_phase.peak_touch_delta_len = 0.0;
                                 observe_gesture(
                                     &mut self.ui,
                                     crate::UiGesture::ScrollMomentum,

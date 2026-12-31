@@ -79,6 +79,8 @@ struct ScrollPhaseTracker {
     in_momentum: bool,
     since_touch_ended: Option<f32>,
     last_touch_delta: Vec2,
+    /// 本次手指接触阶段记录到的最大单帧位移长度（避免抬手前最后一帧微小采样导致惯性阶段误判为新起点）。
+    peak_touch_delta_len: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

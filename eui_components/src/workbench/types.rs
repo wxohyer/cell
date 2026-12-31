@@ -199,7 +199,12 @@ impl WorkbenchStyle {
             panel_background: theme.palette.surface,
             status_background: theme.palette.surface,
             border: theme.palette.border,
-            splitter_hover: theme.palette.accent,
+            splitter_hover: Color32::from_rgba_unmultiplied(
+                theme.palette.accent.r(),
+                theme.palette.accent.g(),
+                theme.palette.accent.b(),
+                110,
+            ),
             splitter_active: theme.palette.accent,
             text: theme.palette.text,
             muted_text: theme.palette.muted,

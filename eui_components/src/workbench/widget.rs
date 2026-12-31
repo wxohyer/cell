@@ -91,10 +91,9 @@ impl Widget for Workbench {
             let content =
                 Rect::from_min_max(origin + Vec2::new(0., title_height), origin + max_size);
             let runtime = self.arrange_exclusive_content(content);
-            self.exclusive_body
-                .as_mut()
-                .unwrap()
-                .layout(runtime.min, runtime.size());
+            if let Some(body) = self.exclusive_body.as_mut() {
+                body.layout(runtime.min, runtime.size());
+            }
             return;
         }
         let font = active_font_measurement_stamp();
@@ -231,7 +230,9 @@ impl Widget for Workbench {
                         self.style.side_bar_background
                     };
                     renderer.draw_rect(bounds, Some(color), None);
-                    renderer.render_widget(self.exclusive_auxiliary_widget(region));
+                    if let Some(widget) = self.exclusive_auxiliary_widget(region) {
+                        renderer.render_widget(widget);
+                    }
                 }
             }
             renderer.render_widget(&self.title_bar);
@@ -845,7 +846,7 @@ impl eui::BoundedSemanticsWidget for Workbench {
         Some(match self.bounded_child_slot(index)? {
             Title => &self.title_bar,
             Exclusive => self.exclusive_body.as_deref()?,
-            Auxiliary(region) => self.exclusive_auxiliary_widget(region),
+            Auxiliary(region) => self.exclusive_auxiliary_widget(region)?,
             Activity => self.activity_bar.as_deref()?,
             Primary => self.primary_side_bar.as_ref(),
             Editor => self.editor.as_ref(),
@@ -861,7 +862,7 @@ impl eui::BoundedSemanticsWidget for Workbench {
         Some(match self.bounded_child_slot(index)? {
             Title => &mut self.title_bar,
             Exclusive => self.exclusive_body.as_mut()?.as_mut(),
-            Auxiliary(region) => self.exclusive_auxiliary_widget_mut(region),
+            Auxiliary(region) => self.exclusive_auxiliary_widget_mut(region)?,
             Activity => self.activity_bar.as_mut()?.as_mut(),
             Primary => self.primary_side_bar.as_mut(),
             Editor => self.editor.as_mut(),

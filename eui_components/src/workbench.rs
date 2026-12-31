@@ -294,20 +294,20 @@ impl Workbench {
             .flatten()
     }
 
-    fn exclusive_auxiliary_widget(&self, region: WorkbenchRegion) -> &dyn Widget {
+    fn exclusive_auxiliary_widget(&self, region: WorkbenchRegion) -> Option<&dyn Widget> {
         match region {
-            WorkbenchRegion::PrimarySideBar => self.primary_side_bar.as_ref(),
-            WorkbenchRegion::SecondarySideBar => self.secondary_side_bar.as_ref(),
-            WorkbenchRegion::Panel => self.panel.as_ref(),
-            _ => unreachable!("validated auxiliary region"),
+            WorkbenchRegion::PrimarySideBar => Some(self.primary_side_bar.as_ref()),
+            WorkbenchRegion::SecondarySideBar => Some(self.secondary_side_bar.as_ref()),
+            WorkbenchRegion::Panel => Some(self.panel.as_ref()),
+            _ => None,
         }
     }
-    fn exclusive_auxiliary_widget_mut(&mut self, region: WorkbenchRegion) -> &mut dyn Widget {
+    fn exclusive_auxiliary_widget_mut(&mut self, region: WorkbenchRegion) -> Option<&mut dyn Widget> {
         match region {
-            WorkbenchRegion::PrimarySideBar => self.primary_side_bar.as_mut(),
-            WorkbenchRegion::SecondarySideBar => self.secondary_side_bar.as_mut(),
-            WorkbenchRegion::Panel => self.panel.as_mut(),
-            _ => unreachable!("validated auxiliary region"),
+            WorkbenchRegion::PrimarySideBar => Some(self.primary_side_bar.as_mut()),
+            WorkbenchRegion::SecondarySideBar => Some(self.secondary_side_bar.as_mut()),
+            WorkbenchRegion::Panel => Some(self.panel.as_mut()),
+            _ => None,
         }
     }
 
@@ -346,7 +346,7 @@ impl Workbench {
                     .secondary_side_bar_size
                     .clamp(self.style.secondary_min_size, self.style.secondary_max_size),
             ),
-            _ => unreachable!("validated auxiliary region"),
+            _ => return content,
         };
         let vertical = position == WorkbenchPanelPosition::Bottom;
         let available = if vertical {
@@ -392,10 +392,11 @@ impl Workbench {
             WorkbenchRegion::PrimarySideBar => self.geometry.primary_side_bar = auxiliary,
             WorkbenchRegion::SecondarySideBar => self.geometry.secondary_side_bar = auxiliary,
             WorkbenchRegion::Panel => self.geometry.panel = auxiliary,
-            _ => unreachable!(),
+            _ => return content,
         }
-        self.exclusive_auxiliary_widget_mut(region)
-            .layout(auxiliary.min, auxiliary.size());
+        if let Some(widget) = self.exclusive_auxiliary_widget_mut(region) {
+            widget.layout(auxiliary.min, auxiliary.size());
+        }
         runtime
     }
 
@@ -860,8 +861,11 @@ impl Workbench {
             visitor(body.as_ref());
             for region in self.visible_exclusive_regions() {
                 let bounds = self.region_bounds(region);
-                if bounds.width() > 0. && bounds.height() > 0. {
-                    visitor(self.exclusive_auxiliary_widget(region));
+                if bounds.width() > 0.
+                    && bounds.height() > 0.
+                    && let Some(widget) = self.exclusive_auxiliary_widget(region)
+                {
+                    visitor(widget);
                 }
             }
             return;
@@ -904,11 +908,16 @@ impl Workbench {
     fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         if self.exclusive_body.is_some() {
             visitor(&mut self.title_bar);
-            visitor(self.exclusive_body.as_mut().unwrap().as_mut());
+            if let Some(body) = self.exclusive_body.as_mut() {
+                visitor(body.as_mut());
+            }
             for region in self.visible_exclusive_regions() {
                 let bounds = self.region_bounds(region);
-                if bounds.width() > 0. && bounds.height() > 0. {
-                    visitor(self.exclusive_auxiliary_widget_mut(region));
+                if bounds.width() > 0.
+                    && bounds.height() > 0.
+                    && let Some(widget) = self.exclusive_auxiliary_widget_mut(region)
+                {
+                    visitor(widget);
                 }
             }
             return;

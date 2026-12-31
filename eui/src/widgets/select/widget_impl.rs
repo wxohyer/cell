@@ -157,13 +157,17 @@ impl Widget for Select {
         super::super::text_helpers::center_text_layout_vertically(&mut label, center_y);
         // 选中标签占一行；长选项不能覆盖箭头或超出紧凑工具栏字段。
         // 弹层和辅助功能值仍保留完整选项。
-        let text_clip = Rect::from_min_max(
-            Vec2::new(origin_x, self.field_bounds.min.y),
-            Vec2::new(
-                (self.field_bounds.max.x - self.style.padding.x - self.field_action_space())
-                    .max(origin_x),
-                self.field_bounds.max.y,
+        let text_clip = super::super::text_helpers::snap_text_clip_x(
+            Rect::from_min_max(
+                Vec2::new(origin_x, self.field_bounds.min.y),
+                Vec2::new(
+                    (self.field_bounds.max.x - self.style.padding.x - self.field_action_space())
+                        .max(origin_x),
+                    self.field_bounds.max.y,
+                ),
             ),
+            self.field_bounds,
+            renderer.paint_device_scale(),
         );
         renderer.push_clip(text_clip);
         // 宿主拒绝字体准备时，兼容绘制应保持可恢复；居中计算不能把失败变成 panic。

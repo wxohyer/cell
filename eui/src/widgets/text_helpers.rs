@@ -1,6 +1,18 @@
 //! 控件之间共享的文本辅助函数：大小写不敏感子串匹配与文本布局的原地垂直居中。
 
 use crate::font::TextLayout;
+use math::Rect;
+
+/// 按物理像素向外对齐文本裁剪区域的左右边界（不超过控件自身边界），
+/// 避免非整数 DPI（如 125% / 150% / 175%）下首尾字形墨迹被裁切。
+pub(crate) fn snap_text_clip_x(text_rect: Rect, field_bounds: Rect, scale: f32) -> Rect {
+    let mut clip = text_rect;
+    if scale.is_finite() && scale > 0.0 {
+        clip.min.x = ((text_rect.min.x * scale).floor() / scale).max(field_bounds.min.x);
+        clip.max.x = ((text_rect.max.x * scale).ceil() / scale).min(field_bounds.max.x);
+    }
+    clip
+}
 
 /// 判断 `haystack` 是否包含 `lowercase_query`（调用方须先 `trim().to_lowercase()`）。
 ///

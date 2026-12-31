@@ -160,33 +160,28 @@ impl EditContextMenu {
         scene_position: Vec2,
         capabilities: EditMenuCapabilities,
     ) {
-        #[cfg(target_os = "macos")]
-        let (undo_key, redo_key, cut_key, copy_key, paste_key, select_all_key) =
-            ("⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⌘A");
-        #[cfg(not(target_os = "macos"))]
-        let (undo_key, redo_key, cut_key, copy_key, paste_key, select_all_key) = (
-            "Ctrl+Z",
-            "Ctrl+Shift+Z",
-            "Ctrl+X",
-            "Ctrl+C",
-            "Ctrl+V",
-            "Ctrl+A",
-        );
+        let locale = crate::locale::current_locale();
+        let undo_key = crate::UiLocale::format_shortcut(true, false, false, "Z");
+        let redo_key = crate::UiLocale::format_shortcut(true, true, false, "Z");
+        let cut_key = crate::UiLocale::format_shortcut(true, false, false, "X");
+        let copy_key = crate::UiLocale::format_shortcut(true, false, false, "C");
+        let paste_key = crate::UiLocale::format_shortcut(true, false, false, "V");
+        let select_all_key = crate::UiLocale::format_shortcut(true, false, false, "A");
 
         let mut items = Vec::with_capacity(9);
         if capabilities.copy_only {
-            let mut copy = MenuItem::new("复制")
+            let mut copy = MenuItem::new(locale.text(crate::UiTextKey::EditCopy))
                 .with_key("copy")
                 .with_shortcut(copy_key);
             copy.enabled = capabilities.can_copy;
             items.push(copy);
         } else {
             if capabilities.show_undo_redo {
-                let mut undo = MenuItem::new("撤销")
+                let mut undo = MenuItem::new(locale.text(crate::UiTextKey::EditUndo))
                     .with_key("undo")
                     .with_shortcut(undo_key);
                 undo.enabled = capabilities.can_undo;
-                let mut redo = MenuItem::new("重做")
+                let mut redo = MenuItem::new(locale.text(crate::UiTextKey::EditRedo))
                     .with_key("redo")
                     .with_shortcut(redo_key);
                 redo.enabled = capabilities.can_redo;
@@ -194,15 +189,15 @@ impl EditContextMenu {
                 items.push(redo);
                 items.push(MenuItem::separator());
             }
-            let mut cut = MenuItem::new("剪切")
+            let mut cut = MenuItem::new(locale.text(crate::UiTextKey::EditCut))
                 .with_key("cut")
                 .with_shortcut(cut_key);
             cut.enabled = capabilities.can_cut;
-            let mut copy = MenuItem::new("复制")
+            let mut copy = MenuItem::new(locale.text(crate::UiTextKey::EditCopy))
                 .with_key("copy")
                 .with_shortcut(copy_key);
             copy.enabled = capabilities.can_copy;
-            let mut paste = MenuItem::new("粘贴")
+            let mut paste = MenuItem::new(locale.text(crate::UiTextKey::EditPaste))
                 .with_key("paste")
                 .with_shortcut(paste_key);
             paste.enabled = capabilities.can_paste;
@@ -210,14 +205,14 @@ impl EditContextMenu {
             items.push(copy);
             items.push(paste);
             if capabilities.show_delete {
-                let mut delete = MenuItem::new("删除")
+                let mut delete = MenuItem::new(locale.text(crate::UiTextKey::EditDelete))
                     .with_key("delete")
                     .with_shortcut("Delete");
                 delete.enabled = capabilities.can_delete;
                 items.push(delete);
             }
             if capabilities.show_select_all {
-                let mut select_all = MenuItem::new("全选")
+                let mut select_all = MenuItem::new(locale.text(crate::UiTextKey::EditSelectAll))
                     .with_key("select_all")
                     .with_shortcut(select_all_key);
                 select_all.enabled = capabilities.can_select_all;

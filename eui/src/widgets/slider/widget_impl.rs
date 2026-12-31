@@ -525,14 +525,11 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Slider {
                 focused: self.focus_visible && self.active_handle == index,
                 semantics: WidgetSemantics {
                     role: SemanticsRole::Slider,
-                    label: Some(
-                        if index == 0 {
-                            "范围下限"
-                        } else {
-                            "范围上限"
-                        }
-                        .into(),
-                    ),
+                    label: Some(crate::locale::current_text(if index == 0 {
+                        crate::UiTextKey::SliderRangeLower
+                    } else {
+                        crate::UiTextKey::SliderRangeUpper
+                    })),
                     value: Some(self.values()[index].to_string()),
                     value_min: Some(f64::from(self.min)),
                     value_max: Some(f64::from(self.max)),

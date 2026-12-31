@@ -66,6 +66,9 @@ mod texture_state;
 pub use texture_state::TextureVersion;
 /// 布局系统与节点测量逻辑。
 pub mod layout;
+/// 通用国际化文案注册表与区域格式化元数据。
+pub mod locale;
+pub use locale::{UiLocale, UiLocaleRegistry, UiTextDirection, UiTextKey, current_locale, with_locale};
 /// 控件交互状态使用的统一缓动参数和进度通道。
 pub mod motion;
 /// 预导出模块，聚合常用类型。

@@ -146,11 +146,11 @@ fn build_vs_out(vid: u32, iid: u32, is_core_pass: bool) -> VsOut {
     let half_w = max(seg.width_z.x * theme.metrics.x * exec_mul * sel_mul * hov_mul * zoom_width_scale, 0.65);
 
     let sigma = max(theme.metrics.y, 0.35);
-    let glow_sigma = select(7.5, 4.2, is_light) * clamp(sqrt(zoom), 0.65, 1.35);
+    let glow_sigma = select(6.2, 3.6, is_light) * clamp(sqrt(zoom), 0.65, 1.35);
     let orb_r = max(theme.metrics.z * clamp(sqrt(zoom), 0.6, 1.55), 2.0);
-    let base_pad = max(sigma * 2.0 + 2.0, glow_sigma * 2.1 + 1.5);
+    let base_pad = max(sigma * 2.2 + 2.0, glow_sigma * 2.5 + 2.0);
     let pad = select(
-        select(base_pad, max(orb_r * 3.4 + sigma * 2.0, base_pad), is_orb_layer),
+        select(base_pad, max(orb_r * 3.4 + sigma * 2.0 + 3.0, base_pad), is_orb_layer),
         0.75,
         is_core_pass,
     );
@@ -221,16 +221,17 @@ fn vs_feather_orb(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid:
     return build_vs_out(vid, iid, false);
 }
 
-// Single zero-loop analytical capsule distance + projection parameter `h in [0, 1]`
+// Single zero-loop analytical capsule distance + clamped `h in [0, 1]` + unclamped `h_raw`
 // with strict `baba > 1e-6` zero-division guard.
-fn sd_segment_with_h(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+fn sd_segment_with_h(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> vec3<f32> {
     let pa = p - a;
     let ba = b - a;
     let baba = dot(ba, ba);
     let safe_baba = max(baba, 1e-6);
-    let h = select(0.0, clamp(dot(pa, ba) / safe_baba, 0.0, 1.0), baba > 1e-6);
+    let h_raw = select(0.0, dot(pa, ba) / safe_baba, baba > 1e-6);
+    let h = clamp(h_raw, 0.0, 1.0);
     let d = length(pa - ba * h);
-    return vec2<f32>(d, h);
+    return vec3<f32>(d, h, h_raw);
 }
 
 // Legacy Sub-pass A fallback (solid opaque core writing Depth24Plus).
@@ -262,11 +263,12 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
     let dh = sd_segment_with_h(inp.screen_p, inp.screen_a, inp.screen_b);
     let dist = dh.x;
     let h = dh.y;
+    let h_raw = dh.z;
+    let seg_du = max(inp.u_range.y - inp.u_range.x, 1e-6);
     let u = mix(inp.u_range.x, inp.u_range.y, h);
 
     let half_w = inp.half_w_alpha_len.x;
     let base_alpha = inp.half_w_alpha_len.y;
-    let wire_len_world = inp.half_w_alpha_len.z;
     let sigma = max(theme.metrics.y, 0.35);
     let dpr = max(camera.viewport.z, 1.0);
     let zoom = max(camera.viewport.w, 1e-4);
@@ -293,48 +295,56 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
         }
 
         // State-driven brightness & restrained erf() Gaussian outer glow.
-        var state_glow = 0.62;
-        var core_bright = 0.92;
+        var state_glow = 0.56;
+        var core_bright = 0.94;
         if (is_error) {
-            state_glow = 1.35 + 0.25 * sin(theme.style_flags.w * 4.2);
+            state_glow = 1.32 + 0.24 * sin(theme.style_flags.w * 4.2);
             core_bright = 1.18;
         } else if (is_selected) {
-            state_glow = 1.40;
-            core_bright = 1.22;
+            state_glow = 1.35;
+            core_bright = 1.20;
         } else if (is_hovered) {
-            state_glow = 1.10;
+            state_glow = 1.06;
             core_bright = 1.08;
         }
 
-        let glow_sigma = select(7.5, 4.2, is_light) * clamp(sqrt(zoom), 0.65, 1.35);
+        let glow_sigma = select(6.2, 3.6, is_light) * clamp(sqrt(zoom), 0.65, 1.35);
         let inv_s = 1.0 / max(glow_sigma * 0.70710678, 0.5);
         let erf_band = 0.5 * (approx_erf((dist + half_w) * inv_s) - approx_erf((dist - half_w) * inv_s));
+        let glow_cut = glow_sigma * 2.35 + half_w;
+        let glow_win = smoothstep(glow_cut, glow_cut * 0.45, dist);
         let theme_glow_scale = select(
-            0.52,
-            select(0.08, 0.34, is_selected || is_hovered || is_error),
+            0.46,
+            select(0.07, 0.30, is_selected || is_hovered || is_error),
             is_light,
         );
-        let glow_val = clamp(erf_band * theme_glow_scale * state_glow * 0.52 * base_alpha, 0.0, 1.0);
+        let glow_val = clamp(erf_band * glow_win * theme_glow_scale * state_glow * 0.50 * base_alpha, 0.0, 1.0);
 
-        let white_mix = select(
-            select(0.08, 0.28, is_selected),
-            select(0.0, 0.08, is_selected),
-            is_light,
+        // Subtle centerline filament highlight gives wires crisp fiber-optic depth.
+        let center_hl = exp(-(dist * dist) / max(half_w * half_w * 0.38, 0.30)) * select(0.18, 0.05, is_light);
+        let white_mix = clamp(
+            select(
+                select(0.06, 0.24, is_selected),
+                select(0.0, 0.06, is_selected),
+                is_light,
+            ) + center_hl,
+            0.0,
+            0.45,
         );
         let core_rgb = mix(inp.base_color.rgb, vec3<f32>(1.0), white_mix) * select(core_bright, 1.0, is_light);
         let glow_rgb = inp.glow_color.rgb * glow_val * (0.45 + 0.55 * end_fade);
 
         let out_rgb = clamp(core_rgb * core_a + glow_rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-        let out_a = clamp(max(core_a, glow_val * 0.65), 0.0, 1.0);
+        let out_a = clamp(max(core_a, glow_val * 0.62), 0.0, 1.0);
         if (out_a <= 0.002 && dot(out_rgb, out_rgb) < 1e-6) {
             discard;
         }
         return encode_premul_linear(out_rgb, out_a);
     }
 
-    // Decoupled Orb Layer: exact screen-space SDF teardrop (hemispherical circular head
-    // unioned with tangent-continuous tapered tail via BlendOperation::Max — zero seams,
-    // zero flat clipping, and zero segment-joint jitter at any orb radius).
+    // Decoupled Orb Layer: exact screen-space SDF teardrop with compact-support Gaussian
+    // bloom (zero visible OBB quad boundary) and backward-extrapolated tail `u` (zero
+    // vertex-joint beads or jitter under BlendOperation::Max).
     let pulse_u = inp.pulse_params.x;
     let pulse_strength = inp.pulse_params.y;
     if (pulse_u < 0.0 || pulse_strength <= 0.001) {
@@ -343,57 +353,72 @@ fn fs_feather_orb(inp: VsOut) -> @location(0) vec4<f32> {
 
     let tail_len = clamp(theme.metrics.w, 0.02, 0.85);
     let head_r = max(theme.metrics.z * clamp(sqrt(zoom), 0.6, 1.55), 1.8);
-    let aa = max(max(sigma, 1.0 / dpr) * 1.15, head_r * 0.14);
+    let aa = max(max(sigma, 1.0 / dpr) * 1.10, head_r * 0.14);
 
     // 1. Exact circular head evaluated ONLY on the segment(s) containing `pulse_u`.
-    //    Because that segment's OBB quad expands by >= 3.4 * head_r in all directions,
-    //    the entire circular head + outer halo fits cleanly inside with zero facet/clipping.
-    let seg_du = max(inp.u_range.y - inp.u_range.x, 1e-6);
     let contains_head = (pulse_u >= inp.u_range.x) && (pulse_u <= inp.u_range.y);
     let t_head = clamp((pulse_u - inp.u_range.x) / seg_du, 0.0, 1.0);
     let head_pt = mix(inp.screen_a, inp.screen_b, t_head);
     let head_d = select(1e6, length(inp.screen_p - head_pt), contains_head);
     let d_head = head_d - head_r;
-    let head_end_fade = smoothstep(0.0, 0.03, pulse_u) * smoothstep(1.0, 0.97, pulse_u);
+    let head_d_pos = max(d_head, 0.0);
+    let head_end_fade = smoothstep(0.0, 0.045, pulse_u) * smoothstep(1.0, 0.955, pulse_u);
     let head_body = select(0.0, 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d_head), contains_head) * head_end_fade;
-    let head_halo = select(0.0, exp(-max(d_head, 0.0) / max(head_r * 0.95, 2.0)), contains_head) * head_end_fade;
-    let head_core = select(0.0, exp(-(head_d * head_d) / max(head_r * head_r * 0.44, 0.8)), contains_head) * head_end_fade;
+    let head_halo_sigma = max(head_r * 0.82, 1.8);
+    let head_halo_cut = max(head_r * 2.15, 4.0);
+    let head_halo_win = smoothstep(head_halo_cut, head_halo_cut * 0.25, head_d_pos);
+    let head_halo = select(
+        0.0,
+        exp(-(head_d_pos * head_d_pos) / (head_halo_sigma * head_halo_sigma * 2.0)) * head_halo_win,
+        contains_head,
+    ) * head_end_fade;
+    let head_core = select(0.0, exp(-(head_d * head_d) / max(head_r * head_r * 0.42, 0.8)), contains_head) * head_end_fade;
 
     // 2. Tangent-continuous tapered teardrop tail (`0 <= delta_wrap <= tail_len`).
-    //    At `u == pulse_u` (`delta_wrap == 0`), `r_t == head_r` and `tail_alpha == 1.0`,
-    //    matching the circular head with exact C1 tangency and zero pinch/notch.
-    let delta_wrap = fract(pulse_u - u);
+    //    Extrapolating `h_raw < 0` backward keeps `u_tail_eval` continuous across each
+    //    polyline vertex so a segment's backward endcap never overrides the preceding
+    //    segment with a brighter circular bead.
+    let u_tail_eval = clamp(inp.u_range.x + min(h_raw, 1.0) * seg_du, 0.0, 1.0);
+    let tail_end_fade = smoothstep(0.0, 0.045, u_tail_eval) * smoothstep(1.0, 0.955, u_tail_eval);
+    let delta_wrap = fract(pulse_u - u_tail_eval);
     let in_tail = step(delta_wrap, tail_len);
     let u_tail = clamp(delta_wrap / tail_len, 0.0, 1.0);
     let tail_t = max(1.0 - u_tail, 1e-4);
-    let r_t = head_r * pow(tail_t, 1.45);
+    let r_t = head_r * pow(tail_t, 1.65);
     let d_tail = dist - r_t;
-    let tail_alpha = pow(tail_t, 0.78) * in_tail * end_fade;
+    let d_tail_pos = max(d_tail, 0.0);
+    let tail_alpha = pow(tail_t, 0.90) * in_tail * tail_end_fade;
     let tail_body = (1.0 - smoothstep(-aa * 0.5, aa * 0.5, d_tail)) * tail_alpha;
-    let tail_halo = exp(-max(d_tail, 0.0) / max(r_t * 1.15 + 1.5, 2.0)) * tail_alpha * 0.88;
-    let tail_core = exp(-(dist * dist) / max(r_t * r_t * 0.30, 0.35)) * pow(tail_t, 1.35) * in_tail * end_fade;
+    let tail_halo_sigma = max(r_t * 0.84 + 0.85, 1.6);
+    let tail_halo_cut = max(r_t * 2.05 + 2.2, 4.0);
+    let tail_halo_win = smoothstep(tail_halo_cut, tail_halo_cut * 0.25, d_tail_pos);
+    let tail_halo = exp(-(d_tail_pos * d_tail_pos) / (tail_halo_sigma * tail_halo_sigma * 2.0))
+        * tail_halo_win
+        * tail_alpha
+        * 0.78;
+    let tail_core = exp(-(dist * dist) / max(r_t * r_t * 0.30, 0.35)) * pow(tail_t, 1.45) * in_tail * tail_end_fade;
 
     // 3. Exact SDF union across head & tail (and across polyline joints via BlendOperation::Max).
     let body = max(head_body, tail_body);
     let halo = max(head_halo, tail_halo);
-    let hot_core = max(head_core, tail_core * 0.72);
+    let hot_core = max(head_core, tail_core * 0.74);
 
-    let state_boost = select(0.86, 1.0, is_selected || is_error);
-    let raw_energy = (body * 0.92 + halo * 0.50) * pulse_strength * state_boost * base_alpha;
+    let state_boost = select(0.88, 1.0, is_selected || is_error);
+    let raw_energy = (body * 0.94 + halo * 0.46) * pulse_strength * state_boost * base_alpha;
     if (raw_energy <= 0.003) {
         discard;
     }
     // Smooth exponential shoulder avoids flat white blow-out when orb radius or glow is high.
-    let energy = 1.0 - exp(-raw_energy * 1.35);
+    let energy = 1.0 - exp(-raw_energy * 1.32);
 
     let warm_core = select(
         vec3<f32>(1.0, 0.99, 0.96),
         mix(inp.glow_color.rgb, vec3<f32>(1.0, 0.99, 0.96), 0.74),
         is_light,
     );
-    let core_mix = clamp(hot_core * 0.88, 0.0, 0.92);
+    let core_mix = clamp(hot_core * 0.86, 0.0, 0.90);
     let orb_rgb = mix(inp.glow_color.rgb, warm_core, core_mix);
     let out_rgb = clamp(orb_rgb * energy, vec3<f32>(0.0), vec3<f32>(1.0));
-    let out_a = clamp(energy * 0.90, 0.0, 1.0);
+    let out_a = clamp(energy * 0.92, 0.0, 1.0);
     return encode_premul_linear(out_rgb, out_a);
 }

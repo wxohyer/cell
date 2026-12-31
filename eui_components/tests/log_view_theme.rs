@@ -192,12 +192,8 @@ fn sidebar_field_patch_keeps_its_internal_tabs_theme_managed() {
                     .unwrap();
                 assert_eq!(host.style().preferred_width, 280.0);
                 assert_eq!(host.style().background, theme.palette.surface);
-                assert_eq!(host.tabs().style().bar_background, theme.palette.surface);
-                let expected_active_text = match theme.mode {
-                    eui::ThemeMode::Dark => theme.palette.accent,
-                    eui::ThemeMode::Light => theme.palette.text,
-                };
-                assert_eq!(host.tabs().style().active_text_color, expected_active_text);
+                assert_eq!(host.tabs().style().bar_background, theme.palette.shell);
+                assert_eq!(host.tabs().style().active_text_color, theme.palette.text);
             })
             .unwrap();
     }

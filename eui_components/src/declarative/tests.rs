@@ -601,3 +601,29 @@ fn document_grid_fills_the_editor_overlay_slot() {
         assert_eq!(grid, Some(rect));
     }
 }
+
+#[test]
+fn declarative_workbench_supports_splitter_style_patch() {
+    let mut registry = WidgetFactoryRegistry::new();
+    register_declarative_factories(&mut registry).unwrap();
+    let xml = r#"<Workbench id="wb">
+        <PrimarySideBar><SideBarHost><SideBarPage key="p" title="P"><Label text="P"/></SideBarPage></SideBarHost></PrimarySideBar>
+        <EditorArea><Label text="E"/></EditorArea>
+        <SecondarySideBar><SideBarHost><SideBarPage key="s" title="S"><Label text="S"/></SideBarPage></SideBarHost></SecondarySideBar>
+        <PanelRegion><SideBarHost><SideBarPage key="b" title="B"><Label text="B"/></SideBarPage></SideBarHost></PanelRegion>
+    </Workbench>"#;
+    let css = r#"Workbench { splitter-style: line; }"#;
+    let mut output = UiDocument::parse(xml)
+        .unwrap()
+        .build(&StyleSheet::parse(css).unwrap(), &registry)
+        .unwrap();
+    let root = output.take_root();
+    let wb = root.as_any().downcast_ref::<Workbench>().unwrap();
+    assert_eq!(wb.style().splitter_style, crate::WorkbenchSplitterStyle::Line);
+
+    let bad_css = r#"Workbench { splitter-style: wavy; }"#;
+    assert!(UiDocument::parse(xml)
+        .unwrap()
+        .build(&StyleSheet::parse(bad_css).unwrap(), &registry)
+        .is_err());
+}

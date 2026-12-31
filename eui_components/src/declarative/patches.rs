@@ -50,6 +50,20 @@ macro_rules! apply_style_patch_field {
             });
         }
     };
+    ($patch:expr, $element:expr, $style:expr, splitter_style, $field:ident, $name:literal) => {
+        if let Some(value) = property($element, $style, $name) {
+            $patch.$field = Some(if value.eq_ignore_ascii_case("line") {
+                crate::WorkbenchSplitterStyle::Line
+            } else if value.eq_ignore_ascii_case("dots") {
+                crate::WorkbenchSplitterStyle::Dots
+            } else {
+                return Err(super::helpers::build_error(
+                    $element,
+                    format!("{}: expected 'dots' or 'line', got '{value}'", $name),
+                ));
+            });
+        }
+    };
 }
 
 macro_rules! define_style_patch_parser {
@@ -160,6 +174,7 @@ define_style_patch_parser!(workbench_patch -> WorkbenchStylePatch {
     editor_min_width: "editor-min-width" => number,
     editor_min_height: "editor-min-height" => number,
     splitter_size: "splitter-size" => number,
+    splitter_style: "splitter-style" => splitter_style,
     splitter_hit_extend: "splitter-hit-extend" => number,
     splitter_collapse_threshold: "splitter-collapse-threshold" => number,
     region_border_width: "region-border-width" => number,
@@ -231,7 +246,7 @@ impl_patch_fields!(crate::SideBarHostStylePatch; preferred_width, title_height, 
 impl_patch_fields!(ProjectBrowserStylePatch; header_height, source_width, tile_width);
 impl_patch_fields!(ProjectExplorerStylePatch; preferred_width, header_height);
 impl_patch_fields!(ActivityBarStylePatch; width, item_height, icon_size);
-impl_patch_fields!(WorkbenchStylePatch; preferred_size, title_bar_height, title_bar_leading_inset, activity_bar_width, status_bar_height, primary_min_size, primary_max_size, secondary_min_size, secondary_max_size, panel_min_size, panel_max_size, editor_min_width, editor_min_height, splitter_size, splitter_hit_extend, splitter_collapse_threshold, region_border_width, region_corner_radius, background, title_background, activity_background, side_bar_background, editor_background, panel_background, status_background, border, splitter_hover, splitter_active, text, muted_text, command_center_background, layout_control_hover_background, layout_control_icon, layout_control_width, layout_control_gap, layout_control_inset, layout_control_corner_radius);
+impl_patch_fields!(WorkbenchStylePatch; preferred_size, title_bar_height, title_bar_leading_inset, activity_bar_width, status_bar_height, primary_min_size, primary_max_size, secondary_min_size, secondary_max_size, panel_min_size, panel_max_size, editor_min_width, editor_min_height, splitter_size, splitter_style, splitter_hit_extend, splitter_collapse_threshold, region_border_width, region_corner_radius, background, title_background, activity_background, side_bar_background, editor_background, panel_background, status_background, border, splitter_hover, splitter_active, text, muted_text, command_center_background, layout_control_hover_background, layout_control_icon, layout_control_width, layout_control_gap, layout_control_inset, layout_control_corner_radius);
 impl_patch_fields!(LogViewStylePatch; row_height, content_padding, message_offset, sequence_font_size, kind_font_size, message_font_size, border_color, selection_color, progress_track, progress_fill, empty_text, sequence_text, message_text, muted_message_text, row_hover, focus_border, divider_color, command_color, success_color, pending_color, error_color, info_color, error_background, message_font_role, meta_font_role);
 impl_patch_fields!(ConsoleDrawerStylePatch; preferred_height, min_height, toolbar_height, command_height, background, border, accent);
 impl_patch_fields!(StatOverlayStylePatch; width, panel_gap, background, border, title, label, value);

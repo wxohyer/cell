@@ -1867,11 +1867,15 @@ fn side_bar_drag_ghost_is_painted_after_splitter_chrome() {
     workbench.render(&mut renderer);
     workbench.render_overlay(&mut renderer);
     let mesh = renderer.into_mesh();
+    let splitter_bounds =
+        Rect::from_min_max(splitter.min - Vec2::splat(1.5), splitter.max + Vec2::splat(1.5));
     let splitter_last = mesh
         .vertices
         .iter()
         .enumerate()
-        .filter(|(_, vertex)| vertex.color == splitter_color && rect_contains(splitter, vertex.pos))
+        .filter(|(_, vertex)| {
+            vertex.color == splitter_color && rect_contains(splitter_bounds, vertex.pos)
+        })
         .map(|(index, _)| index)
         .max()
         .unwrap();
@@ -2002,16 +2006,26 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
     let hover_mesh = renderer.into_mesh();
+    let primary_sash_bounds = Rect::from_min_max(
+        primary_sash.min - Vec2::splat(1.5),
+        primary_sash.max + Vec2::splat(1.5),
+    );
     let accent_xs: Vec<f32> = hover_mesh
         .vertices
         .iter()
-        .filter(|v| v.color == hover_color && rect_contains(primary_sash, v.pos))
+        .filter(|v| v.color == hover_color && rect_contains(primary_sash_bounds, v.pos))
         .map(|v| v.pos.x)
         .collect();
     assert!(!accent_xs.is_empty());
     let min_x = accent_xs.iter().copied().fold(f32::INFINITY, f32::min);
     let max_x = accent_xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    assert!((max_x - min_x - 1.0).abs() <= 0.1);
+    let center_x = (primary_sash.min.x + primary_sash.max.x) * 0.5;
+    assert!(((min_x + max_x) * 0.5 - center_x).abs() <= 0.1);
+    assert!(
+        max_x - min_x < primary_sash.width(),
+        "rounded 1px Line bar should stay narrower than the 4px Dots gutter, got {}",
+        max_x - min_x
+    );
 }
 
 #[test]
@@ -4738,4 +4752,163 @@ fn status_bar_structured_items_collapse_lowest_priority_when_narrow() {
     let ids: Vec<_> = narrow.iter().map(|(id, _)| id.as_str()).collect();
     assert!(ids.contains(&"branch"));
     assert!(!ids.contains(&"warnings"));
+}
+
+#[test]
+fn escape_does_not_hijack_in_capture_or_with_modal_or_overlay() {
+    let mut wb = workbench();
+    let wb_id = wb.id();
+    let path = [wb_id];
+    let esc_event = eui::UiEvent {
+        kind: UiEventKind::Key(eui::UiKeyEvent {
+            key: eui::UiKey::Escape,
+            repeat_count: 0,
+            modifiers: Default::default(),
+        }),
+        target: wb_id,
+    };
+
+    wb.set_editor_maximized(true);
+    assert!(wb.editor_maximized());
+
+    // Capture phase must NOT steal Escape from focused children/popups.
+    let mut capture_ctx = eui::EventContext::new(UiEventPhase::Capture, wb_id, wb_id, &path);
+    wb.handle_event(&mut capture_ctx, &esc_event);
+    assert!(wb.editor_maximized());
+    assert!(!capture_ctx.is_propagation_stopped());
+
+    // Open modal blocks handle_escape_cascade and Bubble/Target Escape.
+    wb.set_modal(Some(Box::new(eui::Label::new("Modal"))));
+    let mut bubble_ctx = eui::EventContext::new(UiEventPhase::Bubble, wb_id, wb_id, &path);
+    wb.handle_event(&mut bubble_ctx, &esc_event);
+    assert!(wb.editor_maximized());
+    assert!(!wb.handle_escape_cascade());
+
+    // Open overlay also blocks Escape cascade.
+    wb.set_modal(None);
+    wb.set_overlay(Some(Box::new(eui::Label::new("Overlay"))));
+    let mut bubble_ctx = eui::EventContext::new(UiEventPhase::Bubble, wb_id, wb_id, &path);
+    wb.handle_event(&mut bubble_ctx, &esc_event);
+    assert!(wb.editor_maximized());
+    assert!(!wb.handle_escape_cascade());
+
+    // Once modal and overlay are closed, Bubble Escape restores maximized editor.
+    wb.set_overlay(None);
+    let mut bubble_ctx = eui::EventContext::new(UiEventPhase::Bubble, wb_id, wb_id, &path);
+    wb.handle_event(&mut bubble_ctx, &esc_event);
+    assert!(!wb.editor_maximized());
+    assert!(bubble_ctx.is_propagation_stopped());
+}
+
+#[test]
+fn runtime_key_state_dispatches_workbench_shortcuts_and_frame_ticks_hover() {
+    let mut wb = workbench();
+    wb.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+    let wb_id = wb.id();
+    let path = [wb_id];
+
+    let initial_primary = wb.layout_state().primary_side_bar_visible;
+    let initial_panel = wb.layout_state().panel_visible;
+    let initial_secondary = wb.layout_state().secondary_side_bar_visible;
+
+    let ctrl_b = eui::UiEvent {
+        kind: UiEventKind::KeyState {
+            key: eui::UiInputKey::Character("b".to_owned()),
+            pressed: true,
+            repeat: false,
+            modifiers: eui::UiModifiers {
+                control: true,
+                ..Default::default()
+            },
+        },
+        target: wb_id,
+    };
+    let mut ctx = eui::EventContext::new(UiEventPhase::Bubble, wb_id, wb_id, &path);
+    wb.handle_event(&mut ctx, &ctrl_b);
+    assert_eq!(wb.layout_state().primary_side_bar_visible, !initial_primary);
+    assert!(ctx.is_propagation_stopped());
+
+    let ctrl_j = eui::UiEvent {
+        kind: UiEventKind::KeyState {
+            key: eui::UiInputKey::Character("j".to_owned()),
+            pressed: true,
+            repeat: false,
+            modifiers: eui::UiModifiers {
+                command: true,
+                ..Default::default()
+            },
+        },
+        target: wb_id,
+    };
+    let mut ctx = eui::EventContext::new(UiEventPhase::Target, wb_id, wb_id, &path);
+    wb.handle_event(&mut ctx, &ctrl_j);
+    assert_eq!(wb.layout_state().panel_visible, !initial_panel);
+
+    let ctrl_alt_b = eui::UiEvent {
+        kind: UiEventKind::KeyState {
+            key: eui::UiInputKey::Character("b".to_owned()),
+            pressed: true,
+            repeat: false,
+            modifiers: eui::UiModifiers {
+                control: true,
+                alt: true,
+                ..Default::default()
+            },
+        },
+        target: wb_id,
+    };
+    let mut ctx = eui::EventContext::new(UiEventPhase::Bubble, wb_id, wb_id, &path);
+    wb.handle_event(&mut ctx, &ctrl_alt_b);
+    assert_eq!(wb.layout_state().secondary_side_bar_visible, !initial_secondary);
+
+    // Pending hover deadline is exposed until promoted.
+    let sash = wb
+        .splitters
+        .iter()
+        .find(|s| s.kind == SplitterKind::Primary)
+        .unwrap()
+        .visual;
+    let ptr = PointerEvent {
+        kind: PointerEventKind::Move,
+        position: (sash.min + sash.max) * 0.5,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    };
+    wb.update_splitters(ptr);
+    assert!(wb.pending_splitter_hover_deadline().is_some());
+    assert!(wb.advance_splitter_hover(wb.pending_splitter_hover_deadline().unwrap()));
+    assert!(wb.pending_splitter_hover_deadline().is_none());
+}
+
+#[test]
+fn status_bar_exposes_tooltip_on_hover() {
+    let mut bar = WorkbenchBottomBar::new();
+    bar.set_items(vec![
+        crate::StatusBarItem::new("encoding", "UTF-8", crate::StatusBarAlignment::Right)
+            .with_tooltip("Select Encoding"),
+    ]);
+    bar.layout(Vec2::ZERO, Vec2::new(600.0, 22.0));
+    let item_rect = bar.layout_items(Vec2::ZERO, 600.0, 22.0)[0].1;
+    let center = (item_rect.min + item_rect.max) * 0.5;
+    assert_eq!(bar.tooltip_at(center), Some("Select Encoding"));
+    assert_eq!(bar.hovered_tooltip(), None);
+
+    let bar_id = bar.id();
+    let path = [bar_id];
+    let mut ctx = eui::EventContext::new(UiEventPhase::Target, bar_id, bar_id, &path);
+    bar.handle_event(
+        &mut ctx,
+        &eui::UiEvent {
+            kind: UiEventKind::Pointer(PointerEvent {
+                kind: PointerEventKind::Move,
+                position: center,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }),
+            target: bar_id,
+        },
+    );
+    assert_eq!(bar.hovered_tooltip(), Some("Select Encoding"));
 }

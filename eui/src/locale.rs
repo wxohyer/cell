@@ -33,6 +33,11 @@ pub enum UiTextKey {
     ProgressStatusSuccess,
     ProgressStatusException,
     ProgressStatusDefault,
+    DatePlaceholder,
+    DateToday,
+    DateYearSuffix,
+    TimePlaceholder,
+    TimeNow,
 }
 
 impl UiTextKey {
@@ -57,6 +62,11 @@ impl UiTextKey {
             Self::ProgressStatusSuccess => "完成",
             Self::ProgressStatusException => "异常",
             Self::ProgressStatusDefault => "进度",
+            Self::DatePlaceholder => "请选择日期",
+            Self::DateToday => "今天",
+            Self::DateYearSuffix => "年",
+            Self::TimePlaceholder => "请选择时间",
+            Self::TimeNow => "此刻",
         }
     }
 }
@@ -102,6 +112,11 @@ impl UiLocale {
             UiTextKey::ProgressStatusSuccess,
             UiTextKey::ProgressStatusException,
             UiTextKey::ProgressStatusDefault,
+            UiTextKey::DatePlaceholder,
+            UiTextKey::DateToday,
+            UiTextKey::DateYearSuffix,
+            UiTextKey::TimePlaceholder,
+            UiTextKey::TimeNow,
         ] {
             texts.insert(key, Cow::Borrowed(key.fallback_zh_cn()));
         }
@@ -161,6 +176,17 @@ impl UiLocale {
         );
         texts.insert(UiTextKey::ProgressStatusException, Cow::Borrowed("Error"));
         texts.insert(UiTextKey::ProgressStatusDefault, Cow::Borrowed("Progress"));
+        texts.insert(
+            UiTextKey::DatePlaceholder,
+            Cow::Borrowed("Select date"),
+        );
+        texts.insert(UiTextKey::DateToday, Cow::Borrowed("Today"));
+        texts.insert(UiTextKey::DateYearSuffix, Cow::Borrowed(""));
+        texts.insert(
+            UiTextKey::TimePlaceholder,
+            Cow::Borrowed("Select time"),
+        );
+        texts.insert(UiTextKey::TimeNow, Cow::Borrowed("Now"));
         Self {
             tag: Cow::Borrowed("en-US"),
             direction: UiTextDirection::Ltr,
@@ -447,6 +473,15 @@ mod tests {
 
             let progress = ProgressBar::new(0.0, 100.0);
             assert_eq!(progress.semantics().description.as_deref(), Some("Progress"));
+
+            let locale = current_locale();
+            assert_eq!(locale.text(UiTextKey::DatePlaceholder), "Select date");
+            assert_eq!(locale.text(UiTextKey::DateToday), "Today");
+            assert_eq!(locale.text(UiTextKey::DateYearSuffix), "");
+            assert_eq!(locale.text(UiTextKey::TimePlaceholder), "Select time");
+            assert_eq!(locale.text(UiTextKey::TimeNow), "Now");
+            assert_eq!(locale.months()[0], "Jan");
+            assert_eq!(locale.weekdays_short()[1], "Mon");
 
             let mut menu = EditContextMenu::default();
             menu.open(

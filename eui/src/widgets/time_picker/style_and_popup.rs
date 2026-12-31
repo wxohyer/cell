@@ -113,7 +113,7 @@ pub(crate) fn render_time_picker_popup(picker: &TimePicker, renderer: &mut Rende
             draw_centered(
                 renderer,
                 picker.now_bounds(),
-                "此刻",
+                &crate::locale::current_text(crate::UiTextKey::TimeNow),
                 if picker.is_user_value_allowed(TimeValue::now_local()) {
                     style.accent_color
                 } else {
@@ -139,7 +139,7 @@ pub(crate) fn render_time_picker_popup(picker: &TimePicker, renderer: &mut Rende
             draw_centered(
                 renderer,
                 picker.confirm_bounds(),
-                "确定",
+                &crate::locale::current_text(crate::UiTextKey::CommonOk),
                 if valid {
                     style.confirm_text_color
                 } else {

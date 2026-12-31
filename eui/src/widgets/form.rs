@@ -81,6 +81,8 @@ pub struct FormItem {
     row_bounds: Rect,
     label_bounds: Rect,
     label_caption: Arc<RwLock<String>>,
+    dirty: bool,
+    touched: bool,
 }
 
 impl FormItem {
@@ -97,7 +99,17 @@ impl FormItem {
             row_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             label_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             label_caption,
+            dirty: false,
+            touched: false,
         }
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn is_touched(&self) -> bool {
+        self.touched
     }
 
     fn sync_label_caption(&self) {
@@ -263,6 +275,78 @@ impl Form {
             .any(|item| item.error.as_deref().is_some_and(|s| !s.is_empty()))
     }
 
+    /// 是否有任一字段被标记为已修改（Dirty）。
+    pub fn is_dirty(&self) -> bool {
+        self.items.iter().any(|item| item.dirty)
+    }
+
+    /// 是否有任一字段被访问过（Touched）。
+    pub fn is_touched(&self) -> bool {
+        self.items.iter().any(|item| item.touched)
+    }
+
+    /// 设置指定字段的 Dirty 状态；字段不存在返回 `false`。
+    pub fn set_dirty(&mut self, key: &str, dirty: bool) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
+            return false;
+        };
+        item.dirty = dirty;
+        true
+    }
+
+    /// 设置指定字段的 Touched 状态；字段不存在返回 `false`。
+    pub fn set_touched(&mut self, key: &str, touched: bool) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.key == key) else {
+            return false;
+        };
+        item.touched = touched;
+        true
+    }
+
+    /// 返回所有处于 Dirty 状态的字段 key。
+    pub fn dirty_keys(&self) -> Vec<&str> {
+        self.items
+            .iter()
+            .filter(|item| item.dirty)
+            .map(|item| item.key.as_str())
+            .collect()
+    }
+
+    /// 返回所有处于 Touched 状态的字段 key。
+    pub fn touched_keys(&self) -> Vec<&str> {
+        self.items
+            .iter()
+            .filter(|item| item.touched)
+            .map(|item| item.key.as_str())
+            .collect()
+    }
+
+    /// 重置表单所有字段的错误、Dirty 与 Touched 状态（不修改子控件自身值）。
+    pub fn reset_state(&mut self) {
+        let mut changed = false;
+        for item in &mut self.items {
+            if item.error.take().is_some() {
+                changed = true;
+            }
+            item.dirty = false;
+            item.touched = false;
+        }
+        if changed {
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    /// 重置表单状态，并逐项回调调用方以恢复子控件初始值。
+    pub fn reset_with(&mut self, mut reset_child: impl FnMut(&str, &mut dyn Widget)) {
+        self.reset_state();
+        for item in &mut self.items {
+            reset_child(&item.key, item.child.as_mut());
+        }
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+
     /// 返回第一个存在非空错误信息的字段 key。
     pub fn first_error_key(&self) -> Option<&str> {
         self.items
@@ -426,6 +510,20 @@ impl Widget for Form {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Bubble {
+            if let UiEventKind::Focus(focus) = &event.kind
+                && focus.kind == crate::UiFocusEventKind::Out
+            {
+                let target = event.target;
+                for item in &mut self.items {
+                    if item.child.id() == target {
+                        item.touched = true;
+                        break;
+                    }
+                }
+            }
+            return;
+        }
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
@@ -807,6 +905,57 @@ mod tests {
                 let sem = f.semantics();
                 assert!(sem.invalid);
                 assert_eq!(sem.error_message.as_deref(), Some("邮箱必填"));
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn form_tracks_dirty_touched_and_resets_state_and_children() {
+        let mut form = Form::with_layout(FormLayout::Horizontal);
+        let mut user = TextInput::new();
+        user.set_text("initial");
+        let user_id = user.id();
+        let email = TextInput::new();
+        let email_id = email.id();
+        form.push_item(FormItem::new("user", "用户名", Box::new(user)));
+        form.push_item(FormItem::new("email", "邮箱", Box::new(email)));
+        let form_id = form.id();
+
+        let mut runtime = crate::UiRuntime::new(UiScene::new(form));
+        runtime.update(Vec2::new(480.0, 240.0));
+
+        // Visiting user and moving focus to email automatically marks user as touched.
+        runtime.focus_widget(user_id);
+        runtime.update(Vec2::new(480.0, 240.0));
+        runtime.focus_widget(email_id);
+        runtime.update(Vec2::new(480.0, 240.0));
+
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(form_id, |w| {
+                let f = w.as_any_mut().downcast_mut::<Form>().unwrap();
+                assert!(f.is_touched());
+                assert_eq!(f.touched_keys(), vec!["user"]);
+                assert!(!f.is_dirty());
+                assert!(f.set_dirty("user", true));
+                assert!(f.is_dirty());
+                assert_eq!(f.dirty_keys(), vec!["user"]);
+                f.set_error("user", Some("invalid".into()));
+                f.reset_with(|key, child| {
+                    if key == "user" {
+                        child
+                            .as_any_mut()
+                            .downcast_mut::<TextInput>()
+                            .unwrap()
+                            .set_text("initial");
+                    }
+                });
+                assert!(!f.is_dirty());
+                assert!(!f.is_touched());
+                assert!(!f.has_errors());
+                assert!(f.dirty_keys().is_empty());
+                assert!(f.touched_keys().is_empty());
+                assert!(!f.semantics().invalid);
             })
             .unwrap();
     }

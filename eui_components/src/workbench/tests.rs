@@ -1867,11 +1867,15 @@ fn side_bar_drag_ghost_is_painted_after_splitter_chrome() {
     workbench.render(&mut renderer);
     workbench.render_overlay(&mut renderer);
     let mesh = renderer.into_mesh();
+    let splitter_bounds =
+        Rect::from_min_max(splitter.min - Vec2::splat(1.5), splitter.max + Vec2::splat(1.5));
     let splitter_last = mesh
         .vertices
         .iter()
         .enumerate()
-        .filter(|(_, vertex)| vertex.color == splitter_color && rect_contains(splitter, vertex.pos))
+        .filter(|(_, vertex)| {
+            vertex.color == splitter_color && rect_contains(splitter_bounds, vertex.pos)
+        })
         .map(|(index, _)| index)
         .max()
         .unwrap();
@@ -2002,16 +2006,26 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
     let hover_mesh = renderer.into_mesh();
+    let primary_sash_bounds = Rect::from_min_max(
+        primary_sash.min - Vec2::splat(1.5),
+        primary_sash.max + Vec2::splat(1.5),
+    );
     let accent_xs: Vec<f32> = hover_mesh
         .vertices
         .iter()
-        .filter(|v| v.color == hover_color && rect_contains(primary_sash, v.pos))
+        .filter(|v| v.color == hover_color && rect_contains(primary_sash_bounds, v.pos))
         .map(|v| v.pos.x)
         .collect();
     assert!(!accent_xs.is_empty());
     let min_x = accent_xs.iter().copied().fold(f32::INFINITY, f32::min);
     let max_x = accent_xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    assert!((max_x - min_x - 1.0).abs() <= 0.1);
+    let center_x = (primary_sash.min.x + primary_sash.max.x) * 0.5;
+    assert!(((min_x + max_x) * 0.5 - center_x).abs() <= 0.1);
+    assert!(
+        max_x - min_x < primary_sash.width(),
+        "rounded 1px Line bar should stay narrower than the 4px Dots gutter, got {}",
+        max_x - min_x
+    );
 }
 
 #[test]

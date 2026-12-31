@@ -215,6 +215,29 @@ mod tests {
         // 4. 经过正成本 ChargeBlock(1) 的合法循环必须通过
         let c4 = minimal_chunk_for_verify(vec![Instr::charge_block(1), Instr::jump(0)], 1);
         assert_eq!(c4.verify(), Ok(()));
+
+        // 5. 含 ChargeBlock(1) 但存在绕收费子环（1 -> 2 -> 1）的 CFG 必须被拒绝
+        let c5 = minimal_chunk_for_verify(
+            vec![
+                Instr::charge_block(1),
+                Instr::jump_if_true(0, 0),
+                Instr::jump(1),
+            ],
+            1,
+        );
+        assert_eq!(c5.verify(), Err("uncharged control-flow cycle detected"));
+
+        // 6. 大量 PushSeqCont 共享高扇出描述符的无环长链：零分配游标 DFS 应快速通过且无 O(N×M) 内存放大
+        let mut code = Vec::with_capacity(2049);
+        for _ in 0..2048 {
+            code.push(Instr::ab(Opcode::PushSeqCont, 0, 0));
+        }
+        code.push(Instr::ab(Opcode::EndBranch, 0, 0));
+        let mut c6 = minimal_chunk_for_verify(code, 1);
+        c6.seq_conts = Box::new([chunk::SeqContDesc {
+            remaining_pcs: vec![2048u32; 512].into_boxed_slice(),
+        }]);
+        assert_eq!(c6.verify(), Ok(()));
     }
 
     #[test]

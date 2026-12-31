@@ -6,8 +6,8 @@
 //!   真实现场栈快照（`arguments`/`locals`/`local_epoch`/`outputs`/`temporaries`）、
 //!   引脚监视（`debug_watch`）与故障快照（`debug_failure_snapshot`）。
 
-use super::chunk::{DebugLocalMeta, DebugPoint, DebugPortMeta};
-use super::exec_fast::FastVm;
+use super::chunk::{CompiledChunk, DebugLocalMeta, DebugPinBinding, DebugPoint, DebugPortMeta};
+use super::exec_fast::{FastVm, VmFrame};
 use crate::{
     DebugPause, DebugPhase, DebugPinState, EffectCallId, EntryKey, FrameId, Host, InvocationState,
     NodeKind, Value, ValueType,
@@ -344,33 +344,22 @@ impl FastVm {
                 .map(|port| (port.name.clone(), Some(port.id), port.ty.clone(), None))
                 .collect();
 
-            // 4. 当前节点的临时引脚值（输入 + 已就绪 Effect 输出）
+            // 4. 当前节点的临时引脚值（与 read_debug_pin 共用统一有效性判定，避免 Snapshot 与 Watch 矛盾）
             let mut temporaries = Vec::new();
             if let Some(nid) = node_id.as_deref() {
                 for binding in chunk.debug.pins_for_node(nid) {
-                    if binding.input {
-                        if let Some(val) = self.value_stack.get(frame.base + binding.reg as usize) {
-                            let pub_val = val.to_value_cloned();
-                            temporaries.push((binding.pin.clone(), pub_val.value_type(), pub_val));
-                        }
-                    } else if binding.effect_slot != u16::MAX
-                        && frame.is_effect_ready(binding.effect_slot)
-                        && pause.is_none_or(|p| {
-                            p.cursor.frame != fid
-                                || p.cursor.runtime_node != nid
-                                || !matches!(
-                                    p.cursor.phase,
-                                    DebugPhase::BeforeNode | DebugPhase::BeforeEffect
-                                )
-                        })
-                        && let Some(val) = self.value_stack.get(frame.base + binding.reg as usize)
+                    if !binding.input && binding.effect_slot == u16::MAX {
+                        continue;
+                    }
+                    if let (Some(pub_val), DebugPinState::Cached) =
+                        self.resolve_debug_binding(frame, chunk, fid, nid, binding, pause)
                     {
-                        let pub_val = val.to_value_cloned();
-                        temporaries.push((
-                            format!("output.{}", binding.pin),
-                            pub_val.value_type(),
-                            pub_val,
-                        ));
+                        let name = if binding.input {
+                            binding.pin.clone()
+                        } else {
+                            format!("output.{}", binding.pin)
+                        };
+                        temporaries.push((name, pub_val.value_type(), pub_val));
                     }
                 }
             }
@@ -443,8 +432,24 @@ impl FastVm {
             return Ok((None, DebugPinState::NotEvaluated));
         };
 
-        // Effect 输出引脚：必须该 Effect 槽位已就绪，且当前未停在该节点执行前阶段。
-        if !input && binding.effect_slot != u16::MAX {
+        Ok(self.resolve_debug_binding(frame, chunk, frame_id, node_id, binding, pause))
+    }
+
+    /// 供 `collect_debug_frames`（Snapshot）与 `read_debug_pin`（Watch）共用的统一引脚有效性解析：
+    /// - Effect 输出严格检查就绪位与暂停阶段；
+    /// - 非 Effect 寄存器已开启写入追踪时检查 `reg_written`；
+    /// - 动态中途附加调试且帧未开启写入追踪时，仅信任必然已初始化的参数槽与局部变量槽，
+    ///   其余未追踪临时寄存器统一返回 `NotEvaluated`，绝不将未求值/复用残留误报为 `Cached`。
+    fn resolve_debug_binding(
+        &self,
+        frame: &VmFrame,
+        chunk: &CompiledChunk,
+        frame_id: FrameId,
+        node_id: &str,
+        binding: &DebugPinBinding,
+        pause: Option<&DebugPause>,
+    ) -> (Option<Value>, DebugPinState) {
+        if !binding.input && binding.effect_slot != u16::MAX {
             let blocked_by_pause = pause.is_some_and(|p| {
                 p.cursor.frame == frame_id
                     && p.cursor.runtime_node == node_id
@@ -454,38 +459,41 @@ impl FastVm {
                     )
             });
             if !frame.is_effect_ready(binding.effect_slot) || blocked_by_pause {
-                return Ok((None, DebugPinState::NotEvaluated));
+                return (None, DebugPinState::NotEvaluated);
             }
-        } else if frame.reg_written_tracked && !frame.reg_written.is_ready(binding.reg) {
-            // 非 Effect 寄存器在开启写入追踪时，尚未写入或回滚清除的寄存器不得误报 Cached。
-            return Ok((None, DebugPinState::NotEvaluated));
+        } else if frame.reg_written_tracked {
+            if !frame.reg_written.is_ready(binding.reg) {
+                return (None, DebugPinState::NotEvaluated);
+            }
+        } else {
+            let reg = binding.reg as usize;
+            let in_params = reg < chunk.inputs.len();
+            let local_start = chunk.local_base as usize;
+            let local_end = local_start + chunk.local_defaults.len();
+            let in_locals = reg >= local_start && reg < local_end;
+            if !in_params && !in_locals {
+                return (None, DebugPinState::NotEvaluated);
+            }
         }
 
         let Some(vm_val) = self.value_stack.get(frame.base + binding.reg as usize) else {
-            return Ok((None, DebugPinState::NotEvaluated));
+            return (None, DebugPinState::NotEvaluated);
         };
-        Ok((Some(vm_val.to_value_cloned()), DebugPinState::Cached))
+        (Some(vm_val.to_value_cloned()), DebugPinState::Cached)
     }
 
     /// 供 `debug_failure_snapshot` 读取故障发生时各活跃帧对应源码节点的引脚快照（与普通快照调用点定位口径一致）。
     pub(crate) fn fault_frame_graphs(&self) -> Vec<(FrameId, GraphId, Option<String>)> {
-        let len = self.frames.len();
         self.frames
             .iter()
-            .enumerate()
             .rev()
-            .map(|(idx, frame)| {
+            .map(|frame| {
                 let chunk = self.module.chunk(frame.chunk_idx);
                 let fid = frame.ensure_frame_id();
-                let is_top = idx + 1 == len;
-                let node = if is_top {
-                    chunk.node_at_pc(frame.pc.saturating_sub(1)).or_else(|| chunk.node_at_pc(frame.pc))
-                } else {
-                    chunk
-                        .node_at_pc(frame.pc.saturating_sub(1))
-                        .or_else(|| chunk.node_at_pc(frame.pc))
-                }
-                .map(str::to_owned);
+                let node = chunk
+                    .node_at_pc(frame.pc.saturating_sub(1))
+                    .or_else(|| chunk.node_at_pc(frame.pc))
+                    .map(str::to_owned);
                 (fid, chunk.graph_id, node)
             })
             .collect()

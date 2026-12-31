@@ -662,6 +662,8 @@ impl FastVm {
                 }
                 continue;
             };
+            let exec_frame_idx = frame_idx;
+            let exec_chunk_idx = chunk_idx;
             pc += 1;
 
             match instr.op {
@@ -1725,8 +1727,19 @@ impl FastVm {
                     match self.exec_host_op(host, frame_idx, chunk_idx, base, instr.a, as_exec)? {
                         M2Flow::Jump(target) => pc = target,
                         M2Flow::Continue => {
-                            // 纯求值查询在耗尽本切片步数时立即让出，保证跨切片 epoch 变更能回退重算。
+                            // 纯求值查询已完成并写入输出寄存器，若在切片边界让出须先补标调试写入位再返回。
                             if !as_exec && *remaining == 0 {
+                                if SINGLE_STEP
+                                    && let Some(frame) = self.frames.get_mut(exec_frame_idx)
+                                    && frame.reg_written_tracked
+                                    && frame.chunk_idx == exec_chunk_idx
+                                {
+                                    mark_instr_written_regs(
+                                        &mut frame.reg_written,
+                                        self.module.chunk(exec_chunk_idx),
+                                        instr,
+                                    );
+                                }
                                 self.state = InvocationState::Yielded;
                                 return Ok(());
                             }
@@ -1760,6 +1773,17 @@ impl FastVm {
                     self.frames[frame_idx].pc = pc as u32;
                     self.exec_collection_op(chunk_idx, base, instr.a, instr.b, remaining)?;
                     if self.step_debt > 0 {
+                        if SINGLE_STEP
+                            && let Some(frame) = self.frames.get_mut(exec_frame_idx)
+                            && frame.reg_written_tracked
+                            && frame.chunk_idx == exec_chunk_idx
+                        {
+                            mark_instr_written_regs(
+                                &mut frame.reg_written,
+                                self.module.chunk(exec_chunk_idx),
+                                instr,
+                            );
+                        }
                         self.state = InvocationState::Yielded;
                         return Ok(());
                     }
@@ -1808,8 +1832,19 @@ impl FastVm {
                     )? {
                         M2Flow::Jump(target) => pc = target,
                         M2Flow::Continue => {
-                            // 纯求值外部库查询在耗尽本切片步数时立即让出，保证跨切片 epoch 变更能回退重算。
+                            // 纯求值外部库查询已完成写入，切片边界让出前补标调试写入位再返回。
                             if !as_exec && *remaining == 0 {
+                                if SINGLE_STEP
+                                    && let Some(frame) = self.frames.get_mut(exec_frame_idx)
+                                    && frame.reg_written_tracked
+                                    && frame.chunk_idx == exec_chunk_idx
+                                {
+                                    mark_instr_written_regs(
+                                        &mut frame.reg_written,
+                                        self.module.chunk(exec_chunk_idx),
+                                        instr,
+                                    );
+                                }
                                 self.state = InvocationState::Yielded;
                                 return Ok(());
                             }
@@ -1820,14 +1855,19 @@ impl FastVm {
                 }
             }
             if SINGLE_STEP {
+                // 使用指令执行前的原始 `(exec_frame_idx, exec_chunk_idx)` 标记写入位，
+                // 防止切帧后误拿新帧的 chunk 描述符解释旧指令。
+                if let Some(orig_frame) = self.frames.get_mut(exec_frame_idx)
+                    && orig_frame.reg_written_tracked
+                    && orig_frame.chunk_idx == exec_chunk_idx
+                {
+                    mark_instr_written_regs(
+                        &mut orig_frame.reg_written,
+                        self.module.chunk(exec_chunk_idx),
+                        instr,
+                    );
+                }
                 if let Some(frame) = self.frames.get_mut(frame_idx) {
-                    if frame.reg_written_tracked && frame.chunk_idx == chunk_idx {
-                        mark_instr_written_regs(
-                            &mut frame.reg_written,
-                            self.module.chunk(chunk_idx),
-                            instr,
-                        );
-                    }
                     frame.pc = pc as u32;
                 }
                 return Ok(());
@@ -2036,10 +2076,13 @@ impl FastVm {
                             *pc = top.pc as usize;
                             return Ok(false);
                         }
-                        // 遍历结束：写入 `count` 输出并跳转至 `completed_pc`。
+                        // 遍历结束：写入 `count` 输出并同步调试写入位，随后跳转至 `completed_pc`。
                         if let Some(reg) = count_reg {
                             self.value_stack[*base + reg as usize] =
                                 VmVal::Int(array.items().len() as i64);
+                            if self.frames[frame_idx].reg_written_tracked {
+                                self.frames[frame_idx].reg_written.mark_ready(reg);
+                            }
                         }
                         self.frames[frame_idx].mark_effect_ready(effect_slot);
                         *pc = completed_pc as usize;

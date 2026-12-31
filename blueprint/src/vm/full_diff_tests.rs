@@ -5116,3 +5116,192 @@ fn batch1_array_make_preflights_before_clone_and_format_text_dedups_aliased_stri
         }
     }
 }
+
+#[test]
+fn batch2_debug_watch_and_snapshot_agree_on_untracked_temp_regs_and_print_string_channels() {
+    let mut ids = SequenceIdGenerator::new(895_000);
+    let owner = fixed_owner();
+
+    // 1. 未开启写入追踪的帧（模拟中途动态附加）：入口参数可读 Cached，
+    //    但未求值的临时寄存器在 Watch 与 Snapshot 中均不得误报 Cached。
+    {
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let in_port: PortId = ids.generate();
+        let out_port: PortId = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "in_x",
+            NodeKind::Input {
+                name: in_port.to_string(),
+                ty: ValueType::Int,
+            },
+        ));
+        g.add_node(Node::new("c1", NodeKind::Const { value: Value::Int(1) }));
+        g.add_node(Node::new("add", NodeKind::Add));
+        g.add_node(Node::new(
+            "ret",
+            NodeKind::Return {
+                outputs: BTreeMap::from([(out_port.to_string(), ValueType::Int)]),
+            },
+        ));
+        g.connect("in_x", "out", "add", "lhs").unwrap();
+        g.connect("c1", "out", "add", "rhs").unwrap();
+        g.connect("add", "sum", "ret", &out_port.to_string())
+            .unwrap();
+        g.connect_execution("begin", "then", "ret").unwrap();
+
+        let mut p = CompiledProgram::new(owner);
+        p.graphs.insert(gid, Arc::new(g));
+        let entry = EntryKey::Function(exp);
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![EntryPort {
+                    id: in_port,
+                    name: "x".into(),
+                    ty: ValueType::Int,
+                }],
+                outputs: vec![EntryPort {
+                    id: out_port,
+                    name: "out".into(),
+                    ty: ValueType::Int,
+                }],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        let module = prep.bytecode().expect("bytecode compiled").clone();
+        let limits = ExecutionLimits::default();
+        let budget = crate::run_support::RunBudget::with_limits(limits.clone());
+        let mut fast = crate::vm::FastVm::new(
+            prep,
+            module,
+            entry,
+            fixed_scope(),
+            BTreeMap::from([(in_port, Value::Int(42))]),
+            limits,
+            budget,
+            0,
+        )
+        .unwrap();
+        // 模拟已经步进过，中途动态附加调试（reg_written_tracked 保持 false）。
+        fast.stepped = true;
+        fast.enable_debug_tracking();
+        let frames = fast.collect_debug_frames(None);
+        assert_eq!(frames.len(), 1);
+        // 入口参数槽可读 Cached。
+        let (in_val, in_state) = fast
+            .read_debug_pin(frames[0].frame, gid, "in_x", "out", false, None)
+            .unwrap();
+        assert_eq!(in_state, crate::DebugPinState::Cached);
+        assert_eq!(in_val, Some(Value::Int(42)));
+        // 未求值的纯临时引脚（ret 的输入绑定于临时寄存器）Watch 必须报 NotEvaluated，
+        // 且 Snapshot temporaries 也不得暴露该未求值临时寄存器。
+        let (_, ret_in_state) = fast
+            .read_debug_pin(
+                frames[0].frame,
+                gid,
+                "ret",
+                &out_port.to_string(),
+                true,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            ret_in_state,
+            crate::DebugPinState::NotEvaluated,
+            "未追踪帧的临时寄存器不得误报 Cached"
+        );
+        assert!(
+            !frames[0]
+                .temporaries
+                .iter()
+                .any(|(name, _, _)| name == &out_port.to_string()),
+            "Snapshot 与 Watch 必须一致，不得暴露未求值临时寄存器"
+        );
+    }
+
+    // 2. PrintString 屏幕与日志通道均关闭时，不得因大消息正文虚扣 2×len retained 预算而失败。
+    {
+        let gid: GraphId = ids.generate();
+        let exp = ids.generate();
+        let mut g = Graph::new();
+        g.add_node(Node::new("begin", NodeKind::BeginPlay));
+        g.add_node(Node::new(
+            "msg",
+            NodeKind::Const {
+                value: Value::Str("M".repeat(24 * 1024)),
+            },
+        ));
+        g.add_node(Node::new(
+            "off",
+            NodeKind::Const {
+                value: Value::Bool(false),
+            },
+        ));
+        g.add_node(Node::new(
+            "col",
+            NodeKind::Const {
+                value: Value::Color([1.0, 1.0, 1.0, 1.0]),
+            },
+        ));
+        g.add_node(Node::new(
+            "dur",
+            NodeKind::Const {
+                value: Value::Float(1.0),
+            },
+        ));
+        g.add_node(Node::new(
+            "key",
+            NodeKind::Const {
+                value: Value::Name(String::new()),
+            },
+        ));
+        g.add_node(Node::new("ps", NodeKind::PrintString));
+        g.connect("msg", "out", "ps", "in").unwrap();
+        g.connect("off", "out", "ps", "print_to_screen").unwrap();
+        g.connect("off", "out", "ps", "print_to_log").unwrap();
+        g.connect("col", "out", "ps", "text_color").unwrap();
+        g.connect("dur", "out", "ps", "duration").unwrap();
+        g.connect("key", "out", "ps", "key").unwrap();
+        g.connect_execution("begin", "then", "ps").unwrap();
+
+        let mut p = CompiledProgram::new(owner);
+        p.graphs.insert(gid, Arc::new(g));
+        let entry = EntryKey::Task(exp);
+        p.entries.insert(
+            entry,
+            CompiledEntry {
+                graph: gid,
+                node: "begin".into(),
+                inputs: vec![],
+                outputs: vec![],
+            },
+        );
+        let prep = PreparedProgram::prepare(Arc::new(p)).unwrap();
+        assert!(prep.bytecode().is_some());
+        let mut host = FullDiffHost::default();
+        // 预算足以初始化帧，但明显小于 2 × 24 KiB（若双关通道仍虚扣则会 Fault）。
+        let mut vm = ProgramInvocation::new_prepared(
+            prep,
+            entry,
+            fixed_scope(),
+            BTreeMap::new(),
+            ExecutionLimits {
+                retained_bytes: 32 * 1024,
+                ..ExecutionLimits::default()
+            },
+        )
+        .unwrap();
+        let res = vm.step(&mut host, 100);
+        assert!(
+            matches!(res.state, InvocationState::Completed(_)),
+            "PrintString 双通道关闭时不应虚扣 2×len 预算，实际: {:?}",
+            res.state
+        );
+        assert!(host.messages.is_empty());
+    }
+}

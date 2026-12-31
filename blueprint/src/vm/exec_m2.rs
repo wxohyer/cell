@@ -341,9 +341,9 @@ impl FastVm {
         let duration = checked_duration(raw)?;
         let module = self.module.clone();
         let desc = &module.chunk(chunk_idx).delays[desc_idx as usize];
-        self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
 
         if duration.is_zero() {
+            self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
             return Ok(M2Flow::Jump(desc.completed_pc as usize));
         }
 
@@ -351,14 +351,11 @@ impl FastVm {
         let has_other_paths =
             self.cont_stack.len() > cont_base || !self.frames[frame_idx].delayed_paths.is_empty();
 
-        let ordinal = {
-            let f = &mut self.frames[frame_idx];
-            f.ordinal = f
-                .ordinal
-                .checked_add(1)
-                .ok_or("execution ordinal overflow")?;
-            f.ordinal
-        };
+        // 先校验 ordinal 溢出、deadline 溢出与预算预留，全部成功后再提交 effect ready、ordinal 与延迟路径。
+        let next_ordinal = self.frames[frame_idx]
+            .ordinal
+            .checked_add(1)
+            .ok_or("execution ordinal overflow")?;
 
         if has_other_paths {
             let now = host
@@ -368,17 +365,21 @@ impl FastVm {
                 .checked_add(duration)
                 .ok_or("flow delay time overflow")?;
             self.budget.retain(desc.node_id.len() + 64)?;
+            self.frames[frame_idx].ordinal = next_ordinal;
+            self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
             self.frames[frame_idx]
                 .delayed_paths
                 .push(Reverse(VmDelayedPath {
                     deadline,
-                    ordinal,
+                    ordinal: next_ordinal,
                     node_id: desc.node_id.clone(),
                     route: VmDelayRoute::Completed(desc.completed_pc),
                 }));
             return Ok(M2Flow::EndBranch);
         }
 
+        self.frames[frame_idx].ordinal = next_ordinal;
+        self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
         self.frames[frame_idx].pc = desc.completed_pc;
         self.pending_suspend = Some(PendingSuspend::Delay {
             node_id: desc.node_id.clone(),
@@ -1195,7 +1196,20 @@ impl FastVm {
                     Value::Name(_) | Value::Str(_) => None,
                     _ => return Err(format!("Print String expects name on {}.key", desc.node_id)),
                 };
-                self.budget.retain(message.len().saturating_mul(2))?;
+                // 按实际开启的输出通道数量及屏幕通道 key 长度精准计费，避免双关通道虚扣或漏算长 key。
+                let active_channels = usize::from(print_to_screen) + usize::from(print_to_log);
+                let screen_key_bytes = if print_to_screen {
+                    key.as_ref().map_or(0, String::len)
+                } else {
+                    0
+                };
+                let retain_bytes = message
+                    .len()
+                    .saturating_mul(active_channels)
+                    .saturating_add(screen_key_bytes);
+                if retain_bytes > 0 {
+                    self.budget.retain(retain_bytes)?;
+                }
                 if print_to_screen {
                     messages.push(RuntimeMessage {
                         scope: self.scope,
@@ -1556,6 +1570,9 @@ impl FastVm {
         if array.items().is_empty() {
             if let Some(reg) = desc.count_reg {
                 self.value_stack[base + reg as usize] = VmVal::Int(0);
+                if self.frames[frame_idx].reg_written_tracked {
+                    self.frames[frame_idx].reg_written.mark_ready(reg);
+                }
             }
             self.frames[frame_idx].mark_effect_ready(desc.effect_slot);
             return Ok(M2Flow::Jump(desc.completed_pc as usize));

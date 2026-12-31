@@ -1173,26 +1173,26 @@ impl CompiledChunk {
     }
 
     /// 迭代三色 DFS 检测零成本控制流图是否存在环。
+    /// 仅在栈上保存 `(pc, edge_idx)` 游标，直接按需读取侧表出边，彻底消除 `O(N×M)` 后继列表克隆放大。
     fn verify_no_uncharged_cycles(&self) -> Result<(), &'static str> {
         let n = self.code.len();
         // 0 = 未访问, 1 = 当前栈中, 2 = 已完成
         let mut color = vec![0u8; n];
-        let mut edges: Vec<u32> = Vec::new();
-        let mut stack: Vec<(usize, Vec<u32>, usize)> = Vec::new();
+        let mut stack: Vec<(usize, usize)> = Vec::new();
 
         for start in 0..n {
             if color[start] != 0 {
                 continue;
             }
             color[start] = 1;
-            edges.clear();
-            self.collect_zero_cost_succs(start, &mut edges);
-            stack.push((start, std::mem::take(&mut edges), 0));
+            stack.push((start, 0));
 
-            while let Some((node, succs, idx)) = stack.last_mut() {
-                if *idx < succs.len() {
-                    let next_pc = succs[*idx] as usize;
-                    *idx += 1;
+            while let Some((node, edge_idx)) = stack.last_mut() {
+                let cur_pc = *node;
+                let cur_edge = *edge_idx;
+                if let Some(next_pc_u32) = self.zero_cost_succ_at(cur_pc, cur_edge) {
+                    *edge_idx = cur_edge + 1;
+                    let next_pc = next_pc_u32 as usize;
                     if next_pc >= n {
                         // `pc == code_len` 为虚拟退出汇点，无出边。
                         continue;
@@ -1201,14 +1201,12 @@ impl CompiledChunk {
                         1 => return Err("uncharged control-flow cycle detected"),
                         0 => {
                             color[next_pc] = 1;
-                            let mut next_edges = Vec::new();
-                            self.collect_zero_cost_succs(next_pc, &mut next_edges);
-                            stack.push((next_pc, next_edges, 0));
+                            stack.push((next_pc, 0));
                         }
                         _ => {}
                     }
                 } else {
-                    color[*node] = 2;
+                    color[cur_pc] = 2;
                     stack.pop();
                 }
             }
@@ -1216,89 +1214,106 @@ impl CompiledChunk {
         Ok(())
     }
 
-    /// 收集单条指令在不经过正成本 `ChargeBlock` 时的全部零成本直接后继 PC。
-    fn collect_zero_cost_succs(&self, pc: usize, out: &mut Vec<u32>) {
+    /// 零分配按索引返回单条指令在不经过正成本 `ChargeBlock` 时的第 `edge_idx` 条直接后继 PC。
+    #[inline]
+    fn zero_cost_succ_at(&self, pc: usize, edge_idx: usize) -> Option<u32> {
         use super::opcode::Opcode;
         let instr = self.code[pc];
         let fallthrough = (pc + 1) as u32;
         match instr.op {
-            // 计费屏障、主动让出或终止点：无零成本出边。
+            // 计费屏障、主动让出或终止/弹续体点：无零成本直接出边（续体循环重入在执行器内均有独立正成本扣费）。
             Opcode::ChargeBlock
             | Opcode::Yield
             | Opcode::Return
             | Opcode::Trap
-            | Opcode::EndBranch => {}
-            Opcode::Jump => out.push(instr.jump_target()),
-            Opcode::JumpIfFalse | Opcode::JumpIfTrue | Opcode::EnterWhileCont => {
-                out.push(fallthrough);
-                out.push(instr.jump_target());
-            }
+            | Opcode::EndBranch
+            | Opcode::BreakFor => None,
+            Opcode::Jump => (edge_idx == 0).then(|| instr.jump_target()),
+            Opcode::JumpIfFalse | Opcode::JumpIfTrue | Opcode::EnterWhileCont => match edge_idx {
+                0 => Some(fallthrough),
+                1 => Some(instr.jump_target()),
+                _ => None,
+            },
             Opcode::SwitchInt => {
                 let d = &self.switch_ints[instr.b as usize];
-                out.push(d.default_pc);
-                out.extend_from_slice(&d.case_pcs);
+                if edge_idx == 0 {
+                    Some(d.default_pc)
+                } else {
+                    d.case_pcs.get(edge_idx - 1).copied()
+                }
             }
             Opcode::SwitchStr => {
                 let d = &self.switch_strs[instr.b as usize];
-                out.push(d.default_pc);
-                for &(_, tpc) in &d.cases {
-                    out.push(tpc);
+                if edge_idx == 0 {
+                    Some(d.default_pc)
+                } else {
+                    d.cases.get(edge_idx - 1).map(|&(_, tpc)| tpc)
                 }
             }
             Opcode::PushSeqCont => {
-                out.push(fallthrough);
                 let d = &self.seq_conts[instr.a as usize];
-                out.extend_from_slice(&d.remaining_pcs);
+                if edge_idx == 0 {
+                    Some(fallthrough)
+                } else {
+                    d.remaining_pcs.get(edge_idx - 1).copied()
+                }
             }
             Opcode::EnterForCont => {
                 let d = &self.for_conts[instr.a as usize];
-                out.push(d.body_pc);
-                out.push(d.completed_pc);
+                match edge_idx {
+                    0 => Some(d.body_pc),
+                    1 => Some(d.completed_pc),
+                    _ => None,
+                }
             }
             Opcode::StatefulFlow => {
                 let d = &self.stateful_flows[instr.a as usize];
-                out.push(d.fallthrough_pc);
-                out.extend_from_slice(&d.output_pcs);
+                if edge_idx == 0 {
+                    Some(d.fallthrough_pc)
+                } else {
+                    d.output_pcs.get(edge_idx - 1).copied()
+                }
             }
-            Opcode::Delay => {
-                let d = &self.delays[instr.b as usize];
-                out.push(d.completed_pc);
-            }
+            Opcode::Delay => (edge_idx == 0).then(|| self.delays[instr.b as usize].completed_pc),
             Opcode::TimelineOp => {
                 let d = &self.timelines[instr.a as usize];
-                out.push(d.update_pc);
-                out.push(d.finished_pc);
-                out.push(d.fallthrough_pc);
-                for &(_, tpc) in &d.event_pcs {
-                    out.push(tpc);
+                match edge_idx {
+                    0 => Some(d.update_pc),
+                    1 => Some(d.finished_pc),
+                    2 => Some(d.fallthrough_pc),
+                    i => d.event_pcs.get(i - 3).map(|&(_, tpc)| tpc),
                 }
             }
-            Opcode::HostOp => {
+            Opcode::HostOp => (edge_idx == 0).then(|| {
                 if instr.flags == 0 {
-                    out.push(fallthrough);
+                    fallthrough
                 } else {
-                    out.push(self.host_ops[instr.a as usize].next_pc);
+                    self.host_ops[instr.a as usize].next_pc
                 }
-            }
+            }),
             Opcode::EmitEvent | Opcode::WaitEvent => {
-                out.push(self.events[instr.a as usize].next_pc);
+                (edge_idx == 0).then(|| self.events[instr.a as usize].next_pc)
             }
             Opcode::ForEachEnter => {
-                out.push(self.for_eaches[instr.a as usize].completed_pc);
+                (edge_idx == 0).then(|| self.for_eaches[instr.a as usize].completed_pc)
             }
             Opcode::PublicCall => {
-                out.push(self.public_calls[instr.a as usize].completed_pc);
+                (edge_idx == 0).then(|| self.public_calls[instr.a as usize].completed_pc)
             }
             Opcode::LibraryCall => {
                 if instr.flags == 0 {
-                    out.push(fallthrough);
+                    (edge_idx == 0).then_some(fallthrough)
                 } else {
                     let d = &self.lib_calls[instr.a as usize];
-                    out.push(d.then_pc);
-                    out.push(d.failed_pc);
+                    match edge_idx {
+                        0 => Some(d.then_pc),
+                        1 => Some(d.failed_pc),
+                        _ => None,
+                    }
                 }
             }
-            _ => out.push(fallthrough),
+            // 普通顺序执行指令：仅存在唯一顺序后继 `pc + 1`。
+            _ => (edge_idx == 0).then_some(fallthrough),
         }
     }
 }

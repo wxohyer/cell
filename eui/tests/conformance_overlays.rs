@@ -711,3 +711,158 @@ fn manager_queries_do_not_skip_modal_or_custom_focus_scope_barriers() {
         );
     }
 }
+
+#[test]
+fn modal_select_ime_search_escape_and_space_respect_priority_chain() {
+    let background = Button::new("before modal");
+    let background_id = background.id();
+    let select = grouped_select();
+    let select_id = select.id();
+    let mut modal = Modal::new(Box::new(select));
+    modal.set_visible(false);
+    modal.set_dismiss_on_escape(true);
+    let modal_id = modal.id();
+    let mut root = OverlayPanel::new();
+    root.push(background, OverlaySlot::default()).unwrap();
+    root.push(modal, OverlaySlot::default()).unwrap();
+    let mut runtime = UiRuntime::new(UiScene::new(root));
+    runtime.update(SIZE);
+    runtime.scene_mut().request_focus(background_id);
+    runtime.update(SIZE);
+    assert_eq!(runtime.scene().focused_widget(), Some(background_id));
+    runtime
+        .scene_mut()
+        .with_widget_mut_preserving_structure(modal_id, |w| {
+            w.as_any_mut()
+                .downcast_mut::<Modal>()
+                .unwrap()
+                .set_visible(true)
+        })
+        .unwrap();
+    runtime.update(SIZE);
+    let mut input = UiInputCollector::default();
+    assert_eq!(
+        action_kinds(&key(&mut runtime, &mut input, UiInputKey::Space), select_id),
+        vec![UiActionKind::Opened]
+    );
+    // Active IME composition takes priority over Space/Enter/Escape.
+    input.preedit_text("zuo", Some((0, 3)));
+    frame(&mut runtime, &mut input);
+    assert!(key(&mut runtime, &mut input, UiInputKey::Space).actions.is_empty());
+    assert!(key(&mut runtime, &mut input, UiInputKey::Enter).actions.is_empty());
+    assert!(select_open(runtime.scene(), select_id));
+    assert!(modal_visible(runtime.scene(), modal_id));
+    // First Escape cancels IME preedit only.
+    assert!(escape(&mut runtime, &mut input).actions.is_empty());
+    assert!(select_open(runtime.scene(), select_id));
+    assert!(modal_visible(runtime.scene(), modal_id));
+    // Multi-word search with Space does not prematurely commit/close.
+    input.insert_text("left");
+    frame(&mut runtime, &mut input);
+    assert!(key(&mut runtime, &mut input, UiInputKey::Space).actions.is_empty());
+    input.insert_text(" button");
+    frame(&mut runtime, &mut input);
+    assert!(select_open(runtime.scene(), select_id));
+    // Second Escape closes Select, third closes Modal and restores focus.
+    assert_eq!(
+        action_kinds(&escape(&mut runtime, &mut input), select_id),
+        vec![UiActionKind::Closed]
+    );
+    assert!(modal_visible(runtime.scene(), modal_id));
+    assert_eq!(
+        action_kinds(&escape(&mut runtime, &mut input), modal_id),
+        vec![UiActionKind::Dismissed]
+    );
+    assert!(!modal_visible(runtime.scene(), modal_id));
+    assert_eq!(runtime.scene().focused_widget(), Some(background_id));
+}
+
+#[test]
+fn modal_close_after_previous_focus_removed_clears_focus_safely() {
+    let mut host = VBox::new();
+    let background = host.push(Button::new("ephemeral"));
+    let host_id = host.id();
+    let mut modal = Modal::new(Box::new(Button::new("inside")));
+    modal.set_visible(false);
+    modal.set_dismiss_on_escape(true);
+    let modal_id = modal.id();
+    let mut root = OverlayPanel::new();
+    root.push(host, OverlaySlot::default()).unwrap();
+    root.push(modal, OverlaySlot::default()).unwrap();
+    let mut runtime = UiRuntime::new(UiScene::new(root));
+    runtime.update(SIZE);
+    runtime.scene_mut().request_focus(background);
+    runtime.update(SIZE);
+    assert_eq!(runtime.scene().focused_widget(), Some(background));
+    runtime
+        .scene_mut()
+        .with_widget_mut_preserving_structure(modal_id, |w| {
+            w.as_any_mut()
+                .downcast_mut::<Modal>()
+                .unwrap()
+                .set_visible(true)
+        })
+        .unwrap();
+    runtime.update(SIZE);
+    // Remove the previously focused control while the modal is open.
+    runtime
+        .scene_mut()
+        .with_widget_mut(host_id, |w| {
+            w.as_any_mut().downcast_mut::<VBox>().unwrap().clear();
+        })
+        .unwrap();
+    runtime.update(SIZE);
+    let mut input = UiInputCollector::default();
+    let output = escape(&mut runtime, &mut input);
+    assert_eq!(action_kinds(&output, modal_id), vec![UiActionKind::Dismissed]);
+    assert!(!modal_visible(runtime.scene(), modal_id));
+    assert_eq!(runtime.scene().focused_widget(), None);
+}
+
+#[test]
+fn blocking_overlay_prevents_wheel_from_scrolling_background_scroll_view() {
+    let mut content = VBox::new();
+    for i in 0..30 {
+        content.push(Label::new(format!("line-{i}")));
+    }
+    let scroll = eui::widgets::ScrollView::with_content(Box::new(content));
+    let scroll_id = scroll.id();
+    let mut modal = Modal::new(Box::new(Label::new("foreground")));
+    modal.set_visible(true);
+    let mut root = OverlayPanel::new();
+    root.push(
+        scroll,
+        OverlaySlot {
+            horizontal: Align::Stretch,
+            vertical: Align::Stretch,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    root.push(modal, OverlaySlot::default()).unwrap();
+    let mut runtime = UiRuntime::new(UiScene::new(root));
+    runtime.update(SIZE);
+    let before = runtime
+        .scene()
+        .with_widget(scroll_id, |w| {
+            w.as_any()
+                .downcast_ref::<eui::widgets::ScrollView>()
+                .unwrap()
+                .scroll_offset()
+        })
+        .unwrap();
+    let mut input = UiInputCollector::default();
+    input.pointer_moved(Vec2::new(10., 10.));
+    input.scroll(Vec2::new(0., -180.));
+    frame(&mut runtime, &mut input);
+    let after = runtime
+        .scene()
+        .with_widget(scroll_id, |w| {
+            w.as_any()
+                .downcast_ref::<eui::widgets::ScrollView>()
+                .unwrap()
+                .scroll_offset()
+        })
+        .unwrap();
+    assert_eq!(after, before);
+}

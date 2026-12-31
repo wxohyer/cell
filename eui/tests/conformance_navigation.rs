@@ -605,3 +605,147 @@ fn handled_navigation_stops_at_focused_control_but_unknown_and_modified_keys_bub
         );
     }
 }
+
+#[test]
+fn list_and_tree_page_keys_move_by_page_skip_disabled_and_stop_propagation() {
+    // 25 items so PageDown jumps by a page (10) instead of directly to the end.
+    let mut items = (0..25)
+        .map(|i| ListItem::new(format!("row-{i}")).with_enabled(i != 10))
+        .collect::<Vec<_>>();
+    let item_ids = items.iter().map(|item| item.id).collect::<Vec<_>>();
+    let list = ListView::from_items(items.drain(..));
+    let list_id = list.id();
+    let bubbled = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let parent = KeyAncestor {
+        id: WidgetId::new_v4(),
+        child: Box::new(list),
+        bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        bubbled: bubbled.clone(),
+    };
+    let mut runtime = UiRuntime::new(UiScene::new(parent));
+    runtime.update(SIZE);
+    let mut input = UiInputCollector::default();
+    key(&mut runtime, &mut input, UiInputKey::Tab);
+    assert_eq!(
+        read::<ListView, _>(&runtime, list_id, ListView::focused_item),
+        Some(item_ids[0])
+    );
+    key(&mut runtime, &mut input, UiInputKey::PageDown);
+    assert_eq!(
+        read::<ListView, _>(&runtime, list_id, ListView::focused_item),
+        Some(item_ids[11]),
+        "disabled row 10 is skipped so enabled index 10 is item 11"
+    );
+    key(&mut runtime, &mut input, UiInputKey::PageDown);
+    assert_eq!(
+        read::<ListView, _>(&runtime, list_id, ListView::focused_item),
+        Some(item_ids[21])
+    );
+    key(&mut runtime, &mut input, UiInputKey::PageDown);
+    assert_eq!(
+        read::<ListView, _>(&runtime, list_id, ListView::focused_item),
+        Some(item_ids[24])
+    );
+    key(&mut runtime, &mut input, UiInputKey::PageUp);
+    assert_eq!(
+        read::<ListView, _>(&runtime, list_id, ListView::focused_item),
+        Some(item_ids[14])
+    );
+    assert_eq!(bubbled.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    let mut tree = TreeView::new();
+    let mut node_ids = Vec::new();
+    for i in 0..25 {
+        let mut node = TreeNode::new(format!("node-{i}"));
+        node.enabled = i != 10;
+        node_ids.push(node.id);
+        tree.add_root(node);
+    }
+    let tree_id = tree.id();
+    let bubbled = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let parent = KeyAncestor {
+        id: WidgetId::new_v4(),
+        child: Box::new(tree),
+        bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        bubbled: bubbled.clone(),
+    };
+    let mut runtime = UiRuntime::new(UiScene::new(parent));
+    runtime.update(SIZE);
+    let mut input = UiInputCollector::default();
+    key(&mut runtime, &mut input, UiInputKey::Tab);
+    key(&mut runtime, &mut input, UiInputKey::Home);
+    assert_eq!(
+        read::<TreeView, _>(&runtime, tree_id, TreeView::selected),
+        Some(node_ids[0])
+    );
+    key(&mut runtime, &mut input, UiInputKey::PageDown);
+    assert_eq!(
+        read::<TreeView, _>(&runtime, tree_id, TreeView::selected),
+        Some(node_ids[11])
+    );
+    key(&mut runtime, &mut input, UiInputKey::PageUp);
+    assert_eq!(
+        read::<TreeView, _>(&runtime, tree_id, TreeView::selected),
+        Some(node_ids[0])
+    );
+    assert_eq!(bubbled.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[test]
+fn tree_handled_navigation_stops_propagation_and_modified_keys_bubble() {
+    let child = TreeNode::new("child");
+    let mut root = TreeNode::new("root");
+    root.children.push(child);
+    let mut tree = TreeView::new();
+    tree.add_root(root);
+    let tree_id = tree.id();
+    let bubbled = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let parent = KeyAncestor {
+        id: WidgetId::new_v4(),
+        child: Box::new(tree),
+        bounds: math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        bubbled: bubbled.clone(),
+    };
+    let mut runtime = UiRuntime::new(UiScene::new(parent));
+    runtime.update(SIZE);
+    let mut input = UiInputCollector::default();
+    key(&mut runtime, &mut input, UiInputKey::Tab);
+    for nav in [
+        UiInputKey::ArrowDown,
+        UiInputKey::ArrowRight,
+        UiInputKey::ArrowLeft,
+        UiInputKey::Home,
+        UiInputKey::End,
+        UiInputKey::Enter,
+        UiInputKey::Space,
+    ] {
+        key(&mut runtime, &mut input, nav);
+    }
+    assert_eq!(
+        bubbled.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "handled tree navigation and activation must not bubble to ancestor shortcuts"
+    );
+    let before = read::<TreeView, _>(&runtime, tree_id, TreeView::selected);
+    runtime.scene_mut().update_with_event(
+        SIZE,
+        UiInput::default(),
+        UiEventKind::Key(UiKeyEvent {
+            key: UiKey::ArrowDown,
+            repeat_count: 1,
+            modifiers: input::UiModifiers {
+                control: true,
+                ..Default::default()
+            },
+        }),
+    );
+    assert_eq!(
+        bubbled.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "modified shortcut must reach ancestor"
+    );
+    assert_eq!(
+        read::<TreeView, _>(&runtime, tree_id, TreeView::selected),
+        before
+    );
+}

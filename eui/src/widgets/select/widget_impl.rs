@@ -133,7 +133,9 @@ impl Widget for Select {
             content.min.x = rect.max.x;
             origin_x = rect.max.x + 5.0;
         }
-        if !(self.open && self.show_search && !self.search_query.is_empty())
+        if !(self.open
+            && self.show_search
+            && (!self.search_query.is_empty() || !self.search_preedit.is_empty()))
             && let Some(marker) = self.selected_option().and_then(SelectOption::marker)
         {
             content.max.x -= self.style.padding.x + self.field_action_space();
@@ -350,10 +352,18 @@ impl crate::widgets::widget::OverlayWidget for Select {
 
     fn dismiss_overlay(
         &mut self,
-        _reason: super::super::overlay::OverlayDismissReason,
+        reason: super::super::overlay::OverlayDismissReason,
     ) -> Option<WidgetUpdate> {
         if !self.open {
             return None;
+        }
+        // IME 组合输入优先于弹层关闭：首按 Esc 仅取消组合串。
+        if reason == super::super::overlay::OverlayDismissReason::Escape
+            && !self.search_preedit.is_empty()
+        {
+            self.search_preedit.clear();
+            self.dirty = true;
+            return Some(WidgetUpdate::default());
         }
         self.set_open(false);
         Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))

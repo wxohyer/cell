@@ -189,6 +189,7 @@ pub struct Select {
     show_search: bool,
     show_selected_group_icon: bool,
     search_query: String,
+    search_preedit: String,
     popup_row_limit: Option<usize>,
     first_visible_row: usize,
     visible_rows: usize,

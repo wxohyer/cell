@@ -13,7 +13,7 @@ use super::{
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
         EventContext, EventState, PointerButton, PointerEventKind, SemanticsRole, UiEvent,
-        UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
+        UiEventKind, UiEventPhase, UiKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
         WidgetUpdate, estimate_text_size,
     },
 };
@@ -1261,11 +1261,72 @@ impl Widget for TreeView {
                 PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
             }
         }
+        let handled_key = if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Key(key) = &event.kind
+        {
+            if key.modifiers.control || key.modifiers.alt || key.modifiers.command {
+                return;
+            }
+            if ctx.is_focused() && matches!(key.key, UiKey::PageUp | UiKey::PageDown) {
+                const PAGE_STEP: usize = 10;
+                let enabled_rows = self
+                    .rows
+                    .iter()
+                    .filter(|row| row.enabled)
+                    .map(|row| row.id)
+                    .collect::<Vec<_>>();
+                if !enabled_rows.is_empty() {
+                    let current = self
+                        .selected
+                        .and_then(|id| enabled_rows.iter().position(|row| *row == id));
+                    let step = PAGE_STEP.saturating_mul(key.repeat_count.max(1) as usize);
+                    let index = if key.key == UiKey::PageDown {
+                        current
+                            .map_or(0, |i| i.saturating_add(step))
+                            .min(enabled_rows.len().saturating_sub(1))
+                    } else {
+                        current
+                            .unwrap_or(enabled_rows.len().saturating_sub(1))
+                            .saturating_sub(step)
+                    };
+                    let previous_selected = self.selected;
+                    let previous_ids = self.selected_ids.clone();
+                    self.select_target(enabled_rows[index], key.modifiers.shift, false);
+                    let selection_changed =
+                        self.selected != previous_selected || self.selected_ids != previous_ids;
+                    if selection_changed {
+                        ctx.emit_action_value(UiActionKind::SelectionChanged, self.selection_value());
+                    }
+                    self.dirty = true;
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                return;
+            }
+            ctx.is_focused()
+                && self.rows.iter().any(|row| row.enabled)
+                && matches!(
+                    key.key,
+                    UiKey::ArrowUp
+                        | UiKey::ArrowDown
+                        | UiKey::ArrowLeft
+                        | UiKey::ArrowRight
+                        | UiKey::Home
+                        | UiKey::End
+                        | UiKey::Enter
+                        | UiKey::Space
+                )
+        } else {
+            false
+        };
         if let Some(interaction) =
             EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
         {
             let update = self.apply_event_state_impl(interaction, 0.0, ctx.motion_theme());
             ctx.apply_widget_update(update);
+            if handled_key {
+                ctx.stop_propagation();
+            }
         }
     }
 

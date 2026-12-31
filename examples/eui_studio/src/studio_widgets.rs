@@ -10,9 +10,15 @@ use cell_graphics::{
 };
 use cell_icons::IconRef;
 use eui::{
-    DeclarativeError, MenuItem, Renderer, SplitButton, SplitButtonKind, SplitButtonSize,
-    StrokeStyle, Theme, Toolbar, ToolbarItem, TreeGrid, TreeGridColumn, TreeGridRow,
-    TreeGridRowId, Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef,
+    ButtonGroup, ButtonGroupItem, ButtonGroupMode, ComboBox, DeclarativeError, Kbd,
+    KeyBindingEditor, MenuItem, Renderer, SearchBox, SplitButton, SplitButtonKind, SplitButtonSize,
+    StatusBar, StatusBarEntry, StatusBarTone, StrokeStyle, TagInput, Theme, Toolbar, ToolbarItem,
+    TreeGrid, TreeGridColumn, TreeGridRow, TreeGridRowId, Widget, WidgetFactoryRegistry, WidgetId,
+    WidgetInvalidation, WidgetRef,
+};
+use eui_components::{
+    CodeLanguage, CodeView, CommandPalette, CommandPaletteItem, Timeline, TimelineKeyframe,
+    TimelineTrack,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -103,7 +109,191 @@ pub fn register_studio_factories(registry: &mut WidgetFactoryRegistry) -> Result
         let mode = element.attribute("mode").unwrap_or("full");
         Ok(Box::new(build_demo_toolbar(mode)))
     })?;
+    registry.register("StudioButtonGroup", |element, _| {
+        let mode = element.attribute("mode").unwrap_or("multiple");
+        Ok(Box::new(build_demo_button_group(mode)))
+    })?;
+    registry.register("StudioKbd", |element, _| {
+        let keys: Vec<&str> = element
+            .attribute("keys")
+            .unwrap_or("⌘,K")
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let plus = element.attribute("plus") == Some("true");
+        Ok(Box::new(Kbd::new(keys).with_plus(plus)))
+    })?;
+    registry.register("StudioStatusBar", |_, _| Ok(Box::new(build_demo_status_bar())))?;
+    registry.register("StudioSearchBox", |element, _| {
+        let find = element.attribute("mode") == Some("find");
+        let mut s = SearchBox::new(if find {
+            "查找关键词… (Enter 下一处 · Esc 清空)"
+        } else {
+            "搜索组件、命令或文件…"
+        });
+        if find {
+            s = s.with_find_bar_controls();
+            s.set_query("SplitButton");
+            s.set_match_status(3, 12);
+        }
+        Ok(Box::new(s))
+    })?;
+    registry.register("StudioComboBox", |_, _| {
+        Ok(Box::new(
+            ComboBox::new(["50%", "75%", "100%", "125%", "150%", "200%", "适应窗口"])
+                .with_value("100%")
+                .with_placeholder("输入或选择缩放"),
+        ))
+    })?;
+    registry.register("StudioKeyBinding", |element, _| {
+        let conflict = element.attribute("conflict") == Some("true");
+        let mut ed = if conflict {
+            KeyBindingEditor::new(["⌘", "K"])
+        } else {
+            KeyBindingEditor::new(["⌘", "⇧", "P"])
+        };
+        if conflict {
+            ed.set_conflict(Some("与全局「命令面板」快捷键冲突".into()));
+        }
+        Ok(Box::new(ed))
+    })?;
+    registry.register("StudioTagInput", |element, _| {
+        let max = element
+            .attribute("max")
+            .and_then(|v| v.parse::<usize>().ok());
+        Ok(Box::new(
+            TagInput::new(["Rust", "Wasm", "GPU", "UI"])
+                .with_options(["Rust", "Wasm", "GPU", "UI", "Metal", "WGPU", "EUI"])
+                .with_max_visible_tags(max),
+        ))
+    })?;
+    registry.register("StudioCommandPalette", |_, _| {
+        Ok(Box::new(
+            CommandPalette::new(vec![
+                CommandPaletteItem::new("new_scene", "新建场景")
+                    .with_category("文件")
+                    .with_shortcut("⌘N"),
+                CommandPaletteItem::new("save", "保存当前快照")
+                    .with_category("文件")
+                    .with_shortcut("⌘S"),
+                CommandPaletteItem::new("toggle_theme", "切换浅色 / 深色主题")
+                    .with_category("外观")
+                    .with_shortcut("⌘⇧T"),
+                CommandPaletteItem::new("open_toolbar", "跳转到 Toolbar & SplitButton")
+                    .with_category("导航"),
+                CommandPaletteItem::new("export_wasm", "编译 WebAssembly 检查")
+                    .with_category("构建")
+                    .with_shortcut("⌘B"),
+                CommandPaletteItem::new("profiler", "性能分析器（规划中）")
+                    .with_category("诊断")
+                    .with_enabled(false),
+            ])
+            .with_inline(true),
+        ))
+    })?;
+    registry.register("StudioTimeline", |_, _| {
+        let mut tl = Timeline::new(
+            vec![
+                TimelineTrack::new(
+                    "pos",
+                    "位置 Position",
+                    vec![
+                        TimelineKeyframe::new(0),
+                        TimelineKeyframe::new(36),
+                        TimelineKeyframe::new(90),
+                    ],
+                ),
+                TimelineTrack::new(
+                    "opacity",
+                    "透明度 Opacity",
+                    vec![
+                        TimelineKeyframe::new(12).with_color(math::Color32::from_rgb(70, 201, 148)),
+                        TimelineKeyframe::new(72).with_color(math::Color32::from_rgb(70, 201, 148)),
+                    ],
+                ),
+                TimelineTrack::new(
+                    "scale",
+                    "缩放 Scale",
+                    vec![
+                        TimelineKeyframe::new(24).with_color(math::Color32::from_rgb(124, 156, 255)),
+                        TimelineKeyframe::new(60).with_color(math::Color32::from_rgb(124, 156, 255)),
+                        TimelineKeyframe::new(108).with_color(math::Color32::from_rgb(124, 156, 255)),
+                    ],
+                ),
+            ],
+            120,
+            30,
+        );
+        tl.set_current_frame(36);
+        Ok(Box::new(tl))
+    })?;
+    registry.register("StudioCodeView", |element, _| {
+        let mode = element.attribute("mode").unwrap_or("rust");
+        let cv = if mode == "diff" {
+            CodeView::new(
+                "@@ -12,6 +12,7 @@ fn handle_event(&mut self, event: &UiEvent) {\n     let mut dirty = false;\n-    self.focus_next();\n+    if self.enabled {\n+        self.focus_next_in_scope();\n+    }\n     return dirty;",
+                CodeLanguage::Diff,
+            )
+        } else {
+            let mut v = CodeView::new(
+                "// 使用 ButtonGroup + StatusBar 构建紧凑工具栏\npub fn build_bar() -> StatusBar {\n    let items = vec![\n        StatusBarEntry::left(\"ready\", \"就绪\"),\n        StatusBarEntry::right(\"enc\", \"UTF-8\"),\n    ];\n    StatusBar::new(items)\n}",
+                CodeLanguage::Rust,
+            );
+            v.set_active_line(Some(4));
+            v
+        };
+        Ok(Box::new(cv))
+    })?;
     Ok(())
+}
+
+fn build_demo_button_group(mode: &str) -> ButtonGroup {
+    match mode {
+        "single" => ButtonGroup::new(
+            ButtonGroupMode::Single,
+            vec![
+                ButtonGroupItem::new("left", "左对齐").with_active(true),
+                ButtonGroupItem::new("center", "居中"),
+                ButtonGroupItem::new("right", "右对齐"),
+            ],
+        ),
+        "action" => ButtonGroup::new(
+            ButtonGroupMode::Action,
+            vec![
+                ButtonGroupItem::new("undo", "撤销"),
+                ButtonGroupItem::new("redo", "重做"),
+                ButtonGroupItem::new("reset", "重置"),
+            ],
+        ),
+        _ => ButtonGroup::new(
+            ButtonGroupMode::Multiple,
+            vec![
+                ButtonGroupItem::new("bold", "B").with_active(true),
+                ButtonGroupItem::new("italic", "I"),
+                ButtonGroupItem::new("underline", "U").with_active(true),
+                ButtonGroupItem::new("strike", "S").with_enabled(false),
+            ],
+        ),
+    }
+}
+
+fn build_demo_status_bar() -> StatusBar {
+    let mut bar = StatusBar::new(vec![
+        StatusBarEntry::left("branch", "mathexpress")
+            .with_icon(IconRef::from_static("cell/navigation/folder"))
+            .with_clickable(true),
+        StatusBarEntry::left("ready", "就绪 · 0 错误")
+            .with_tone(StatusBarTone::Success),
+        StatusBarEntry::left("warn", "2 警告")
+            .with_tone(StatusBarTone::Warning)
+            .with_clickable(true),
+        StatusBarEntry::right("pos", "Ln 42, Col 18").with_clickable(true),
+        StatusBarEntry::right("encoding", "UTF-8"),
+        StatusBarEntry::right("zoom", "100%").with_tone(StatusBarTone::Accent).with_clickable(true),
+    ]);
+    bar.set_progress(Some(0.68));
+    bar
 }
 
 fn studio_icon(key: &str) -> Option<IconRef> {

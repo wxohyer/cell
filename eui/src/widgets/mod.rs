@@ -53,10 +53,12 @@ pub mod auto_complete;
 pub mod badge;
 pub mod breadcrumb;
 pub mod button;
+pub mod button_group;
 pub mod checkbox;
 pub mod collapse;
 #[cfg(feature = "color-picker")]
 pub mod color_picker;
+pub mod combo_box;
 pub mod context_menu;
 pub mod cursor;
 #[cfg(feature = "date-picker")]
@@ -81,6 +83,8 @@ pub mod input_number;
 pub mod inspector;
 #[cfg(feature = "inspector")]
 mod inspector_composite;
+pub mod kbd;
+pub mod key_binding_editor;
 pub mod label;
 pub mod list;
 mod marker;
@@ -102,15 +106,18 @@ pub mod retainer;
 pub mod rich_text;
 pub mod scene;
 pub mod scroll_view;
+pub mod search_box;
 pub mod segmented;
 pub mod select;
 pub mod slider;
 pub mod spinner;
 pub mod split_button;
+pub mod status_bar;
 pub mod surface;
 pub mod switch;
 pub mod tab;
 pub mod tag;
+pub mod tag_input;
 pub mod text;
 pub(crate) mod text_helpers;
 pub mod text_input;
@@ -148,6 +155,7 @@ pub use button::{
     Button, ButtonEvent, ButtonIconPlacement, ButtonKind, ButtonShape, ButtonSize, ButtonStyle,
     ButtonVisual,
 };
+pub use button_group::{ButtonGroup, ButtonGroupItem, ButtonGroupMode, ButtonGroupStyle};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
 pub use collapse::{
     Collapse, CollapseError, CollapseEvent, CollapseIconMode, CollapseItem, CollapseSize,
@@ -159,6 +167,7 @@ pub use color_picker::{
     ColorPickerPlacement, ColorPickerSize, ColorPickerStyle, ColorPickerTrigger, ColorPickerValue,
     ColorPresetGroup, ColorStop,
 };
+pub use combo_box::{ComboBox, ComboBoxStyle};
 pub use context_menu::{
     ContextMenu, ContextMenuEvent, ContextMenuItemsError, ContextMenuStyle, ContextMenuStyleError,
     ContextMenuStylePatch, MenuItem, MenuItemId, MenuItemKind,
@@ -195,6 +204,8 @@ pub use inspector::{
     DetailsPanel, Inspector, InspectorCategory, InspectorEvent, InspectorFilter, InspectorProperty,
     InspectorResponse, InspectorStyle, InspectorValue,
 };
+pub use kbd::{Kbd, KbdStyle};
+pub use key_binding_editor::{KeyBindingEditor, KeyBindingEditorStyle};
 pub use label::{Label, LabelStyle};
 pub use list::{ListItem, ListItemId, ListView, ListViewEvent, ListViewStyle};
 pub use marker::ThemedMarker;
@@ -237,6 +248,7 @@ pub use rich_text::{
 };
 pub use scene::{SharedUiMesh, UiEventRecord, UiFrame, UiInput, UiScene};
 pub use scroll_view::ScrollView;
+pub use search_box::{SearchBox, SearchBoxStyle};
 pub use segmented::{
     SegmentId, SegmentItem, SegmentVisual, SegmentVisualSet, SegmentedControl, SegmentedEvent,
     SegmentedOrientation, SegmentedShape, SegmentedSize, SegmentedStyle,
@@ -248,6 +260,7 @@ pub use slider::{
 };
 pub use spinner::{Spinner, SpinnerSize, SpinnerStyle};
 pub use split_button::{SplitButton, SplitButtonKind, SplitButtonSize, SplitButtonStyle};
+pub use status_bar::{StatusBar, StatusBarEntry, StatusBarSide, StatusBarStyle, StatusBarTone};
 pub use surface::{
     BackdropGroupPlan, CornerRadii as SurfaceCornerRadii, DecoratedWidget, EffectClassification,
     EffectStack,
@@ -264,6 +277,7 @@ pub use tab::{
     TabStyle, TabView,
 };
 pub use tag::{Tag, TagStyle, TagTone};
+pub use tag_input::{TagInput, TagInputStyle};
 pub use text::{Text, TextStyle};
 pub use text_input::{
     TextInput, TextInputCountMode, TextInputEvent, TextInputSize, TextInputStatus, TextInputStyle,

@@ -54,6 +54,14 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
         "pages/toolbar_split_button.eui.xml",
         include_str!("../ui/pages/toolbar_split_button.eui.xml"),
     ),
+    (
+        "pages/input_action_controls.eui.xml",
+        include_str!("../ui/pages/input_action_controls.eui.xml"),
+    ),
+    (
+        "pages/palette_timeline_code.eui.xml",
+        include_str!("../ui/pages/palette_timeline_code.eui.xml"),
+    ),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。

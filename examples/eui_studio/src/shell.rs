@@ -3574,8 +3574,69 @@ impl EuiApplication for EuiStudio {
             .iter()
             .filter_map(|(id, label)| Some((self.declarative.output().id(id)?, *label)))
             .collect();
+        let resolved_new_eui: Vec<_> = [
+            ("demo-btngroup-multi", "ButtonGroup(多选)"),
+            ("demo-btngroup-single", "ButtonGroup(单选)"),
+            ("demo-btngroup-action", "ButtonGroup(动作)"),
+            ("demo-search-basic", "SearchBox"),
+            ("demo-search-find", "FindBar"),
+            ("demo-combobox", "ComboBox"),
+            ("demo-tag-input", "TagInput"),
+            ("demo-keybind", "KeyBindingEditor"),
+            ("demo-keybind-conflict", "KeyBindingEditor(冲突)"),
+            ("demo-statusbar", "StatusBar"),
+        ]
+        .iter()
+        .filter_map(|(id, label)| Some((self.declarative.output().id(id)?, *label)))
+        .collect();
+        let resolved_new_comp: Vec<_> = [
+            ("demo-command-palette", "CommandPalette"),
+            ("demo-timeline", "Timeline"),
+        ]
+        .iter()
+        .filter_map(|(id, label)| Some((self.declarative.output().id(id)?, *label)))
+        .collect();
 
         for action in &frame.actions {
+            if let Some((_, label)) = resolved_new_eui
+                .iter()
+                .find(|(id, _)| *id == action.source)
+            {
+                let text = format!("{label}：{:?} {:?}", action.kind, action.value);
+                self.declarative
+                    .view_model_mut()
+                    .insert("demo.new_controls.last_event".into(), UiValue::Text(text.clone()));
+                self.declarative.apply_bindings();
+                if matches!(
+                    action.kind,
+                    UiActionKind::Activated
+                        | UiActionKind::Submitted
+                        | UiActionKind::EditConfirmed
+                        | UiActionKind::Cleared
+                ) {
+                    self.push_message(text, MessageKind::Info);
+                }
+                changed = true;
+                continue;
+            }
+            if let Some((_, label)) = resolved_new_comp
+                .iter()
+                .find(|(id, _)| *id == action.source)
+            {
+                let text = format!("{label}：{:?} {:?}", action.kind, action.value);
+                self.declarative
+                    .view_model_mut()
+                    .insert("demo.new_comp.last_event".into(), UiValue::Text(text.clone()));
+                self.declarative.apply_bindings();
+                if matches!(
+                    action.kind,
+                    UiActionKind::Activated | UiActionKind::EditConfirmed
+                ) {
+                    self.push_message(text, MessageKind::Success);
+                }
+                changed = true;
+                continue;
+            }
             if let Some((_, label)) = resolved_split
                 .iter()
                 .find(|(id, _)| *id == action.source)
@@ -4335,6 +4396,14 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         (
             "demo.toolbar_split.last_event".into(),
             UiValue::Text("尚未触发操作 — 点击任意分裂按钮或工具栏项体验交互".into()),
+        ),
+        (
+            "demo.new_controls.last_event".into(),
+            UiValue::Text("尚未触发操作 — 点击任意新控件体验交互".into()),
+        ),
+        (
+            "demo.new_comp.last_event".into(),
+            UiValue::Text("尚未触发操作 — 检索命令或拖拽时间轴播放头".into()),
         ),
         ("demo.button.loading_text".into(), UiValue::Text("加载状态：空闲".into())),
         ("demo.icon.selected".into(), UiValue::Text("点击任意图标复制 icon-ref".into())),

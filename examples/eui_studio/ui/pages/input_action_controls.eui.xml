@@ -1,0 +1,108 @@
+<Tab key="navigation/input-action-controls" title="组合操作与输入">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-input-action-controls">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="navigation" label="导航" enabled="false"/>
+        <BreadcrumbItem key="current" label="组合操作与输入" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="组合操作与输入"/>
+          <Label class="page-title-en" text="ButtonGroup · Kbd · StatusBar · SearchBox · ComboBox · KeyBinding · TagInput"/>
+          <Tag tone="success" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="eui 基础类库新增的 7 个高频桌面交互原语，全部实现主题自适应、LayoutSupport::Slot、零尺寸安全与无障碍语义。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <HBox class="demo-row" cross-align="center">
+          <Tag tone="accent" text="最近交互事件"/>
+          <Label class="demo-state-readout" bind="demo.new_controls.last_event"/>
+        </HBox>
+      </Frame>
+
+      <Label class="section-heading" text="交互演示"/>
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="ButtonGroup 按钮组 / 切换组 与 Kbd 快捷键键帽"/>
+            <Label class="demo-card-desc" text="支持 Multiple 多选切换（如 B/I/U）、Single 互斥单选、Action 动作拼接；Kbd 用于统一渲染带底边厚度的快捷键键帽。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <HBox class="demo-row" cross-align="center">
+              <StudioButtonGroup id="demo-btngroup-multi" mode="multiple"/>
+              <StudioButtonGroup id="demo-btngroup-single" mode="single"/>
+              <StudioButtonGroup id="demo-btngroup-action" mode="action"/>
+            </HBox>
+            <HBox class="demo-row" cross-align="center">
+              <StudioKbd keys="⌘,⇧,K"/>
+              <StudioKbd keys="Ctrl,S" plus="true"/>
+              <StudioKbd keys="F2"/>
+              <StudioKbd keys="Esc"/>
+            </HBox>
+          </VBox>
+          <Collapse class="code-collapse" accordion="false" bordered="false">
+            <CollapseItem key="code-btngroup-kbd" label="查看 Rust 用法" extra="Rust">
+              <StudioCodeBlock lang="rust" text="let group = ButtonGroup::new(ButtonGroupMode::Multiple, vec![&#10;    ButtonGroupItem::new(&quot;bold&quot;, &quot;B&quot;).with_active(true),&#10;    ButtonGroupItem::new(&quot;italic&quot;, &quot;I&quot;),&#10;]);&#10;let kbd = Kbd::new([&quot;⌘&quot;, &quot;⇧&quot;, &quot;K&quot;]);"/>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </Frame>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="SearchBox 搜索框与 FindBar 查找条"/>
+            <Label class="demo-card-desc" text="内置清空 ×、大小写 Aa、正则 .* 开关、匹配计数（3/12）与上/下跳转箭头；按 Esc 清空或关闭。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <StudioSearchBox id="demo-search-basic" mode="basic"/>
+            <StudioSearchBox id="demo-search-find" mode="find"/>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="ComboBox 可编辑下拉框 · TagInput 多选标签 · KeyBindingEditor 快捷键录入"/>
+            <Label class="demo-card-desc" text="ComboBox 可自由输入或展开预设菜单；TagInput 支持回车新增、× 移除、退格删末项、+N 溢出与下拉勾选；KeyBindingEditor 支持点击监听、Esc 取消与冲突警告。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <HBox class="demo-row" cross-align="center">
+              <Label class="muted-text" text="缩放比例："/>
+              <StudioComboBox id="demo-combobox"/>
+              <Label class="muted-text" text="标签 / 多选："/>
+              <StudioTagInput id="demo-tag-input" max="3"/>
+            </HBox>
+            <HBox class="demo-row" cross-align="center">
+              <Label class="muted-text" text="绑定录入："/>
+              <StudioKeyBinding id="demo-keybind"/>
+              <Label class="muted-text" text="冲突态："/>
+              <StudioKeyBinding id="demo-keybind-conflict" conflict="true"/>
+            </HBox>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="StatusBar 桌面底栏状态栏"/>
+            <Label class="demo-card-desc" text="与 Toolbar 首尾呼应：支持左右分槽、图标、语义色调（Success/Warning/Accent）、可点击条目与紧凑后台进度条。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <StudioStatusBar id="demo-statusbar" slot-width="100%"/>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：工具栏与分裂按钮" on-click="nav:navigation/toolbar-split-button"/>
+        <Button type="default" text="下一页：命令面板·时间轴·代码 →" on-click="nav:editor-components/palette-timeline-code"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

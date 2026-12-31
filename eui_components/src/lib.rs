@@ -7,7 +7,9 @@
 mod activity_bar;
 mod anchor_preset_picker;
 pub mod canvas_overscroll;
+mod code_view;
 mod command_input;
+mod command_palette;
 mod console_drawer;
 mod declarative;
 mod edit_toolbar;
@@ -26,6 +28,7 @@ mod scoped_message;
 mod side_bar_host;
 mod stat_overlay;
 mod theme;
+mod timeline;
 pub mod variable_inspector;
 mod view_grid;
 mod view_navigation;
@@ -42,7 +45,11 @@ pub use activity_bar::{
     ActivityGroup, ActivityIcon, ActivityItem, ActivityTarget,
 };
 pub use anchor_preset_picker::{AnchorPresetPicker, AnchorPresetPickerWidget};
+pub use code_view::{CodeLanguage, CodeView, CodeViewStyle};
 pub use command_input::{CommandInput, CommandSuggestion};
+pub use command_palette::{
+    CommandPalette, CommandPaletteItem, CommandPaletteStyle, fuzzy_match_score,
+};
 pub use console_drawer::{
     ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle, ConsoleDrawerStylePatch,
 };
@@ -91,6 +98,7 @@ pub use side_bar_host::{
 pub use stat_overlay::{
     ActiveStatGroups, StatOverlay, StatOverlayStyle, StatOverlayStylePatch, StatSnapshot,
 };
+pub use timeline::{Timeline, TimelineKeyframe, TimelineStyle, TimelineTrack};
 pub use variable_inspector::{
     VariableInspector, VariableInspectorAction, VariableInspectorChildren,
     VariableInspectorContext, VariableInspectorContextKind, VariableInspectorModelError,

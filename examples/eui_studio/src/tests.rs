@@ -50,9 +50,9 @@ fn registry_has_9_categories_unique_routes_and_30_contiguous_ready_tabs() {
         }
     }
     tabs.sort_unstable();
-    assert_eq!(tabs, (0..41).collect::<Vec<_>>(), "应精确包含 41 个连续 Tab 页");
-    assert_eq!(ready_entries().count(), 41);
-    assert_eq!(ENTRIES.len(), 41);
+    assert_eq!(tabs, (0..43).collect::<Vec<_>>(), "应精确包含 43 个连续 Tab 页");
+    assert_eq!(ready_entries().count(), 43);
+    assert_eq!(ENTRIES.len(), 43);
 
     // 验证首尾 Prev/Next 链接
     let (prev0, next0) = prev_next_ready("overview/components");
@@ -67,7 +67,9 @@ fn registry_reconciles_bidirectionally_with_eui_components_exports() {
         "AlignmentStripWidget",
         "AnchorPresetPicker",
         "CanvasOverscroll",
+        "CodeView",
         "CommandInput",
+        "CommandPalette",
         "ConsoleDrawer",
         "EditToolbar",
         "EditorWorkspaceShell",
@@ -83,6 +85,7 @@ fn registry_reconciles_bidirectionally_with_eui_components_exports() {
         "ScopedMessageHost",
         "SideBarHost",
         "StatOverlay",
+        "Timeline",
         "VariableInspector",
         "ViewNavigation",
         "ViewSwitcher",
@@ -789,6 +792,39 @@ fn export_toolbar_split_snapshots() {
     let bg = studio.declarative().theme().palette.canvas;
     let snap = studio.runtime_mut().scene_mut().mesh_snapshot(size);
     snap.write_png(out_dir.join("19_toolbar_split_light.png"), bg.into())
+        .unwrap();
+}
+
+#[test]
+#[ignore = "visual review helper; run explicitly when inspecting new eui/eui_components batch"]
+fn export_new_controls_snapshots() {
+    let out_dir = std::env::temp_dir().join("eui_studio_shots");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let size = Vec2::new(1600.0, 1000.0);
+    let mut studio = EuiStudio::new();
+
+    assert!(studio.navigate_to_route("navigation/input-action-controls"));
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    studio
+        .runtime_mut()
+        .scene_mut()
+        .mesh_snapshot(size)
+        .write_png(out_dir.join("20_input_action_controls_dark.png"), bg.into())
+        .unwrap();
+
+    assert!(studio.navigate_to_route("editor-components/palette-timeline-code"));
+    for _ in 0..4 {
+        let _ = studio.runtime_mut().update(size);
+    }
+    let bg = studio.declarative().theme().palette.canvas;
+    studio
+        .runtime_mut()
+        .scene_mut()
+        .mesh_snapshot(size)
+        .write_png(out_dir.join("21_palette_timeline_code_dark.png"), bg.into())
         .unwrap();
 }
 

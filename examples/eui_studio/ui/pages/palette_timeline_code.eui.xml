@@ -1,0 +1,72 @@
+<Tab key="editor-components/palette-timeline-code" title="命令面板·时间轴·代码">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-palette-timeline-code">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="editor-components" label="编辑器组件" enabled="false"/>
+        <BreadcrumbItem key="current" label="命令面板·时间轴·代码" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="命令面板 · 时间轴 · 代码视图"/>
+          <Label class="page-title-en" text="CommandPalette · Timeline · CodeView"/>
+          <Tag tone="success" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="eui_components 新增的 3 个工作台级复合控件，全部由纯 ViewModel 驱动并遵循主题系统。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <HBox class="demo-row" cross-align="center">
+          <Tag tone="accent" text="最近交互事件"/>
+          <Label class="demo-state-readout" bind="demo.new_comp.last_event"/>
+        </HBox>
+      </Frame>
+
+      <Label class="section-heading" text="交互演示"/>
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="CommandPalette 命令面板（支持模糊匹配与快捷键徽标）"/>
+            <Label class="demo-card-desc" text="支持大小写不敏感子序列模糊搜索、分类前缀、禁用项、↑↓/Home/End 循环选择与 Enter 执行；可切换为模态浮层或内联预览。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <StudioCommandPalette id="demo-command-palette"/>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="Timeline 多轨道关键帧时间轴"/>
+            <Label class="demo-card-desc" text="支持刻度标尺、时间码显示、拖拽播放头（EditStarted/ValueChanged/EditConfirmed/EditCancelled）以及点击菱形关键帧跳帧。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <StudioTimeline id="demo-timeline" slot-width="100%"/>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="CodeView 只读语法高亮与 Diff 对比视图"/>
+            <Label class="demo-card-desc" text="支持行号槽、Rust / XML / Diff / Plain 着色、当前高亮行、增删块色带与滚轮垂直滚动。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <Label class="muted-text" text="Rust 语法高亮（第 4 行高亮）："/>
+            <StudioCodeView id="demo-codeview-rust" mode="rust" slot-width="100%"/>
+            <Label class="muted-text" text="统一 Diff 对比视图："/>
+            <StudioCodeView id="demo-codeview-diff" mode="diff" slot-width="100%"/>
+          </VBox>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：组合操作与输入" on-click="nav:navigation/input-action-controls"/>
+        <Button type="default" text="下一页：属性检视与素材板 →" on-click="nav:editor-components/inspector-palette"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

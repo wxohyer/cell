@@ -89,8 +89,15 @@ pub use widgets::gesture::{
 pub use widgets::drag_drop::{
     DragEvent, DragSession, DragSessionState, DropZoneVisualState, FileDropZone, FileDropZoneStyle,
 };
+pub use widgets::button_group::{ButtonGroup, ButtonGroupItem, ButtonGroupMode, ButtonGroupStyle};
+pub use widgets::combo_box::{ComboBox, ComboBoxStyle};
+pub use widgets::kbd::{Kbd, KbdStyle};
+pub use widgets::key_binding_editor::{KeyBindingEditor, KeyBindingEditorStyle};
 pub use widgets::pagination::{Pagination, PaginationStyle};
+pub use widgets::search_box::{SearchBox, SearchBoxStyle};
 pub use widgets::split_button::{SplitButton, SplitButtonKind, SplitButtonSize, SplitButtonStyle};
+pub use widgets::status_bar::{StatusBar, StatusBarEntry, StatusBarSide, StatusBarStyle, StatusBarTone};
+pub use widgets::tag_input::{TagInput, TagInputStyle};
 pub use widgets::toolbar::{Toolbar, ToolbarItem, ToolbarItemKind, ToolbarStyle};
 
 pub use cell_graphics::paint_image::ExternalImageId;

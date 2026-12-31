@@ -124,6 +124,8 @@
           <Include src="pages/overlays_more.eui.xml"/>
           <Include src="pages/surface.eui.xml"/>
           <Include src="pages/toolbar_split_button.eui.xml"/>
+          <Include src="pages/input_action_controls.eui.xml"/>
+          <Include src="pages/palette_timeline_code.eui.xml"/>
               </TabView>
             </Frame>
           </SplitterPanel>

@@ -2301,11 +2301,11 @@ impl GraphStudioApp {
                 UiInputEventKind::TouchpadScroll(delta) => {
                     if in_canvas {
                         if input.modifiers().command {
-                            // 按住 Cmd 键双指滑动时，围绕当前光标位置做平滑指数缩放。
+                            // 按住 Cmd 键双指滑动时，围绕当前光标位置做平滑指数缩放（下拉放大、上推缩小）。
                             let anchor = local_pos
                                 .or(self.last_pointer_local)
                                 .unwrap_or(vp_size * 0.5);
-                            let factor = (delta.y * 0.0045).exp().clamp(0.75, 1.35);
+                            let factor = (-delta.y * 0.0045).exp().clamp(0.75, 1.35);
                             self.camera.zoom_around(factor, anchor);
                             self.wire_cache.notify_zoom_changed(self.camera.zoom);
                             self.telemetry_dirty = true;
@@ -4903,7 +4903,7 @@ mod tests {
         let anchor_local = Vec2::new(vp.size().x * 0.3, vp.size().y * 0.4);
         let cursor_abs = vp.min + anchor_local;
 
-        // 1. 按住 Cmd + 双指滑动：以光标为锚点放大，且光标下世界坐标保持不变。
+        // 1. 按住 Cmd + 双指下拉滑动：以光标为锚点放大，且光标下世界坐标保持不变。
         let world_before = app.camera.screen_to_world(anchor_local);
         let zoom_before = app.camera.zoom;
         let mut c1 = input::UiInputCollector::default();
@@ -4912,11 +4912,11 @@ mod tests {
             ..Default::default()
         });
         c1.pointer_moved(cursor_abs);
-        c1.touchpad_scroll(Vec2::new(0.0, 48.0));
+        c1.touchpad_scroll(Vec2::new(0.0, -48.0));
         let frame1 = c1.next_frame_with_delta(Some(cursor_abs), 1.0 / 60.0);
         app.handle_canvas_input(&frame1);
 
-        assert!(app.camera.zoom > zoom_before, "Cmd + 双指向上滑动应放大");
+        assert!(app.camera.zoom > zoom_before, "Cmd + 双指下拉滑动应放大");
         let world_after_touchpad = app.camera.screen_to_world(anchor_local);
         assert!(
             (world_after_touchpad - world_before).length() < 1.0e-3,

@@ -2322,8 +2322,10 @@ impl GraphStudioApp {
                             // 无 Started 阶段的滚动默认走 Discrete，禁止误判为 Momentum 惯性。
                             ScrollPhase::Discrete
                         };
+                        // TouchpadScroll 沿用滚动条符号约定（normalize_ui_scroll_delta 已对 PixelDelta 取反），
+                        // 画布 render_pan 为内容偏移量，因此双指平移需对 X/Y 轴取反以对齐系统自然滚动方向。
                         self.camera
-                            .handle_scroll(*delta, phase, dt, vp_size, pan_bounds);
+                            .handle_scroll(-*delta, phase, dt, vp_size, pan_bounds);
                         self.telemetry_dirty = true;
                     }
                 }
@@ -4592,8 +4594,8 @@ mod tests {
         );
         assert_eq!(
             app.camera.render_pan,
-            pan_before + step_delta,
-            "Discrete 滚动界内必须 1:1 跟手"
+            pan_before - step_delta,
+            "Discrete 滚动界内必须按自然滚动方向 1:1 跟手"
         );
 
         // 2. 在 render_pan/zoom/rev 完全不变的前提下仅变更 camera.stretch，

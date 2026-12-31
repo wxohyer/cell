@@ -104,6 +104,17 @@ struct AtlasEntry {
     sdf_distance_range: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct AllocationPlan {
+    new_width: u32,
+    new_height: u32,
+    x: u32,
+    y: u32,
+    next_cursor_x: u32,
+    next_cursor_y: u32,
+    next_row_height: u32,
+}
+
 /// UI 纹理图集，负责将多张 RGBA 图片打包到同一张贴图中，并提供 UV 查询能力。
 pub struct UiTextureAtlas {
     limits: AtlasLimits,
@@ -297,12 +308,153 @@ impl UiTextureAtlas {
         Ok(handle)
     }
 
+    fn fits_limits(&self, width: u32, height: u32) -> bool {
+        if width > self.limits.max_dimension || height > self.limits.max_dimension {
+            return false;
+        }
+        let Some(bytes) = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+        else {
+            return false;
+        };
+        bytes <= self.limits.max_bytes
+    }
+
+    fn grow_dim(current: u32, required: u32, max_dim: u32) -> Option<u32> {
+        if required > max_dim {
+            return None;
+        }
+        let mut next = current.max(1);
+        while next < required {
+            match next.checked_mul(2) {
+                Some(doubled) if doubled <= max_dim => next = doubled,
+                _ => {
+                    next = required;
+                    break;
+                }
+            }
+        }
+        Some(next)
+    }
+
+    fn plan_allocation(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<AllocationPlan, AtlasInsertError> {
+        if self.entries.len() >= u32::MAX as usize {
+            return Err(AtlasInsertError::Capacity);
+        }
+        let max_dim = self.limits.max_dimension;
+        let base_w = if width > self.width {
+            Self::grow_dim(self.width, width, max_dim).ok_or(AtlasInsertError::Capacity)?
+        } else {
+            self.width
+        };
+        let base_h = self.height;
+
+        // 1. 当前行直接放得下（无需换行）。
+        if let Some(x_end) = self.cursor_x.checked_add(width)
+            && x_end <= base_w
+        {
+            let y_end = self
+                .cursor_y
+                .checked_add(height)
+                .ok_or(AtlasInsertError::Capacity)?;
+            let new_h = Self::grow_dim(base_h, y_end, max_dim).ok_or(AtlasInsertError::Capacity)?;
+            if !self.fits_limits(base_w, new_h) {
+                return Err(AtlasInsertError::Capacity);
+            }
+            return Ok(AllocationPlan {
+                new_width: base_w,
+                new_height: new_h,
+                x: self.cursor_x,
+                y: self.cursor_y,
+                next_cursor_x: x_end,
+                next_cursor_y: self.cursor_y,
+                next_row_height: self.row_height.max(height),
+            });
+        }
+
+        // 2. 换行后若无需纵向扩容，则直接放入下一行。
+        let next_y = self.cursor_y.checked_add(self.row_height);
+        let wrap_bottom = next_y.and_then(|y| y.checked_add(height));
+        if let (Some(y), Some(bottom)) = (next_y, wrap_bottom)
+            && bottom <= base_h
+            && self.fits_limits(base_w, base_h)
+        {
+            return Ok(AllocationPlan {
+                new_width: base_w,
+                new_height: base_h,
+                x: 0,
+                y,
+                next_cursor_x: width,
+                next_cursor_y: y,
+                next_row_height: height,
+            });
+        }
+
+        // 3. 需要扩容时，优先保持宽高均衡扩展，避免宽度长期卡在初始值导致纵向触顶。
+        let stay_plan = self
+            .cursor_x
+            .checked_add(width)
+            .and_then(|x_end| {
+                let y_end = self.cursor_y.checked_add(height)?;
+                let new_w = Self::grow_dim(base_w, x_end, max_dim)?;
+                let new_h = Self::grow_dim(base_h, y_end, max_dim)?;
+                self.fits_limits(new_w, new_h).then_some(AllocationPlan {
+                    new_width: new_w,
+                    new_height: new_h,
+                    x: self.cursor_x,
+                    y: self.cursor_y,
+                    next_cursor_x: x_end,
+                    next_cursor_y: self.cursor_y,
+                    next_row_height: self.row_height.max(height),
+                })
+            });
+
+        let wrap_plan = next_y.zip(wrap_bottom).and_then(|(y, bottom)| {
+            let new_h = Self::grow_dim(base_h, bottom, max_dim)?;
+            // 纵向翻倍时若宽度仍小于新高度，尽量同步扩宽以均衡后续行容量。
+            let balanced_w = if base_w < new_h {
+                Self::grow_dim(base_w, new_h, max_dim)
+                    .filter(|&w| self.fits_limits(w, new_h))
+                    .unwrap_or(base_w)
+            } else {
+                base_w
+            };
+            self.fits_limits(balanced_w, new_h).then_some(AllocationPlan {
+                new_width: balanced_w,
+                new_height: new_h,
+                x: 0,
+                y,
+                next_cursor_x: width,
+                next_cursor_y: y,
+                next_row_height: height,
+            })
+        });
+
+        // 宽度不超过高度且仅扩宽就能留在当前行时，优先扩宽；否则换行扩高（并在预算内同步均衡扩宽）；
+        // 若高度已达上限无法换行，则回退到扩宽留在当前行。
+        if base_w <= base_h
+            && let Some(stay) = stay_plan
+            && stay.new_height == base_h
+        {
+            return Ok(stay);
+        }
+        if let Some(wrap) = wrap_plan {
+            return Ok(wrap);
+        }
+        stay_plan.ok_or(AtlasInsertError::Capacity)
+    }
+
     fn validate_insertion(
         &self,
         width: u32,
         height: u32,
         len: usize,
-    ) -> Result<(), AtlasInsertError> {
+    ) -> Result<AllocationPlan, AtlasInsertError> {
         let expected = (width as usize)
             .checked_mul(height as usize)
             .and_then(|n| n.checked_mul(4))
@@ -310,38 +462,7 @@ impl UiTextureAtlas {
         if width == 0 || height == 0 || expected != len {
             return Err(AtlasInsertError::Dimensions);
         }
-        let mut w = self.width;
-        if width > w {
-            w = width.max(w.checked_mul(2).ok_or(AtlasInsertError::Capacity)?);
-        }
-        let x_end = self
-            .cursor_x
-            .checked_add(width)
-            .ok_or(AtlasInsertError::Capacity)?;
-        let y = if x_end > w {
-            self.cursor_y
-                .checked_add(self.row_height)
-                .ok_or(AtlasInsertError::Capacity)?
-        } else {
-            self.cursor_y
-        };
-        let bottom = y.checked_add(height).ok_or(AtlasInsertError::Capacity)?;
-        let mut h = self.height;
-        while bottom > h {
-            h = h.checked_mul(2).ok_or(AtlasInsertError::Capacity)?;
-        }
-        let bytes = (w as usize)
-            .checked_mul(h as usize)
-            .and_then(|n| n.checked_mul(4))
-            .ok_or(AtlasInsertError::Capacity)?;
-        if w > self.limits.max_dimension
-            || h > self.limits.max_dimension
-            || bytes > self.limits.max_bytes
-            || self.entries.len() >= u32::MAX as usize
-        {
-            return Err(AtlasInsertError::Capacity);
-        }
-        Ok(())
+        self.plan_allocation(width, height)
     }
 
     fn try_insert_with_range(
@@ -351,9 +472,9 @@ impl UiTextureAtlas {
         pixels: &[u8],
         sdf_distance_range: Option<f32>,
     ) -> Result<ImageHandle, AtlasInsertError> {
-        self.validate_insertion(width, height, pixels.len())?;
+        let plan = self.validate_insertion(width, height, pixels.len())?;
 
-        let (x, y) = self.allocate_region(width, height);
+        let (x, y) = self.apply_allocation(plan);
         self.blit_pixels(x, y, width, height, pixels);
 
         let handle = ImageHandle(self.entries.len() as u32, self.texture_version().identity);
@@ -397,30 +518,14 @@ impl UiTextureAtlas {
         })
     }
 
-    fn allocate_region(&mut self, width: u32, height: u32) -> (u32, u32) {
-        if width > self.width {
-            self.grow_to_fit(width.max(self.width * 2), self.height);
+    fn apply_allocation(&mut self, plan: AllocationPlan) -> (u32, u32) {
+        if plan.new_width != self.width || plan.new_height != self.height {
+            self.grow_to_fit(plan.new_width, plan.new_height);
         }
-
-        if self.cursor_x + width > self.width {
-            self.cursor_x = 0;
-            self.cursor_y += self.row_height;
-            self.row_height = 0;
-        }
-
-        if self.cursor_y + height > self.height {
-            let mut new_height = self.height;
-            while self.cursor_y + height > new_height {
-                new_height *= 2;
-            }
-            self.grow_to_fit(self.width, new_height);
-        }
-
-        let x = self.cursor_x;
-        let y = self.cursor_y;
-        self.cursor_x += width;
-        self.row_height = self.row_height.max(height);
-        (x, y)
+        self.cursor_x = plan.next_cursor_x;
+        self.cursor_y = plan.next_cursor_y;
+        self.row_height = plan.next_row_height;
+        (plan.x, plan.y)
     }
 
     fn blit_pixels(&mut self, x: u32, y: u32, width: u32, height: u32, pixels: &[u8]) {
@@ -530,6 +635,59 @@ mod tests {
         assert_eq!(
             atlas.image_info(handle).unwrap().sdf_distance_range,
             Some(12.0)
+        );
+    }
+
+    #[test]
+    fn atlas_grows_width_and_height_in_balance_for_many_small_icons() {
+        let mut atlas = UiTextureAtlas::default();
+        let icon = vec![255u8; 96 * 96 * 4];
+        // 旧策略宽度卡在 256，48px@2x（含 1px 边沟 98x98）最多只能放 82 个就会触发 Capacity。
+        for _ in 0..200 {
+            atlas.try_insert_icon_rgba8(96, 96, &icon).unwrap();
+        }
+        let (width, height) = atlas.texture_dimensions();
+        assert!(width > 256, "width should expand beyond initial 256, got {width}x{height}");
+        assert!(
+            width >= height / 2 && height >= width / 2,
+            "dimensions should remain balanced, got {width}x{height}"
+        );
+    }
+
+    #[test]
+    fn atlas_respects_tight_byte_limit_when_growing() {
+        // 1. 当前行扩宽即可放下且在字节预算内：优先扩宽到 16x8（512 字节）。
+        let mut wide = UiTextureAtlas::new(8, 8);
+        wide.set_limits(AtlasLimits {
+            max_dimension: 16,
+            max_bytes: 8 * 16 * 4,
+        })
+        .unwrap();
+        let tile = vec![200u8; 8 * 8 * 4];
+        wide.try_insert_rgba8(8, 8, &tile).unwrap();
+        wide.try_insert_rgba8(8, 8, &tile).unwrap();
+        assert_eq!(wide.texture_dimensions(), (16, 8));
+        assert_eq!(
+            wide.try_insert_rgba8(8, 8, &tile),
+            Err(AtlasInsertError::Capacity)
+        );
+
+        // 2. 换行扩高时，均衡扩成 16x16（1024 字节）会超预算，应退回仅扩高至 8x16（512 字节）。
+        let mut tall = UiTextureAtlas::new(8, 8);
+        tall.set_limits(AtlasLimits {
+            max_dimension: 16,
+            max_bytes: 8 * 16 * 4,
+        })
+        .unwrap();
+        let half = vec![200u8; 8 * 4 * 4];
+        let six = vec![200u8; 8 * 6 * 4];
+        tall.try_insert_rgba8(8, 4, &half).unwrap();
+        tall.try_insert_rgba8(8, 4, &half).unwrap();
+        tall.try_insert_rgba8(8, 6, &six).unwrap();
+        assert_eq!(tall.texture_dimensions(), (8, 16));
+        assert_eq!(
+            tall.try_insert_rgba8(8, 4, &half),
+            Err(AtlasInsertError::Capacity)
         );
     }
 }

@@ -13,32 +13,46 @@
           <Label class="page-title-en" text="Workbench &amp; Shell"/>
           <Tag tone="success" text="已就绪"/>
         </HBox>
-        <Label class="page-subtitle" text="eui_components 提供的 IDE 级工作台组合：Workbench、ActivityBar、SideBarHost 与 WorkbenchViewGrid 多分组多视图停靠网格。"/>
+        <Label class="page-subtitle" text="eui_components 提供的 IDE 级工作台组合：Workbench、ActivityBar、SideBarHost、WorkbenchViewGrid、可配置 Keymap 与结构化 StatusBarItem。"/>
       </VBox>
 
       <Frame class="when-to-use-card">
         <VBox class="when-to-use-body">
-          <Label class="demo-card-title" text="何时使用"/>
-          <Label class="muted-text" text="• 构建完整桌面/Web 编辑器外壳（活动栏 + 主/副侧边栏 + 底部面板 + 多分组编辑区）。"/>
-          <Label class="muted-text" text="• 覆盖导出：Workbench、EditorWorkspaceShell、ActivityBar、SideBarHost、WorkbenchTitleBar、WorkbenchBottomBar、WorkbenchViewGrid、ViewNavigation、ViewSwitcher。"/>
+          <Label class="demo-card-title" text="核心能力一览"/>
+          <Label class="muted-text" text="• 7 区域声明式布局：TitleBar、ActivityBarSlot、PrimarySideBar、EditorArea、SecondarySideBar、PanelRegion、BottomBar。"/>
+          <Label class="muted-text" text="• 分隔条体验对标 VS Code：4px 宽通道 + 舒适命中区、250ms 悬停延迟防闪烁、双击重置默认尺寸、Dots / Line 极简细线双风格、拖至阈值折叠与反向拖回。"/>
+          <Label class="muted-text" text="• 多页签副侧栏与编辑器网格：支持拖拽排序、溢出菜单（…）、最大化/还原、锁定分组与预览页签。"/>
+          <Label class="muted-text" text="• 内建可配置快捷键（Cmd/Ctrl+B、Cmd/Ctrl+J、Cmd/Ctrl+Alt+B、Escape 级联退出）与结构化状态栏（优先级自动折叠、悬停提示与点击动作）。"/>
         </VBox>
       </Frame>
 
-      <!-- Card 1: Full Declarative Workbench Sandbox -->
+      <!-- Card 1: Full Declarative Workbench Interactive Sandbox -->
       <Frame class="demo-card">
         <VBox class="demo-card-inner">
           <VBox class="demo-card-header">
-            <Label class="demo-card-title" text="声明式 Workbench 迷你工作台"/>
-            <Label class="demo-card-desc" text="直接在 XML 中声明 TitleBar、ActivityBarSlot、PrimarySideBar、EditorArea、SecondarySideBar、PanelRegion 与 BottomBar。"/>
+            <Label class="demo-card-title" text="声明式 Workbench 全功能工作台"/>
+            <Label class="demo-card-desc" text="实时切换各区域显隐、主侧栏左右位置、底部面板停靠方向、居中编辑区、最大化状态与分隔条视觉风格。"/>
           </VBox>
           <HBox class="demo-row">
-            <Button type="default" size="small" text="切换主侧边栏" on-click="demo:wb:toggle-primary"/>
-            <Button type="default" size="small" text="切换副侧边栏" on-click="demo:wb:toggle-secondary"/>
-            <Button type="default" size="small" text="切换底部面板" on-click="demo:wb:toggle-panel"/>
-            <Label class="demo-state-readout" bind="demo.workbench.readout"/>
+            <Button type="default" size="small" text="主侧栏" on-click="demo:wb:toggle-primary"/>
+            <Button type="default" size="small" text="副侧栏" on-click="demo:wb:toggle-secondary"/>
+            <Button type="default" size="small" text="底部面板" on-click="demo:wb:toggle-panel"/>
+            <Button type="default" size="small" text="活动栏" on-click="demo:wb:toggle-activity"/>
+            <Button type="default" size="small" text="标题栏" on-click="demo:wb:toggle-title"/>
+            <Button type="default" size="small" text="状态栏" on-click="demo:wb:toggle-status"/>
           </HBox>
-          <SizeBox height="380">
-            <Workbench id="demo-workbench" secondary-visible="true" panel-size="110">
+          <HBox class="demo-row">
+            <Button type="default" size="small" text="主侧栏 左/右" on-click="demo:wb:flip-side"/>
+            <Button type="default" size="small" text="面板位置 下/左/右" on-click="demo:wb:cycle-panel-pos"/>
+            <Button type="default" size="small" text="居中编辑区" on-click="demo:wb:toggle-centered"/>
+            <Button type="default" size="small" text="副栏最大化" on-click="demo:wb:toggle-max-secondary"/>
+            <Button type="default" size="small" text="面板最大化" on-click="demo:wb:toggle-max-panel"/>
+            <Button type="default" size="small" text="分隔条 Dots/Line" on-click="demo:wb:toggle-splitter-style"/>
+            <Button type="text" size="small" text="还原默认" on-click="demo:wb:reset"/>
+          </HBox>
+          <Label class="demo-state-readout" bind="demo.workbench.readout"/>
+          <SizeBox height="420">
+            <Workbench id="demo-workbench" secondary-visible="true" panel-size="115">
               <TitleBar>
                 <LeadingSlot>
                   <Label class="muted-text" text="Cell Mini Workbench"/>
@@ -58,6 +72,12 @@
                       <Label class="body-text" text="scene.cell"/>
                       <Label class="muted-text" text="materials/pbr.mat"/>
                       <Label class="muted-text" text="ui/hud.eui.xml"/>
+                    </VBox>
+                  </SideBarPage>
+                  <SideBarPage key="search" title="SEARCH" icon-ref="cell/navigation/search">
+                    <VBox class="demo-dock-pane">
+                      <Label class="body-text" text="全局搜索面板"/>
+                      <Label class="muted-text" text="支持跨文件符号检索"/>
                     </VBox>
                   </SideBarPage>
                 </SideBarHost>
@@ -88,14 +108,32 @@
                 </WorkbenchViewGrid>
               </EditorArea>
               <SecondarySideBar>
-                <VBox class="demo-dock-pane">
-                  <Label class="demo-card-title" text="大纲 / 属性"/>
-                  <Label class="muted-text" text="SecondarySideBar"/>
-                </VBox>
+                <SideBarHost selected-key="outline">
+                  <SideBarPage key="outline" title="大纲" icon-ref="cell/widgets/dock-panel">
+                    <VBox class="demo-dock-pane">
+                      <Label class="body-text" text="World Root"/>
+                      <Label class="muted-text" text="Camera_Main"/>
+                      <Label class="muted-text" text="DirectionalLight"/>
+                    </VBox>
+                  </SideBarPage>
+                  <SideBarPage key="props" title="属性" icon-ref="cell/editor/settings">
+                    <VBox class="demo-dock-pane">
+                      <Label class="body-text" text="Transform"/>
+                      <Label class="muted-text" text="Position: (0, 1.5, -3)"/>
+                    </VBox>
+                  </SideBarPage>
+                  <SideBarPage key="notes" title="检视器" icon-ref="cell/menu/sparkles">
+                    <VBox class="demo-dock-pane">
+                      <Label class="body-text" text="Material PBR"/>
+                      <Label class="muted-text" text="Roughness: 0.35"/>
+                    </VBox>
+                  </SideBarPage>
+                </SideBarHost>
               </SecondarySideBar>
               <PanelRegion>
                 <VBox class="demo-dock-pane">
-                  <Label class="muted-text" text="Output · Workbench PanelRegion 已就绪"/>
+                  <Label class="body-text" text="Output · Workbench PanelRegion 已就绪"/>
+                  <Label class="muted-text" text="可拖至左侧 / 右侧 / 底部，或点击上方「面板最大化」展开。"/>
                 </VBox>
               </PanelRegion>
               <BottomBar>
@@ -106,23 +144,67 @@
             </Workbench>
           </SizeBox>
           <HBox class="demo-footer">
-            <Label class="muted-text" text="拖拽分隔条可实时调整各区尺寸"/>
+            <Label class="muted-text" text="拖拽分隔条调整尺寸 · 双击重置默认尺寸 · 悬停 250ms 后高亮 · 拖至阈值自动折叠"/>
             <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 XML" on-click="copy:workbench-basic"/>
           </HBox>
           <Collapse class="code-collapse" accordion="false" bordered="false">
             <CollapseItem key="code-workbench-basic" label="查看代码" extra="XML">
-              <StudioCodeBlock lang="xml" text="&lt;Workbench secondary-visible=&quot;true&quot; panel-size=&quot;110&quot;&gt;&#10;  &lt;ActivityBarSlot&gt;&lt;ActivityBar selected-key=&quot;explorer&quot;&gt;...&lt;/ActivityBar&gt;&lt;/ActivityBarSlot&gt;&#10;  &lt;PrimarySideBar&gt;&lt;SideBarHost&gt;...&lt;/SideBarHost&gt;&lt;/PrimarySideBar&gt;&#10;  &lt;EditorArea&gt;&lt;WorkbenchViewGrid&gt;...&lt;/WorkbenchViewGrid&gt;&lt;/EditorArea&gt;&#10;&lt;/Workbench&gt;"/>
+              <StudioCodeBlock lang="xml" text="&lt;Workbench secondary-visible=&quot;true&quot; panel-size=&quot;115&quot; secondary-side-bar-maximized=&quot;false&quot;&gt;&#10;  &lt;TitleBar&gt;&lt;LeadingSlot&gt;...&lt;/LeadingSlot&gt;&lt;/TitleBar&gt;&#10;  &lt;ActivityBarSlot&gt;&lt;ActivityBar selected-key=&quot;explorer&quot;&gt;...&lt;/ActivityBar&gt;&lt;/ActivityBarSlot&gt;&#10;  &lt;PrimarySideBar&gt;&lt;SideBarHost&gt;...&lt;/SideBarHost&gt;&lt;/PrimarySideBar&gt;&#10;  &lt;EditorArea&gt;&lt;WorkbenchViewGrid&gt;...&lt;/WorkbenchViewGrid&gt;&lt;/EditorArea&gt;&#10;  &lt;SecondarySideBar&gt;&lt;SideBarHost&gt;...&lt;/SideBarHost&gt;&lt;/SecondarySideBar&gt;&#10;  &lt;PanelRegion&gt;...&lt;/PanelRegion&gt;&#10;  &lt;BottomBar&gt;...&lt;/BottomBar&gt;&#10;&lt;/Workbench&gt;"/>
             </CollapseItem>
           </Collapse>
         </VBox>
       </Frame>
 
-      <Label class="section-heading" text="API 属性说明"/>
+      <!-- Card 2: Shortcuts & Escape Cascade -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="内建快捷键与 Escape 级联恢复"/>
+            <Label class="demo-card-desc" text="点击按钮模拟 Workbench::handle_key_chord / handle_shortcut 调度，体验默认 Keymap 与启用/禁用开关。"/>
+          </VBox>
+          <HBox class="demo-row">
+            <Button type="default" size="small" text="Cmd/Ctrl+B 主侧栏" on-click="demo:wb:key-b"/>
+            <Button type="default" size="small" text="Cmd/Ctrl+J 面板" on-click="demo:wb:key-j"/>
+            <Button type="default" size="small" text="Cmd/Ctrl+Alt+B 副侧栏" on-click="demo:wb:key-alt-b"/>
+            <Button type="default" size="small" text="Escape 级联退出" on-click="demo:wb:key-esc"/>
+            <Button type="text" size="small" text="启用/禁用 Keymap" on-click="demo:wb:toggle-keymap"/>
+          </HBox>
+          <Descriptions column="1" bordered="true" size="small">
+            <DescriptionItem key="k-primary" label="Cmd/Ctrl + B" text="WorkbenchShortcut::TogglePrimarySideBar（切换主侧栏显隐）"/>
+            <DescriptionItem key="k-panel" label="Cmd/Ctrl + J" text="WorkbenchShortcut::TogglePanel（切换底部/侧边面板显隐）"/>
+            <DescriptionItem key="k-secondary" label="Cmd/Ctrl + Alt + B" text="WorkbenchShortcut::ToggleSecondarySideBar（切换副侧栏显隐）"/>
+            <DescriptionItem key="k-escape" label="Escape 优先级" text="取消页签拖拽 → 取消分隔条调整 → 退出编辑器/面板/副侧栏最大化"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <!-- Card 3: Structured StatusBarItem -->
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="结构化状态栏（StatusBarItem）"/>
+            <Label class="demo-card-desc" text="为 WorkbenchBottomBar 挂载带左右对齐、优先级、Tooltip 与点击动作的结构化条目；窄宽时自动隐藏低优先级项，同时完全兼容旧字符串与自定义 Slot。"/>
+          </VBox>
+          <HBox class="demo-row">
+            <Button type="default" size="small" text="切换 结构化项 / 旧 Slot" on-click="demo:wb:toggle-status-items"/>
+          </HBox>
+          <Collapse class="code-collapse" accordion="false" bordered="false">
+            <CollapseItem key="code-status-items" label="查看 Rust 用法" extra="Rust">
+              <StudioCodeBlock lang="rust" text="bottom_bar.set_items(vec![&#10;  StatusBarItem::new(&quot;branch&quot;, &quot;rvm1230&quot;, StatusBarAlignment::Left).with_priority(100),&#10;  StatusBarItem::new(&quot;diag&quot;, &quot;0 Errors&quot;, StatusBarAlignment::Left).with_priority(40),&#10;  StatusBarItem::new(&quot;enc&quot;, &quot;UTF-8&quot;, StatusBarAlignment::Right)&#10;    .with_priority(80)&#10;    .with_tooltip(&quot;Select Encoding&quot;)&#10;    .with_action(&quot;encoding.pick&quot;),&#10;]);"/>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="API 属性与样式令牌说明"/>
       <Frame class="api-card">
         <VBox class="api-body">
-          <Descriptions title="&lt;Workbench&gt; 与 &lt;WorkbenchViewGrid&gt; 声明式槽位" column="1" bordered="true" size="small">
+          <Descriptions title="&lt;Workbench&gt; 与配套组件契约" column="1" bordered="true" size="small">
             <DescriptionItem key="slots" label="Workbench 子槽位" text="TitleBar / ActivityBarSlot / PrimarySideBar / EditorArea / SecondarySideBar / PanelRegion / BottomBar"/>
-            <DescriptionItem key="activity" label="ActivityBar / SideBarHost" text="selected-key、icon-ref、badge（dot 或数字）、group（primary / global）"/>
+            <DescriptionItem key="layout" label="布局与最大化属性" text="primary-side、panel-position、title-bar-visible、activity-bar-visible、primary-visible、secondary-visible、panel-visible、panel-maximized、secondary-side-bar-maximized、status-bar-visible、centered-layout"/>
+            <DescriptionItem key="splitter" label="分隔条选项" text="splitter_size（默认 4px）、splitter_hit_extend（命中扩展）、splitter_hover_delay（默认 250ms）、双击重置默认尺寸、WorkbenchSplitterStyle::{Dots, Line}"/>
+            <DescriptionItem key="surfaces" label="独立表面令牌" text="title_background、activity_background、side_bar_background、editor_background、panel_background、status_background（默认继承 theme.palette）"/>
+            <DescriptionItem key="activity" label="ActivityBar / SideBarHost" text="selected-key、icon-ref、badge（dot 或数字）、group（primary / global）；多页签拖拽排序、溢出菜单（…）与关闭"/>
             <DescriptionItem key="grid" label="WorkbenchViewGrid" text="ViewGroup（key / target / placement / ratio / locked）与 View（pinned / preview / closable / split-visible）"/>
           </Descriptions>
         </VBox>

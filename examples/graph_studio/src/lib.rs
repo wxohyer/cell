@@ -23,15 +23,16 @@ use eui::{
 use eui_components::{SideBarHost, Workbench, WorkbenchRegion, WorkbenchView, WorkbenchViewGrid};
 use eui_winit::{EuiApplication, FrameOutput, FramePolicy, UiGpuFrame, WindowSpec, run_app};
 use graph_canvas::{
-    ConnectDecision, GraphCamera, GraphCommand, GraphFrameTelemetry, GraphHostDelegate,
-    GraphSelectionIntent, GraphSelectionState, GraphViewModel, GridPattern, GridStyleTokens,
-    InteractionTokens, MAX_RETRACTING_WIRES, MarqueeMatchMode, MarqueeSession, NodeBatchParams,
-    NodeHeaderStyle, NodeKey, NodeLayoutCache, NodePinGpuBatch, NodePinInteractionState,
-    NodeStyleTokens, NullSlotWidgetBuilder, PerfToggleConfig, PinFieldCandidate, PinFieldFeedback,
-    PinFieldOutcome, PinKey, RerouteKey, RetractingWire, ScrollPhase, StudioPreset,
-    TabletWireInteraction, TextProjectParams, WireGeometryCache, WireKey, WireKind,
-    WireQualityConfig, WireStyleTokens, WireSyncParams, ZoomDecoupledTextCache, ZoomTextConfig,
-    ZoomTextTrackMode, endpoint_delete_radius_px, selection_or_all_world_bounds,
+    ConnectDecision, DEFAULT_NODE_HEADER_HEIGHT, DEFAULT_PIN_ROW_GAP, GraphCamera, GraphCommand,
+    GraphFrameTelemetry, GraphHostDelegate, GraphSelectionIntent, GraphSelectionState,
+    GraphViewModel, GridPattern, GridStyleTokens, InteractionTokens, MAX_RETRACTING_WIRES,
+    MarqueeMatchMode, MarqueeSession, NodeBatchParams, NodeDissolveState, NodeHeaderStyle,
+    NodeKey, NodeLayoutCache, NodePinGpuBatch, NodePinInteractionState, NodeStyleTokens,
+    NullSlotWidgetBuilder, PerfToggleConfig, PinFieldCandidate, PinFieldFeedback, PinFieldOutcome,
+    PinKey, RerouteKey, RetractingWire, ScrollPhase, StudioPreset, TabletWireInteraction,
+    TextProjectParams, WireGeometryCache, WireKey, WireKind, WireQualityConfig, WireStyleTokens,
+    WireSyncParams, ZoomDecoupledTextCache, ZoomTextConfig, ZoomTextTrackMode,
+    endpoint_delete_radius_px, selection_or_all_world_bounds,
 };
 use input::{
     UiGesture, UiGesturePhase, UiInputCommand, UiInputEventKind, UiInputFrame, UiInputKey,
@@ -42,9 +43,9 @@ use render::{GraphCanvasDrawData, GraphCanvasGpuTarget};
 use web_time::{Duration, Instant};
 
 use crate::canvas_widget::{
-    DiagnosticBadgeOverlay, NodeCreatePopup, NodeCreateTemplate, PinFieldOverlay,
-    RetractingWireOverlay, StudioCanvasOverlay, StudioCanvasWidget, TextCompareOverlay,
-    WirePreviewOverlay,
+    DiagnosticBadgeOverlay, DissolveOverlay, NodeCreatePopup, NodeCreateTemplate,
+    PinFieldOverlay, RetractingWireOverlay, StudioCanvasOverlay, StudioCanvasWidget,
+    TextCompareOverlay, WirePreviewOverlay,
 };
 use crate::declarative_shell::{
     MotionChoice, SCENES, ThemeChoice, build_declarative_workbench, resolve_theme, scene_by_key,
@@ -271,6 +272,7 @@ pub struct GraphStudioApp {
     last_wire_click: Option<(WireKey, Vec2, Instant)>,
     last_pointer_local: Option<Vec2>,
     retracting_wires: Vec<RetractingWire>,
+    dissolve_state: NodeDissolveState,
     disconnect_cursor: Option<Vec2>,
     /// 是否正处于显式 `UiGesture::Scroll` 手指滑动阶段。
     touchpad_scrolling: bool,
@@ -398,6 +400,7 @@ impl GraphStudioApp {
         self.node_create_popup = None;
         self.hovered_wire = None;
         self.retracting_wires.clear();
+        self.dissolve_state.clear();
         self.disconnect_cursor = None;
         self.interaction_rev = self.interaction_rev.wrapping_add(1);
         self.last_batch_key = None;
@@ -1165,6 +1168,7 @@ impl GraphStudioApp {
         self.set_checkbox_by_xml("chk-trackpad-momentum", it.trackpad_momentum_enabled);
         self.set_checkbox_by_xml("chk-edge-auto-pan", it.edge_auto_pan_enabled);
         self.set_checkbox_by_xml("chk-marquee-select", it.marquee_select_enabled);
+        self.set_checkbox_by_xml("chk-delete-effect", it.dissolve.enabled);
         self.set_checkbox_by_xml("chk-tablet-mode", self.tablet_mode);
         self.set_checkbox_by_xml("chk-tablet-tap", it.touch.tap_to_connect_enabled);
         self.set_checkbox_by_xml("chk-tablet-picker", it.touch.node_body_port_picker_enabled);
@@ -1546,8 +1550,9 @@ impl GraphStudioApp {
 
     /// 若非减弱动态模式，为即将断开的连线生成一段回缩淡出动画。
     fn spawn_retracting_wire_for(&mut self, wire_key: WireKey, retract_from_start: bool) {
-        if self.motion_choice.resolved_preset(self.system_reduced_motion)
-            == eui::MotionPreset::Reduced
+        if !self.interaction_tokens.dissolve.enabled
+            || self.motion_choice.resolved_preset(self.system_reduced_motion)
+                == eui::MotionPreset::Reduced
         {
             return;
         }
@@ -2428,6 +2433,28 @@ impl GraphStudioApp {
                         for (w_key, from_start) in retract_targets {
                             self.spawn_retracting_wire_for(w_key, from_start);
                         }
+                        let reduced_motion = self
+                            .motion_choice
+                            .resolved_preset(self.system_reduced_motion)
+                            == eui::MotionPreset::Reduced;
+                        let mut spawned_dissolve = false;
+                        for &nk in &sel_nodes {
+                            if let Some(node) = self.graph.nodes.iter().find(|n| n.key == nk)
+                                && self.dissolve_state.spawn_from_node(
+                                    node,
+                                    DEFAULT_NODE_HEADER_HEIGHT,
+                                    self.node_style.corner_radius_px,
+                                    DEFAULT_PIN_ROW_GAP,
+                                    &self.interaction_tokens.dissolve,
+                                    reduced_motion,
+                                )
+                            {
+                                spawned_dissolve = true;
+                            }
+                        }
+                        if spawned_dissolve {
+                            self.last_overlay_key = None;
+                        }
                         self.graph.on_command(GraphCommand::DeleteSelection {
                             nodes: sel_nodes,
                             wires: sel_wires,
@@ -3056,6 +3083,13 @@ impl GraphStudioApp {
                     self.set_checkbox_by_xml("chk-dim-unselected", val);
                     self.set_checkbox_by_xml("chk-test-dim-unselected", val);
                     self.graph.set_dim_unselected(val);
+                } else if match_id("chk-delete-effect") {
+                    self.interaction_tokens.dissolve.enabled = val;
+                    if !val {
+                        self.dissolve_state.clear();
+                        self.retracting_wires.clear();
+                        self.last_overlay_key = None;
+                    }
                 } else if match_id("chk-perf-culling") {
                     self.perf_toggles.viewport_culling = val;
                 } else if match_id("chk-perf-early-z") {
@@ -3401,6 +3435,15 @@ impl GraphStudioApp {
             })
             .collect();
 
+        let bg = self.grid_style.background;
+        let canvas_bg = Color32::from_rgba_unmultiplied(bg[0], bg[1], bg[2], bg[3]);
+        let dissolve = self.dissolve_state.is_active().then(|| DissolveOverlay {
+            ghosts: self.dissolve_state.ghosts().to_vec(),
+            config: self.interaction_tokens.dissolve,
+            camera: self.camera,
+            canvas_bg,
+        });
+
         StudioCanvasOverlay {
             dark_theme: self.dark_theme,
             node_headers,
@@ -3409,6 +3452,7 @@ impl GraphStudioApp {
             obb_wireframes,
             wire_preview,
             retracting_wires,
+            dissolve,
             disconnect_cursor: self.disconnect_cursor,
             marquee_rect,
             marquee_crossing,
@@ -3671,6 +3715,7 @@ impl EuiApplication for GraphStudioApp {
             last_wire_click: None,
             last_pointer_local: None,
             retracting_wires: Vec::new(),
+            dissolve_state: NodeDissolveState::new(),
             disconnect_cursor: None,
             touchpad_scrolling: false,
             touchpad_momentum: false,
@@ -3815,7 +3860,14 @@ impl EuiApplication for GraphStudioApp {
         let _ = self.camera.step_bounce_back(dt, vp_size, bounds);
         let had_retracting = !self.retracting_wires.is_empty();
         self.retracting_wires.retain_mut(|rw| !rw.advance(dt));
-        if had_retracting || !self.retracting_wires.is_empty() {
+        let reduced_motion = self
+            .motion_choice
+            .resolved_preset(self.system_reduced_motion)
+            == eui::MotionPreset::Reduced;
+        let dissolve_dirty = self
+            .dissolve_state
+            .advance(dt, &self.interaction_tokens.dissolve, reduced_motion);
+        if had_retracting || !self.retracting_wires.is_empty() || dissolve_dirty {
             self.last_overlay_key = None;
         }
 
@@ -4778,6 +4830,65 @@ mod tests {
         assert!(
             app.retracting_wires.is_empty(),
             "Reduced 动态模式下断线不应生成回缩动画"
+        );
+    }
+
+    #[test]
+    fn delete_node_spawns_dissolve_and_retracting_wires_respecting_toggle() {
+        let mut app = GraphStudioApp::init();
+        let size = Vec2::new(1280.0, 820.0);
+        sync_app_for_wire_tests(&mut app, size);
+
+        assert!(
+            app.interaction_tokens.dissolve.enabled,
+            "删除特效开关默认必须为开启"
+        );
+        assert!(
+            app.id("chk-delete-effect").is_some(),
+            "属性面板必须存在 chk-delete-effect 开关"
+        );
+
+        let mut collector = input::UiInputCollector::default();
+        collector.key_input(UiInputKey::Delete, true, false);
+        let del_frame = collector.next_frame_with_delta(None, 1.0 / 60.0);
+
+        // 1. 默认开启时删除已选节点：生成节点消散残影与关联连线回缩动画。
+        let first_node = app.graph.nodes[0].key;
+        app.graph.on_command(GraphCommand::Select {
+            nodes: vec![first_node],
+            wires: Vec::new(),
+        });
+        app.handle_canvas_input(&del_frame);
+        assert!(!app.graph.nodes.iter().any(|n| n.key == first_node));
+        assert!(app.dissolve_state.is_active(), "删除节点必须生成消散残影");
+        assert!(!app.retracting_wires.is_empty(), "删除节点必须触发关联连线回缩");
+
+        // 2. 通过 chk-delete-effect 关闭开关：立即清空活跃特效，且后续删除不再生成特效。
+        let chk_id = app.id("chk-delete-effect").expect("chk-delete-effect");
+        let mut frame = app.update(&UiInputFrame::default(), size);
+        frame.actions.push(
+            eui::UiAction::new(chk_id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Bool(false)),
+        );
+        assert!(app.handle_declarative_actions(&frame));
+        assert!(!app.interaction_tokens.dissolve.enabled);
+        assert!(!app.dissolve_state.is_active());
+        assert!(app.retracting_wires.is_empty());
+
+        let second_node = app.graph.nodes[0].key;
+        app.graph.on_command(GraphCommand::Select {
+            nodes: vec![second_node],
+            wires: Vec::new(),
+        });
+        app.handle_canvas_input(&del_frame);
+        assert!(!app.graph.nodes.iter().any(|n| n.key == second_node));
+        assert!(
+            !app.dissolve_state.is_active(),
+            "关闭删除特效后删除节点不应生成消散残影"
+        );
+        assert!(
+            app.retracting_wires.is_empty(),
+            "关闭删除特效后删除节点不应触发连线回缩"
         );
     }
 

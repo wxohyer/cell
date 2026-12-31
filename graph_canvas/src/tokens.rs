@@ -9,6 +9,7 @@ use math::{Color32, Rgba, Vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::camera::GraphCameraConfig;
+use crate::dissolve::DissolveConfig;
 use crate::field_feedback::PinFieldConfig;
 use crate::node_layout::LOD_WIDGET_MIN_ZOOM;
 use crate::text::ZoomTextTrackMode;
@@ -439,13 +440,16 @@ impl GridStyleTokens {
     }
 }
 
-/// Converged interaction tokens covering camera physics, tablet anti-occlusion, and pin distance fields.
+/// Converged interaction tokens covering camera physics, tablet anti-occlusion, pin distance fields,
+/// and deletion visual effects.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InteractionTokens {
     pub camera: GraphCameraConfig,
     pub touch: TabletTouchConfig,
     pub pin_field: PinFieldConfig,
+    /// Node/wire deletion visual effects (particle dissolve & wire retraction; enabled by default).
+    pub dissolve: DissolveConfig,
     /// Enables macOS trackpad `ScrollPhase::Momentum` inertia pass-through.
     pub trackpad_momentum_enabled: bool,
     /// Enables drag-box marquee multi-selection on empty canvas (with Shift or primary mode).
@@ -460,6 +464,7 @@ impl Default for InteractionTokens {
             camera: GraphCameraConfig::default(),
             touch: TabletTouchConfig::default(),
             pin_field: PinFieldConfig::default(),
+            dissolve: DissolveConfig::default(),
             trackpad_momentum_enabled: true,
             marquee_select_enabled: true,
             edge_auto_pan_enabled: true,

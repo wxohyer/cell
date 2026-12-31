@@ -334,6 +334,7 @@
               <Button id="btn-clear-sel" type="default" size="small" text="清除选择" on-click="act:clear-sel"/>
             </HBox>
             <Checkbox id="chk-dim-unselected" text="压暗未选中项 (Dimmed)" checked="false"/>
+            <Checkbox id="chk-delete-effect" text="启用删除特效 (节点消散/连线回缩)" checked="true"/>
             <Label id="lbl-interaction-readout" class="muted-readout" bind="readout.interaction"/>
           </VBox>
         </ScrollView>

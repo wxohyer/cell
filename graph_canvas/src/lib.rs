@@ -7,6 +7,7 @@
 
 pub mod camera;
 pub mod delegate;
+pub mod dissolve;
 pub mod field_feedback;
 pub mod model;
 pub mod node_layout;
@@ -25,6 +26,10 @@ pub use camera::{
 pub use delegate::{
     ConnectDecision, GraphCommand, GraphHostDelegate, NullSlotWidgetBuilder, SlotWidgetBuilder,
     SlotWidgetContext,
+};
+pub use dissolve::{
+    DissolveConfig, DissolvingNode, DissolvingNodePin, MAX_DISSOLVE_GHOSTS, MAX_DISSOLVE_PARTICLES,
+    NodeDissolveState, paint_dissolving_nodes,
 };
 pub use field_feedback::{PinFieldCandidate, PinFieldConfig, PinFieldFeedback, PinFieldOutcome};
 pub use model::{

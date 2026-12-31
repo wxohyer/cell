@@ -11,8 +11,9 @@ use eui::{
     WidgetId, WidgetInvalidation, WidgetPolicy, WidgetSemantics, WidgetSurface,
 };
 use graph_canvas::{
-    ConnectDecision, FloatingPinBubble, GraphLabelKind, NodeHeaderStyle, PinKey, PortPickerPopup,
-    ProjectedGraphLabel, ZoomTextTrackMode, wire_span_control_points,
+    ConnectDecision, DissolveConfig, DissolvingNode, FloatingPinBubble, GraphCamera,
+    GraphLabelKind, NodeHeaderStyle, PinKey, PortPickerPopup, ProjectedGraphLabel,
+    ZoomTextTrackMode, paint_dissolving_nodes, wire_span_control_points,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
@@ -88,6 +89,26 @@ pub struct RetractingWireOverlay {
     pub opacity: f32,
 }
 
+/// Active node deletion dissolve overlay snapshot.
+#[derive(Clone, Debug)]
+pub struct DissolveOverlay {
+    pub ghosts: Vec<DissolvingNode>,
+    pub config: DissolveConfig,
+    pub camera: GraphCamera,
+    pub canvas_bg: Color32,
+}
+
+impl PartialEq for DissolveOverlay {
+    fn eq(&self, other: &Self) -> bool {
+        self.ghosts == other.ghosts
+            && self.config == other.config
+            && self.canvas_bg == other.canvas_bg
+            && self.camera.zoom.to_bits() == other.camera.zoom.to_bits()
+            && self.camera.render_pan == other.camera.render_pan
+            && self.camera.stretch == other.camera.stretch
+    }
+}
+
 /// Side-by-side `ALPHA8` vs `MSDF` text comparison card rendered on the `TextZoomCompare` page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextCompareOverlay {
@@ -118,6 +139,8 @@ pub struct StudioCanvasOverlay {
     pub wire_preview: Option<WirePreviewOverlay>,
     /// Active retracting wire animations after disconnection.
     pub retracting_wires: Vec<RetractingWireOverlay>,
+    /// Active node deletion dissolve ghosts & particles.
+    pub dissolve: Option<DissolveOverlay>,
     /// Alt/Option disconnect cursor reticle position (viewport-local screen px).
     pub disconnect_cursor: Option<Vec2>,
     /// Active marquee box selection rect (viewport-local screen px).
@@ -660,6 +683,19 @@ impl Widget for StudioCanvasWidget {
                     ),
                 );
             }
+        }
+
+        // 4.6. Node deletion dissolve ghosts & particles.
+        if let Some(d) = &self.overlay.dissolve {
+            paint_dissolving_nodes(
+                renderer,
+                self.bounds,
+                &d.camera,
+                &d.ghosts,
+                &d.config,
+                self.overlay.dark_theme,
+                d.canvas_bg,
+            );
         }
 
         // 5. Interactive wire drag preview curve.

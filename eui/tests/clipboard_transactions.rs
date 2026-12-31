@@ -44,6 +44,73 @@ fn complete(
 }
 
 #[test]
+fn synchronous_offer_rechecks_ancestors_and_active_page_before_update() {
+    for mutation in ["hidden", "collapsed", "disabled", "inactive", "removed"] {
+        let mut editor = TextInput::new();
+        editor.set_text("hello世界");
+        let id = editor.id();
+        let mut tabs = TabView::new();
+        let tabs_id = tabs.id();
+        tabs.push_with_widget("editor", editor);
+        let other = tabs.push_with_widget("other", TextInput::new());
+        let mut root = Visibility::new(WidgetVisibility::Visible);
+        let root_id = root.id();
+        root.set_child(Box::new(tabs));
+        let mut runtime = UiRuntime::new(UiScene::new(root));
+        runtime.focus_widget(id);
+        runtime.update(SIZE);
+        command(&mut runtime, UiInputCommand::SelectAll);
+        let request = command(&mut runtime, UiInputCommand::Cut)
+            .clipboard_requests
+            .remove(0);
+        assert_eq!(runtime.scene().clipboard_offer().unwrap().0.widget, id);
+        let scene = runtime.scene_mut();
+        match mutation {
+            "removed" => scene.with_widget_mut_as::<Visibility, _>(root_id, |root| {
+                root.set_child(Box::new(TextInput::new()));
+            }),
+            "hidden" | "collapsed" => scene.with_widget_mut_as::<Visibility, _>(root_id, |root| {
+                root.set_visibility(if mutation == "hidden" {
+                    WidgetVisibility::Hidden
+                } else {
+                    WidgetVisibility::Collapsed
+                });
+            }),
+            _ => scene.with_widget_mut_preserving_structure_as::<TabView, _>(tabs_id, |tabs| {
+                if mutation == "disabled" {
+                    tabs.set_enabled(false);
+                } else {
+                    tabs.set_active(other);
+                }
+            }),
+        }
+        .unwrap();
+        assert!(scene.clipboard_offer().is_none(), "{mutation}");
+        let frame = complete(&mut runtime, &request, Ok(None));
+        assert_eq!(
+            frame.clipboard_reports[0].status,
+            ClipboardStatus::Rejected(ClipboardRejection::StaleTarget)
+        );
+        if mutation != "removed" {
+            assert_eq!(text(&runtime, id), "hello世界");
+        }
+    }
+}
+
+#[test]
+fn synchronous_offer_survives_unrelated_edits_and_observes_readonly() {
+    let (mut runtime, first, second) = setup();
+    let scene = runtime.scene_mut();
+    let before = scene.clipboard_offer().unwrap();
+    scene.with_widget_mut_as::<TextInput, _>(second, |w| w.set_text("other"));
+    assert_eq!(scene.clipboard_offer().unwrap(), before);
+    scene.with_widget_mut_as::<TextInput, _>(first, |w| w.set_read_only(true));
+    let (_, snapshot) = scene.clipboard_offer().unwrap();
+    assert_eq!(snapshot.selected_text.as_deref(), Some("hello世界"));
+    assert!(!snapshot.can_cut && !snapshot.can_paste);
+}
+
+#[test]
 fn cut_waits_for_success_and_duplicate_completion_cannot_delete_again() {
     let (mut runtime, first, _) = setup();
     let frame = command(&mut runtime, UiInputCommand::Cut);

@@ -600,6 +600,46 @@ mod host_edit_tests {
         )
     }
     #[test]
+    fn locking_edits_retires_ime_and_clipboard_but_only_disable_clears_selection() {
+        for disable in [false, true] {
+            let mut input = TextInput::new();
+            input.set_text("abc");
+            focused(
+                &mut input,
+                Some(TextEditState {
+                    preedit: Some("拼音".into()),
+                    preedit_cursor: Some((0, 6)),
+                    select_all: true,
+                    ..Default::default()
+                }),
+            );
+            assert!(input.has_pending_composition());
+            let pending = crate::ClipboardEdit {
+                target: crate::ClipboardTarget {
+                    widget: input.id(),
+                    edit_revision: input.clipboard_snapshot().unwrap().edit_revision,
+                    focus_generation: 0,
+                },
+                operation: crate::ClipboardOperation::Paste,
+                text: Some("late".into()),
+            };
+            if disable {
+                input.set_enabled(false);
+            } else {
+                input.set_read_only(true);
+            }
+            assert!(!input.has_pending_composition());
+            assert_eq!(input.edit.preedit_cursor, None);
+            assert_eq!(input.selection_range(), (!disable).then_some(0..3));
+            assert!(!input.clipboard_snapshot().unwrap().can_paste);
+            input.set_enabled(true);
+            input.set_read_only(false);
+            assert!(input.apply_clipboard_edit(&pending).is_none());
+            assert_eq!(input.text(), "abc");
+        }
+    }
+
+    #[test]
     fn silent_write_clears_same_value_composition_and_retires_selection_clipboard_without_actions()
     {
         for text in ["old", "新值"] {
@@ -1165,6 +1205,32 @@ mod clipboard_and_context_menu_tests {
             assert!(enabled_of("paste"));
             assert!(enabled_of("select_all"));
         });
+    }
+
+    #[test]
+    fn changing_read_only_retires_menu_with_stale_edit_permissions() {
+        let mut input = TextInput::new();
+        input.set_text("hello");
+        input.select_all();
+        let id = input.id();
+        let mut runtime = UiRuntime::new(UiScene::new(input));
+        runtime.update(scene_size());
+        let mut collector = UiInputCollector::default();
+        for read_only in [true, false] {
+            right_click(&mut collector, Vec2::new(40.0, 16.0));
+            runtime.update_with_input(scene_size(), &collector.next_frame_with_delta(None, 0.016));
+            runtime
+                .scene_mut()
+                .with_widget_mut(id, |w| {
+                    let input = w.as_any_mut().downcast_mut::<TextInput>().unwrap();
+                    assert!(input.context_menu().unwrap().is_visible());
+                    input.set_read_only(read_only);
+                    assert!(!input.context_menu().unwrap().is_visible());
+                    assert_eq!(input.selection_range(), Some(0..5));
+                })
+                .unwrap();
+            runtime.update(scene_size());
+        }
     }
 
     #[test]

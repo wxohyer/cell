@@ -28,9 +28,31 @@ pub(crate) struct PressableState {
     focused: bool,
     focus_visible: bool,
     pressed: bool,
+    repeated_key: Option<UiKey>,
 }
 
 impl PressableState {
+    /// KeyState 先于 Key 到达；失焦、禁用或 Esc 之后，仍按住的键不能凭重复事件重新按下。
+    pub(crate) fn activation_repeat(&mut self, event: &UiEvent) -> bool {
+        match &event.kind {
+            UiEventKind::KeyState {
+                key,
+                pressed,
+                repeat,
+                ..
+            } => {
+                self.repeated_key = match key {
+                    input::UiInputKey::Space if *pressed && *repeat => Some(UiKey::Space),
+                    input::UiInputKey::Enter if *pressed && *repeat => Some(UiKey::Enter),
+                    _ => None,
+                };
+                false
+            }
+            UiEventKind::Key(key) => self.repeated_key.take() == Some(key.key),
+            _ => false,
+        }
+    }
+
     pub(crate) fn hovered(&self) -> bool {
         self.hovered
     }

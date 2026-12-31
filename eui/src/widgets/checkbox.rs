@@ -449,6 +449,7 @@ impl Widget for Checkbox {
         }
         // Space 在释放时确认；将此规则保留在本控件内，
         // 避免改变共用 PressableState 的其他控件的键盘语义。
+        let key_repeat = self.interaction.activation_repeat(event);
         match &event.kind {
             UiEventKind::Key(key) if key.key == UiKey::Space => {
                 if ctx.is_semantic_activation() {
@@ -457,7 +458,7 @@ impl Widget for Checkbox {
                     ctx.request_paint();
                     ctx.stop_propagation();
                 } else if self.interaction.focused() || ctx.is_focused() {
-                    if !self.keyboard_pressed {
+                    if !self.keyboard_pressed && !key_repeat {
                         self.keyboard_pressed = true;
                         self.dirty = true;
                         ctx.request_paint();

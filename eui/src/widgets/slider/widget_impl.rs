@@ -15,10 +15,11 @@ impl Widget for Slider {
             return;
         }
         use crate::{PointerEventKind as P, UiEventKind as E, UiFocusEventKind as F};
-        let cancelled = matches!(&event.kind,E::Pointer(p) if p.kind==P::Cancel)
-            || matches!(&event.kind,E::Key(k) if k.key==crate::UiKey::Escape)
-            || matches!(&event.kind,E::Focus(f) if f.kind==F::Out&&!ctx.is_window_focused());
-        if cancelled {
+        if ctx.cancels_edit(event) {
+            if matches!(event.kind, E::Focus(_)) {
+                self.focus_visible = false;
+                self.dirty = true;
+            }
             let update = self.cancel();
             ctx.release_pointer();
             ctx.set_cursor_icon(crate::CursorIcon::Default);

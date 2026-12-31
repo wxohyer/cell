@@ -631,11 +631,13 @@ impl InputNumber {
             self.advance_motion(*delta_seconds, ctx.motion_theme());
             return;
         }
-        let cancelled = matches!(&event.kind,crate::UiEventKind::Pointer(p) if p.kind==crate::PointerEventKind::Cancel)
-            || matches!(&event.kind,crate::UiEventKind::Key(k) if k.key==crate::UiKey::Escape)
-            || matches!(&event.kind,crate::UiEventKind::Focus(f) if f.kind==crate::UiFocusEventKind::Out&&!ctx.is_window_focused());
-        if cancelled {
+        if ctx.cancels_edit(event) {
             let had_edit = self.edit.edit_session;
+            if matches!(event.kind, crate::UiEventKind::Focus(_)) {
+                self.edit.focused = false;
+                self.edit.focus_visible = false;
+                self.model.dirty = true;
+            }
             if had_edit {
                 self.model.value = self.edit.edit_session_value;
             }

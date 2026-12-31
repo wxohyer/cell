@@ -1140,6 +1140,7 @@ impl TextInput {
         }
         if matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == crate::UiFocusEventKind::Out)
         {
+            self.edit.suppress_blur_once |= ctx.focus_invalidated;
             self.edit.enter_pressed = false;
             self.close_context_menu();
         }

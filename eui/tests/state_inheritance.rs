@@ -4,6 +4,11 @@ use eui::*;
 use math::{Rect, Vec2};
 
 const SIZE: Vec2 = Vec2::new(480.0, 240.0);
+const INACTIVE: [(WidgetVisibility, bool); 3] = [
+    (WidgetVisibility::Hidden, true),
+    (WidgetVisibility::Collapsed, true),
+    (WidgetVisibility::Visible, false),
+];
 
 struct StateContainer {
     panel: Panel,
@@ -75,11 +80,7 @@ impl Widget for StateContainer {
 
 #[test]
 fn hidden_and_disabled_ancestors_exclude_tab_and_programmatic_focus() {
-    for (visibility, enabled) in [
-        (WidgetVisibility::Hidden, true),
-        (WidgetVisibility::Collapsed, true),
-        (WidgetVisibility::Visible, false),
-    ] {
+    for (visibility, enabled) in INACTIVE {
         let mut container = StateContainer::new();
         container.visibility = visibility;
         container.enabled = enabled;
@@ -102,6 +103,192 @@ fn hidden_and_disabled_ancestors_exclude_tab_and_programmatic_focus() {
             assert!(tree.find(child).is_none());
         }
     }
+}
+
+fn set_parent(runtime: &mut UiRuntime, parent: WidgetId, state: (WidgetVisibility, bool)) {
+    runtime
+        .scene_mut()
+        .with_widget_mut_preserving_structure(parent, |widget| {
+            let container = widget
+                .as_any_mut()
+                .downcast_mut::<StateContainer>()
+                .unwrap();
+            (container.visibility, container.enabled) = state;
+        })
+        .unwrap();
+}
+
+#[test]
+fn invalidating_parent_cancels_keyboard_preview_without_confirming_on_late_release() {
+    for state in INACTIVE {
+        let mut container = StateContainer::new();
+        let parent = container.id();
+        let mut slider = Slider::new(0., 100.);
+        slider.set_value(25.);
+        let child = container.panel.push(slider);
+        let mut runtime = UiRuntime::new(UiScene::new(container));
+        runtime.focus_widget(child);
+        runtime.update(SIZE);
+        let mut input = input::UiInputCollector::default();
+        input.key_input(input::UiInputKey::ArrowRight, true, false);
+        let preview = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+        assert!(
+            preview
+                .actions
+                .iter()
+                .any(|a| a.kind == UiActionKind::ValueChanged)
+        );
+        set_parent(&mut runtime, parent, state);
+        let retired = runtime.update(SIZE);
+        assert_eq!(runtime.scene().focused_widget(), None);
+        assert_eq!(
+            retired
+                .actions
+                .iter()
+                .filter(|a| a.source == child)
+                .map(|a| a.kind)
+                .collect::<Vec<_>>(),
+            [UiActionKind::EditCancelled],
+            "{state:?}"
+        );
+        set_parent(&mut runtime, parent, (WidgetVisibility::Visible, true));
+        runtime.focus_widget(child);
+        input.key_input(input::UiInputKey::ArrowRight, false, false);
+        let late = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+        assert!(!late.actions.iter().any(|a| a.source == child));
+        assert_eq!(
+            runtime.scene().with_widget(child, |w| w
+                .as_any()
+                .downcast_ref::<Slider>()
+                .unwrap()
+                .value()),
+            Some(25.)
+        );
+    }
+}
+
+#[test]
+fn invalidating_parent_discards_unsubmitted_number_buffer() {
+    for state in INACTIVE {
+        let mut container = StateContainer::new();
+        let parent = container.id();
+        let mut number = InputNumber::new();
+        number.set_value(25.);
+        let child = container.panel.push(number);
+        let mut runtime = UiRuntime::new(UiScene::new(container));
+        runtime.focus_widget(child);
+        runtime.update(SIZE);
+        let mut input = input::UiInputCollector::default();
+        input.command(input::UiInputCommand::SelectAll);
+        input.insert_text("42");
+        let preview = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+        assert!(
+            preview
+                .actions
+                .iter()
+                .any(|a| a.kind == UiActionKind::EditStarted)
+        );
+        set_parent(&mut runtime, parent, state);
+        let retired = runtime.update(SIZE);
+        let mut actions = retired.actions.iter().filter(|a| a.source == child);
+        let cancel = actions.next().unwrap();
+        assert_eq!(cancel.kind, UiActionKind::EditCancelled);
+        assert_eq!(cancel.value, UiActionValue::Number(25.));
+        assert!(actions.next().is_none());
+        set_parent(&mut runtime, parent, (WidgetVisibility::Visible, true));
+        runtime.focus_widget(child);
+        runtime.update(SIZE);
+        input.command(input::UiInputCommand::SelectAll);
+        runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+        let (_, snapshot) = runtime.scene().clipboard_offer().unwrap();
+        assert_eq!(snapshot.selected_text.unwrap().parse::<f64>(), Ok(25.));
+    }
+}
+
+#[test]
+fn submit_on_blur_distinguishes_user_navigation_from_parent_invalidation() {
+    for state in INACTIVE.into_iter().map(Some).chain([None]) {
+        let mut container = StateContainer::new();
+        let parent = container.id();
+        let mut field = TextInput::new();
+        field.set_submit_on_blur(true);
+        let child = container.panel.push(field);
+        let next = container.panel.push(TextInput::new());
+        let mut runtime = UiRuntime::new(UiScene::new(container));
+        runtime.focus_widget(child);
+        runtime.update(SIZE);
+        if let Some(state) = state {
+            set_parent(&mut runtime, parent, state);
+        } else {
+            runtime.focus_widget(next);
+        }
+        let frame = runtime.update(SIZE);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .any(|a| a.source == child && a.kind == UiActionKind::Submitted),
+            state.is_none(),
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn removing_a_captured_child_does_not_transfer_its_release_to_a_replacement() {
+    let mut container = StateContainer::new();
+    let parent = container.id();
+    let child = container.panel.push(Button::new("old"));
+    let mut runtime = UiRuntime::new(UiScene::new(container));
+    runtime.update(SIZE);
+    let bounds = runtime.scene().with_widget(child, |w| w.bounds()).unwrap();
+    runtime.pointer_moved((bounds.min + bounds.max) * 0.5);
+    runtime.pointer_pressed();
+    let down = runtime.update(SIZE);
+    assert!(
+        down.actions
+            .iter()
+            .any(|a| a.source == child && a.kind == UiActionKind::Pressed)
+    );
+    let replacement = runtime
+        .scene_mut()
+        .with_widget_mut(parent, |widget| {
+            let panel = &mut widget
+                .as_any_mut()
+                .downcast_mut::<StateContainer>()
+                .unwrap()
+                .panel;
+            panel.clear();
+            panel.push(Button::new("new"))
+        })
+        .unwrap();
+    runtime.pointer_released();
+    let release = runtime.update(SIZE);
+    assert_ne!(runtime.scene().focused_widget(), Some(child));
+    assert!(
+        runtime
+            .scene()
+            .semantics_tree()
+            .unwrap()
+            .find(child)
+            .is_none()
+    );
+    assert!(
+        !release
+            .actions
+            .iter()
+            .any(|a| a.source == child || a.source == replacement)
+    );
+    runtime.pointer_pressed();
+    runtime.update(SIZE);
+    runtime.pointer_released();
+    let click = runtime.update(SIZE);
+    assert!(
+        click
+            .actions
+            .iter()
+            .any(|a| a.source == replacement && a.kind == UiActionKind::Activated)
+    );
 }
 
 #[test]

@@ -450,6 +450,8 @@ pub(super) struct FrameRoutingScratch {
     semantic_activation_target: Option<WidgetId>,
     overlay_keyboard_target: Option<WidgetId>,
     window_focused: Option<bool>,
+    // 仅在原焦点路径因隐藏、禁用或退出活动树而退役的 FocusOut 期间有效。
+    focus_invalidated: bool,
     semantic_path_scratch: Vec<WidgetId>,
     semantic_events_scratch: Vec<UiEventKind>,
 }

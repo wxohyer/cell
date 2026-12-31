@@ -1,6 +1,25 @@
 use super::*;
 use crate::clipboard::*;
 
+// 同步剪贴板事件可能先于下一帧索引重建。只沿原焦点路径访问当前活动子节点，
+// 不通过 visit_all_children 读取已隐藏、折叠或切到后台的保留编辑器。
+fn active_clipboard_snapshot(widget: &dyn Widget, path: &[WidgetId]) -> Option<ClipboardSnapshot> {
+    let (&id, rest) = path.split_first()?;
+    if widget.id() != id || !widget.visibility().is_visible() || !widget.is_enabled() {
+        return None;
+    }
+    let Some(&next) = rest.first() else {
+        return widget.clipboard_snapshot();
+    };
+    let mut snapshot = None;
+    widget.visit_children(&mut |child| {
+        if child.id() == next {
+            snapshot = active_clipboard_snapshot(child, rest);
+        }
+    });
+    snapshot
+}
+
 impl UiScene {
     pub fn clipboard_session(&self) -> ClipboardSessionId {
         self.clipboard.session()
@@ -28,14 +47,6 @@ impl UiScene {
     /// 仅在宿主尚未收集后续编辑/焦点输入时，
     /// 同步浏览器复制事件才能使用该选区。
     pub fn clipboard_offer(&self) -> Option<(ClipboardTarget, ClipboardSnapshot)> {
-        let target = self.clipboard_target()?;
-        Some((
-            target,
-            self.with_widget(target.widget, |w| w.clipboard_snapshot())??,
-        ))
-    }
-
-    fn clipboard_target(&self) -> Option<ClipboardTarget> {
         if !self.window_focused || self.overlay_keyboard_owner.is_some() {
             return None;
         }
@@ -44,12 +55,25 @@ impl UiScene {
         if !state.enabled || !state.visibility.is_visible() {
             return None;
         }
-        let snapshot = self.with_widget(widget, |w| w.clipboard_snapshot())??;
-        Some(ClipboardTarget {
+        let path = self.widget_index.active_path(widget)?;
+        if self.widget_paths_dirty {
+            if count_widget_matches(self.root(), widget) != 1 {
+                return None;
+            }
+        } else if self.widget_index.all_path(widget)? != path {
+            return None;
+        }
+        let snapshot = active_clipboard_snapshot(self.root(), path)?;
+        let target = ClipboardTarget {
             widget,
             edit_revision: snapshot.edit_revision,
             focus_generation: self.focus.generation(),
-        })
+        };
+        Some((target, snapshot))
+    }
+
+    fn clipboard_target(&self) -> Option<ClipboardTarget> {
+        self.clipboard_offer().map(|(target, _)| target)
     }
 
     pub(super) fn resolve_clipboard_intents(

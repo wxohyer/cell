@@ -333,7 +333,11 @@ pub(super) fn dispatch_focus_transition(
             }),
             target: previous,
         };
+        scratch.focus_invalidated = !index
+            .active_state(previous)
+            .is_some_and(|state| state.enabled && state.visibility.is_visible());
         dispatch_event_along_path(root, path, &event, frame, scratch);
+        scratch.focus_invalidated = false;
     }
     if let Some(current) = current
         && let Some(path) = index.active_path(current)
@@ -523,6 +527,7 @@ pub(super) fn dispatch_capture_phase(
     );
     ctx.set_scene_translation(translation);
     ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
+    ctx.focus_invalidated = scratch.focus_invalidated;
     ctx.set_semantic_activation_target(scratch.semantic_activation_target);
     let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
@@ -622,6 +627,7 @@ pub(super) fn dispatch_target_phase(
     );
     ctx.set_scene_translation(translation);
     ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
+    ctx.focus_invalidated = scratch.focus_invalidated;
     ctx.set_semantic_activation_target(scratch.semantic_activation_target);
     let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
@@ -695,6 +701,7 @@ pub(super) fn dispatch_bubble_phase(
     );
     ctx.set_scene_translation(translation);
     ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
+    ctx.focus_invalidated = scratch.focus_invalidated;
     ctx.set_semantic_activation_target(scratch.semantic_activation_target);
     let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(

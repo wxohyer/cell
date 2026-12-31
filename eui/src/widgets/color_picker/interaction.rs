@@ -334,10 +334,7 @@ impl ColorPicker {
                 self.model.dirty = true;
             }
         }
-        let cancel = matches!(&event.kind,E::Pointer(p)if p.kind==P::Cancel)
-            || matches!(&event.kind,E::Key(k)if k.key==crate::UiKey::Escape)
-            || matches!(&event.kind,E::Focus(f)if f.kind==crate::UiFocusEventKind::Out&&!ctx.is_window_focused());
-        if cancel && ctx.phase() != Phase::Bubble {
+        if ctx.cancels_edit(event) && ctx.phase() != Phase::Bubble {
             let update = self.cancel_edit();
             ctx.apply_widget_update(update);
             ctx.release_pointer();

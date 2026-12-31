@@ -49,6 +49,7 @@ pub struct EventContext<'a> {
     semantic_activation_target: Option<WidgetId>,
     overlay_keyboard_target: bool,
     window_focused: bool,
+    pub(crate) focus_invalidated: bool,
     output: EventOutput,
 }
 
@@ -95,6 +96,7 @@ impl<'a> EventContext<'a> {
             semantic_activation_target: None,
             overlay_keyboard_target: false,
             window_focused: true,
+            focus_invalidated: false,
             output: EventOutput::default(),
         }
     }
@@ -119,6 +121,19 @@ impl<'a> EventContext<'a> {
     }
     pub(crate) fn set_window_focused(&mut self, focused: bool) {
         self.window_focused = focused;
+    }
+
+    /// 连续编辑的取消边界；普通切焦仍由各控件决定是否确认。
+    pub(crate) fn cancels_edit(&self, event: &crate::UiEvent) -> bool {
+        use crate::{PointerEventKind, UiEventKind, UiFocusEventKind, UiKey};
+        match &event.kind {
+            UiEventKind::Pointer(p) => p.kind == PointerEventKind::Cancel,
+            UiEventKind::Key(k) => k.key == UiKey::Escape,
+            UiEventKind::Focus(f) => {
+                f.kind == UiFocusEventKind::Out && (!self.window_focused || self.focus_invalidated)
+            }
+            _ => false,
+        }
     }
     /// 目标收到显式辅助技术激活，与键盘焦点相互独立。
     pub fn is_semantic_activation(&self) -> bool {

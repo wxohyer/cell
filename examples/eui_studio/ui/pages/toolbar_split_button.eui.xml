@@ -1,0 +1,138 @@
+<Tab key="navigation/toolbar-split-button" title="工具栏与分裂按钮">
+  <ScrollView class="page-scroll">
+    <VBox class="page">
+      <Breadcrumb id="bc-toolbar-split">
+        <BreadcrumbItem key="nav:overview/components" label="概览"/>
+        <BreadcrumbItem key="navigation" label="导航" enabled="false"/>
+        <BreadcrumbItem key="current" label="工具栏与分裂按钮" enabled="false"/>
+      </Breadcrumb>
+
+      <VBox class="page-header">
+        <HBox class="title-row">
+          <Label class="page-title-zh" text="工具栏与分裂按钮"/>
+          <Label class="page-title-en" text="Toolbar · SplitButton"/>
+          <Tag tone="success" text="已就绪"/>
+        </HBox>
+        <Label class="page-subtitle" text="高频桌面操作原语：Toolbar 支持分组、切换态、窄宽自动溢出菜单与漫游键盘导航；SplitButton 将主操作与下拉菜单合为一体。"/>
+      </VBox>
+
+      <Frame class="when-to-use-card">
+        <VBox class="when-to-use-body">
+          <Label class="demo-card-title" text="何时使用"/>
+          <Label class="muted-text" text="• SplitButton：存在一个高频默认动作（如「保存」），同时附带一组相关次要动作（如「另存为」「导出」）。"/>
+          <Label class="muted-text" text="• Toolbar：将一组相关命令与切换开关水平排列，并在空间不足时自动折叠尾部操作至「⋯」溢出菜单。"/>
+        </VBox>
+      </Frame>
+
+      <Frame class="when-to-use-card">
+        <HBox class="demo-row" cross-align="center">
+          <Tag tone="accent" text="最近交互事件"/>
+          <Label class="demo-state-readout" bind="demo.toolbar_split.last_event"/>
+        </HBox>
+      </Frame>
+
+      <Label class="section-heading" text="交互演示"/>
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="SplitButton 分裂按钮 · 语义变体与尺寸"/>
+            <Label class="demo-card-desc" text="左侧触发主操作（Activated），右侧展开 ContextMenu 浮层（支持快捷键提示、分隔线、禁用项与危险项）。再次点击箭头或按 Esc 可干净收起。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <HBox class="demo-row" cross-align="center">
+              <StudioSplitButton id="demo-split-primary" kind="primary" size="medium" label="保存" icon="cell/actions/save" preset="save"/>
+              <StudioSplitButton id="demo-split-secondary" kind="secondary" size="medium" label="运行" icon="cell/actions/play" preset="run"/>
+              <StudioSplitButton id="demo-split-danger" kind="danger" size="medium" label="删除" icon="cell/actions/trash" preset="danger"/>
+              <StudioSplitButton id="demo-split-disabled" kind="secondary" size="medium" label="已禁用" icon="cell/actions/copy" disabled="true"/>
+            </HBox>
+            <HBox class="demo-row" cross-align="center">
+              <StudioSplitButton id="demo-split-small" kind="primary" size="small" label="Small 导出" preset="save"/>
+              <StudioSplitButton id="demo-split-medium" kind="secondary" size="medium" label="Medium 操作" preset="run"/>
+              <StudioSplitButton id="demo-split-large" kind="secondary" size="large" label="Large 构建" icon="cell/editor/settings" preset="run"/>
+            </HBox>
+          </VBox>
+          <HBox class="demo-footer">
+            <Label class="muted-text" text="键盘：Enter/Space 执行主动作 · ↓ / Alt+↓ 展开菜单 · Esc 收起"/>
+            <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 Rust 代码" on-click="copy:split-button-rust"/>
+          </HBox>
+          <Collapse class="code-collapse" accordion="false" bordered="false">
+            <CollapseItem key="code-split-button" label="查看 Rust 用法" extra="Rust">
+              <StudioCodeBlock lang="rust" text="let split = SplitButton::new(&quot;保存&quot;)&#10;    .with_kind(SplitButtonKind::Primary)&#10;    .with_size(SplitButtonSize::Medium)&#10;    .with_icon_ref(IconRef::from_static(&quot;cell/actions/save&quot;))&#10;    .with_items(vec![&#10;        MenuItem::new(&quot;另存为...&quot;).with_key(&quot;save_as&quot;).with_shortcut(&quot;⌘⇧S&quot;),&#10;        MenuItem::separator(),&#10;        MenuItem::new(&quot;恢复默认&quot;).with_key(&quot;reset&quot;).with_danger(true),&#10;    ]);"/>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </Frame>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="Toolbar 完整工具栏 · 分组、切换态与漫游焦点"/>
+            <Label class="demo-card-desc" text="点击切换按钮（如「网格」「透视」）翻转激活态。聚焦后支持 ← / → / Home / End 跳过分隔线与禁用项进行漫游导航。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <StudioToolbar id="demo-toolbar-full" mode="full" slot-width="100%"/>
+          </VBox>
+          <HBox class="demo-footer">
+            <Label class="muted-text" text="键盘：Tab 进入 · ←/→/Home/End 移动 · Enter/Space 触发 · 修饰快捷键自动冒泡"/>
+            <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 Rust 代码" on-click="copy:toolbar-rust"/>
+          </HBox>
+          <Collapse class="code-collapse" accordion="false" bordered="false">
+            <CollapseItem key="code-toolbar-full" label="查看 Rust 用法" extra="Rust">
+              <StudioCodeBlock lang="rust" text="let toolbar = Toolbar::new(vec![&#10;    ToolbarItem::button(&quot;new&quot;, &quot;新建&quot;).with_icon(add_icon),&#10;    ToolbarItem::button(&quot;save&quot;, &quot;保存&quot;).with_icon(save_icon),&#10;    ToolbarItem::separator(),&#10;    ToolbarItem::toggle(&quot;grid&quot;, &quot;网格&quot;, true).with_icon(grid_icon),&#10;    ToolbarItem::button(&quot;disabled&quot;, &quot;禁用项&quot;).with_enabled(false),&#10;]);"/>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </Frame>
+
+      <Frame class="demo-card">
+        <VBox class="demo-card-inner">
+          <VBox class="demo-card-header">
+            <Label class="demo-card-title" text="Toolbar 窄宽自动溢出折叠（⋯ 菜单）"/>
+            <Label class="demo-card-desc" text="当容器宽度不足时，尾部条目自动移入「⋯」溢出菜单（保留图标、快捷键与切换勾选态），并自动剔除孤立的末尾分隔线。"/>
+          </VBox>
+          <VBox class="demo-stage">
+            <VBox>
+              <Label class="muted-text" text="容器宽度 340px："/>
+              <SizeBox width="340">
+                <StudioToolbar id="demo-toolbar-narrow" mode="overflow"/>
+              </SizeBox>
+            </VBox>
+            <VBox>
+              <Label class="muted-text" text="容器宽度 210px："/>
+              <SizeBox width="210">
+                <StudioToolbar id="demo-toolbar-compact" mode="overflow"/>
+              </SizeBox>
+            </VBox>
+          </VBox>
+          <HBox class="demo-footer">
+            <Label class="muted-text" text="点击「⋯」或聚焦后按 ↓ / Enter 展开溢出菜单"/>
+            <Button type="text" size="small" icon-ref="cell/actions/copy" text="复制 Rust 代码" on-click="copy:toolbar-overflow-rust"/>
+          </HBox>
+          <Collapse class="code-collapse" accordion="false" bordered="false">
+            <CollapseItem key="code-toolbar-overflow" label="查看事件处理" extra="Rust">
+              <StudioCodeBlock lang="rust" text="for action in &amp;frame.actions {&#10;    if action.source == toolbar_id &amp;&amp; action.kind == UiActionKind::Activated {&#10;        if let UiActionValue::Item { index, id, key } = &amp;action.value {&#10;            // 行内按钮与溢出菜单项发出完全一致的动作负载&#10;        }&#10;    }&#10;}"/>
+            </CollapseItem>
+          </Collapse>
+        </VBox>
+      </Frame>
+
+      <Label class="section-heading" text="API 与行为规范"/>
+      <Frame class="api-card">
+        <VBox class="api-body">
+          <Descriptions title="eui::SplitButton · eui::Toolbar" column="1" bordered="true" size="small">
+            <DescriptionItem key="sb-api" label="SplitButton" text="new(label) | with_kind(Primary/Secondary/Danger) | with_size(Small/Medium/Large) | with_icon_ref(ref) | with_items(Vec&lt;MenuItem&gt;) | set_open(bool)"/>
+            <DescriptionItem key="sb-evt" label="SplitButton 事件" text="主区 → Activated | 箭头 → Opened / Closed(Trigger) | 菜单项 → Activated(Item { index, id, key })"/>
+            <DescriptionItem key="tb-api" label="Toolbar" text="new(Vec&lt;ToolbarItem&gt;) | button(key, label) | toggle(key, label, active) | separator() | set_item_active(key, bool) | set_item_enabled(key, bool)"/>
+            <DescriptionItem key="tb-evt" label="Toolbar 事件与查询" text="行内/溢出项 → Activated(Item { index, id, key }) | has_overflow() | overflow_item_count() | is_overflow_open()"/>
+            <DescriptionItem key="conformance" label="合规特性" text="LayoutSupport::Slot | WidgetPolicy::enabled (EUI-001) | 零尺寸安全 (EUI-016) | Light/Dark 主题同步 | Desktop &amp; wasm32"/>
+          </Descriptions>
+        </VBox>
+      </Frame>
+
+      <HBox class="prev-next-bar">
+        <Button type="default" text="← 上一页：下拉与菜单 (Dropdown &amp; Menu)" on-click="nav:navigation/dropdown-menu"/>
+        <Button type="default" text="下一页：输入框 (TextInput) →" on-click="nav:data-entry/text-input"/>
+      </HBox>
+    </VBox>
+  </ScrollView>
+</Tab>

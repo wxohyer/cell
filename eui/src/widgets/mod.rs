@@ -106,6 +106,7 @@ pub mod segmented;
 pub mod select;
 pub mod slider;
 pub mod spinner;
+pub mod split_button;
 pub mod surface;
 pub mod switch;
 pub mod tab;
@@ -115,6 +116,7 @@ pub(crate) mod text_helpers;
 pub mod text_input;
 #[cfg(feature = "time-picker")]
 pub mod time_picker;
+pub mod toolbar;
 pub mod tooltip;
 pub mod tree;
 pub mod tree_grid;
@@ -245,6 +247,7 @@ pub use slider::{
     SliderTooltipVisibility,
 };
 pub use spinner::{Spinner, SpinnerSize, SpinnerStyle};
+pub use split_button::{SplitButton, SplitButtonKind, SplitButtonSize, SplitButtonStyle};
 pub use surface::{
     BackdropGroupPlan, CornerRadii as SurfaceCornerRadii, DecoratedWidget, EffectClassification,
     EffectStack,
@@ -297,6 +300,7 @@ pub use widget::{
 #[cfg(feature = "floating-window")]
 pub use window::{Window, WindowEvent, WindowStyle};
 
+pub use toolbar::{Toolbar, ToolbarItem, ToolbarItemKind, ToolbarStyle};
 pub use tooltip::{Tooltip, TooltipPlacement, TooltipStyle, TooltipTrigger};
 
 pub(crate) use label::decimal_places as label_format_precision;

@@ -42,6 +42,15 @@ impl Widget for ContextMenu {
                         self.pointer_armed = self.contains_visible_panel(pointer.position);
                         if self.pointer_armed {
                             ctx.capture_pointer();
+                        } else if self
+                            .trigger_bounds
+                            .is_some_and(|b| rect_contains(b, pointer.position))
+                        {
+                            self.set_visible(false);
+                            self.trigger_dismissed = true;
+                            ctx.request_layout();
+                            ctx.request_paint();
+                            return;
                         }
                     }
                     PointerEventKind::Up => {
@@ -343,6 +352,10 @@ impl crate::widgets::widget::OverlayWidget for ContextMenu {
             portal: true,
             creates_stacking_context: false,
         })
+    }
+
+    fn overlay_trigger_bounds(&self) -> Option<Rect> {
+        self.trigger_bounds
     }
 
     fn dismiss_overlay(

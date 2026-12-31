@@ -254,6 +254,26 @@ pub const ENTRIES: &[ComponentEntry] = &[
         aliases: &["dropdown", "menu", "contextmenu", "下拉", "菜单"],
         eui_component_exports: &[],
     },
+    ComponentEntry {
+        route: "navigation/toolbar-split-button",
+        category: CategoryId::Navigation,
+        title_zh: "工具栏与分裂按钮",
+        title_en: "Toolbar & SplitButton",
+        status: PageStatus::Ready,
+        tab_index: Some(40),
+        summary: "Toolbar 分组工具栏（切换态、窄宽自动溢出菜单与漫游键盘导航）与 SplitButton 分裂按钮",
+        aliases: &[
+            "toolbar",
+            "splitbutton",
+            "split-button",
+            "split",
+            "overflow",
+            "工具栏",
+            "分裂按钮",
+            "溢出菜单",
+        ],
+        eui_component_exports: &[],
+    },
     // ── 5. 数据录入 ──────────────────────────────────────────────────────────
     ComponentEntry {
         route: "data-entry/text-input",

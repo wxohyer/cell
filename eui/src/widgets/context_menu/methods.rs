@@ -37,6 +37,8 @@ impl ContextMenu {
             highlighted: None,
             submenu: None,
             viewport: None,
+            trigger_bounds: None,
+            trigger_dismissed: false,
             theme_managed,
             declarative_managed: false,
             dirty: true,
@@ -60,6 +62,16 @@ impl ContextMenu {
     /// 显式挂入应用级浮层时不参与流式布局，保留局部锚点菜单的布局行为。
     pub(crate) fn set_global_overlay(&mut self, enabled: bool) {
         self.global_overlay = enabled;
+    }
+
+    /// 设置触发按钮边界，避免点击触发按钮本身时被视为“点击外部”提前关闭。
+    pub(crate) fn set_trigger_bounds(&mut self, bounds: Option<Rect>) {
+        self.trigger_bounds = bounds;
+    }
+
+    /// 取出最近一次由触发按钮再次点击引发的关闭标记，供复合控件发出 `Closed(Trigger)`。
+    pub(crate) fn take_trigger_dismissed(&mut self) -> bool {
+        std::mem::take(&mut self.trigger_dismissed)
     }
 
     /// 打开的菜单可以暂时接管键盘，同时保留底层控件的焦点。

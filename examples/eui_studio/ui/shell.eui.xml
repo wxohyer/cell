@@ -123,6 +123,7 @@
           <Include src="pages/list_tree.eui.xml"/>
           <Include src="pages/overlays_more.eui.xml"/>
           <Include src="pages/surface.eui.xml"/>
+          <Include src="pages/toolbar_split_button.eui.xml"/>
               </TabView>
             </Frame>
           </SplitterPanel>

@@ -53,6 +53,8 @@ pub struct ContextMenu {
     highlighted: Option<usize>,
     submenu: Option<(usize, Box<ContextMenu>)>,
     viewport: Option<Rect>,
+    trigger_bounds: Option<Rect>,
+    trigger_dismissed: bool,
     theme_managed: bool,
     declarative_managed: bool,
     dirty: bool,

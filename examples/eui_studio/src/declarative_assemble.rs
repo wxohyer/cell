@@ -50,6 +50,10 @@ const PAGE_INCLUDES: &[(&str, &str)] = &[
     ("pages/list_tree.eui.xml", include_str!("../ui/pages/list_tree.eui.xml")),
     ("pages/overlays_more.eui.xml", include_str!("../ui/pages/overlays_more.eui.xml")),
     ("pages/surface.eui.xml", include_str!("../ui/pages/surface.eui.xml")),
+    (
+        "pages/toolbar_split_button.eui.xml",
+        include_str!("../ui/pages/toolbar_split_button.eui.xml"),
+    ),
 ];
 
 /// 返回内置图标包中的图标总数（供运行时批量切换预览尺寸等使用）。
@@ -353,6 +357,9 @@ pub fn snippet_for_key(key: &str) -> Option<&'static str> {
         "demo-treeview" => "<TreeView compact=\"true\">\n  <TreeNode key=\"scene\" label=\"MainScene\" expanded=\"true\">\n    <TreeNode key=\"cam\" label=\"MainCamera\" badge=\"Active\"/>\n  </TreeNode>\n</TreeView>",
         "demo-radio" => "<RadioGroup value=\"medium\">\n  <Item key=\"low\" text=\"低质量\"/>\n  <Item key=\"medium\" text=\"中质量\"/>\n</RadioGroup>",
         "demo-image" => "<Image source=\"studio/sample-artwork\" fit=\"cover\" width=\"160\" height=\"96\"/>",
+        "split-button-rust" => "let split = SplitButton::new(\"保存\")\n    .with_kind(SplitButtonKind::Primary)\n    .with_size(SplitButtonSize::Medium)\n    .with_icon_ref(IconRef::from_static(\"cell/actions/save\"))\n    .with_items(vec![\n        MenuItem::new(\"另存为...\").with_key(\"save_as\").with_shortcut(\"⌘⇧S\"),\n        MenuItem::separator(),\n        MenuItem::new(\"恢复默认\").with_key(\"reset\").with_danger(true),\n    ]);",
+        "toolbar-rust" => "let toolbar = Toolbar::new(vec![\n    ToolbarItem::button(\"new\", \"新建\").with_icon(add_icon),\n    ToolbarItem::button(\"save\", \"保存\").with_icon(save_icon),\n    ToolbarItem::separator(),\n    ToolbarItem::toggle(\"grid\", \"网格\", true).with_icon(grid_icon),\n    ToolbarItem::button(\"disabled\", \"禁用项\").with_enabled(false),\n]);",
+        "toolbar-overflow-rust" => "for action in &frame.actions {\n    if action.source == toolbar_id && action.kind == UiActionKind::Activated {\n        if let UiActionValue::Item { index, id, key } = &action.value {\n            // 行内按钮与溢出菜单项发出完全一致的动作负载\n        }\n    }\n}",
         _ => return None,
     })
 }

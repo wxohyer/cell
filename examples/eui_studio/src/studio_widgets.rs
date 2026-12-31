@@ -10,7 +10,8 @@ use cell_graphics::{
 };
 use cell_icons::IconRef;
 use eui::{
-    DeclarativeError, Renderer, StrokeStyle, Theme, TreeGrid, TreeGridColumn, TreeGridRow,
+    DeclarativeError, MenuItem, Renderer, SplitButton, SplitButtonKind, SplitButtonSize,
+    StrokeStyle, Theme, Toolbar, ToolbarItem, TreeGrid, TreeGridColumn, TreeGridRow,
     TreeGridRowId, Widget, WidgetFactoryRegistry, WidgetId, WidgetInvalidation, WidgetRef,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
@@ -79,7 +80,144 @@ pub fn register_studio_factories(registry: &mut WidgetFactoryRegistry) -> Result
             .unwrap_or_else(|| crate::code_block::CodeLang::infer(code));
         Ok(Box::new(crate::code_block::StudioCodeBlock::new(code, lang)))
     })?;
+    registry.register("StudioSplitButton", |element, _| {
+        let label = element.attribute("label").unwrap_or("保存");
+        let kind = match element.attribute("kind") {
+            Some("primary") => SplitButtonKind::Primary,
+            Some("danger") => SplitButtonKind::Danger,
+            _ => SplitButtonKind::Secondary,
+        };
+        let size = match element.attribute("size") {
+            Some("small") => SplitButtonSize::Small,
+            Some("large") => SplitButtonSize::Large,
+            _ => SplitButtonSize::Medium,
+        };
+        let icon = element.attribute("icon").and_then(studio_icon);
+        let disabled = element.attribute("disabled") == Some("true");
+        let preset = element.attribute("preset").unwrap_or("save");
+        Ok(Box::new(build_demo_split_button(
+            label, kind, size, icon, disabled, preset,
+        )))
+    })?;
+    registry.register("StudioToolbar", |element, _| {
+        let mode = element.attribute("mode").unwrap_or("full");
+        Ok(Box::new(build_demo_toolbar(mode)))
+    })?;
     Ok(())
+}
+
+fn studio_icon(key: &str) -> Option<IconRef> {
+    match key {
+        "cell/actions/add" => Some(IconRef::from_static("cell/actions/add")),
+        "cell/actions/save" => Some(IconRef::from_static("cell/actions/save")),
+        "cell/actions/copy" => Some(IconRef::from_static("cell/actions/copy")),
+        "cell/actions/play" => Some(IconRef::from_static("cell/actions/play")),
+        "cell/actions/trash" => Some(IconRef::from_static("cell/actions/trash")),
+        "cell/actions/reset" => Some(IconRef::from_static("cell/actions/reset")),
+        "cell/editor/settings" => Some(IconRef::from_static("cell/editor/settings")),
+        "cell/editor/wireframe" => Some(IconRef::from_static("cell/editor/wireframe")),
+        "cell/editor/design" => Some(IconRef::from_static("cell/editor/design")),
+        _ => None,
+    }
+}
+
+fn build_demo_split_button(
+    label: &str,
+    kind: SplitButtonKind,
+    size: SplitButtonSize,
+    icon: Option<IconRef>,
+    disabled: bool,
+    preset: &str,
+) -> SplitButton {
+    let items = match preset {
+        "danger" => vec![
+            MenuItem::new("移至回收站")
+                .with_key("trash")
+                .with_shortcut("⌫"),
+            MenuItem::new("仅移除引用").with_key("unlink"),
+            MenuItem::separator(),
+            MenuItem::new("永久删除")
+                .with_key("purge")
+                .with_danger(true),
+        ],
+        "run" => {
+            let mut profile = MenuItem::new("性能分析（不可用）").with_key("profile");
+            profile.enabled = false;
+            vec![
+                MenuItem::new("调试运行")
+                    .with_key("debug")
+                    .with_shortcut("F5"),
+                MenuItem::new("仅编译检查")
+                    .with_key("check")
+                    .with_shortcut("⌘B"),
+                profile,
+                MenuItem::separator(),
+                MenuItem::new("清理缓存并运行").with_key("clean_run"),
+            ]
+        }
+        _ => vec![
+            MenuItem::new("另存为...")
+                .with_key("save_as")
+                .with_shortcut("⌘⇧S"),
+            MenuItem::new("导出 SVG")
+                .with_key("export_svg"),
+            MenuItem::new("导出 PNG")
+                .with_key("export_png"),
+            MenuItem::separator(),
+            MenuItem::new("恢复默认模板")
+                .with_key("reset_template")
+                .with_danger(true),
+        ],
+    };
+    let mut split = SplitButton::new(label)
+        .with_kind(kind)
+        .with_size(size)
+        .with_items(items);
+    if let Some(icon_ref) = icon {
+        split.set_icon_ref(Some(icon_ref));
+    }
+    split.set_disabled(disabled);
+    split
+}
+
+fn build_demo_toolbar(mode: &str) -> Toolbar {
+    let items = match mode {
+        "overflow" => vec![
+            ToolbarItem::button("new", "新建").with_icon(IconRef::from_static("cell/actions/add")),
+            ToolbarItem::button("save", "保存").with_icon(IconRef::from_static("cell/actions/save")),
+            ToolbarItem::separator(),
+            ToolbarItem::toggle("grid", "网格", true)
+                .with_icon(IconRef::from_static("cell/editor/wireframe")),
+            ToolbarItem::toggle("snap", "吸附", false)
+                .with_icon(IconRef::from_static("cell/editor/design")),
+            ToolbarItem::separator(),
+            ToolbarItem::button("run", "运行")
+                .with_icon(IconRef::from_static("cell/actions/play"))
+                .with_shortcut("⌘R"),
+            ToolbarItem::button("reset", "重置")
+                .with_icon(IconRef::from_static("cell/actions/reset")),
+            ToolbarItem::button("settings", "设置")
+                .with_icon(IconRef::from_static("cell/editor/settings")),
+        ],
+        _ => vec![
+            ToolbarItem::button("new", "新建").with_icon(IconRef::from_static("cell/actions/add")),
+            ToolbarItem::button("save", "保存").with_icon(IconRef::from_static("cell/actions/save")),
+            ToolbarItem::button("copy", "复制").with_icon(IconRef::from_static("cell/actions/copy")),
+            ToolbarItem::separator(),
+            ToolbarItem::toggle("grid", "网格", true)
+                .with_icon(IconRef::from_static("cell/editor/wireframe")),
+            ToolbarItem::toggle("wire", "透视", false)
+                .with_icon(IconRef::from_static("cell/editor/design")),
+            ToolbarItem::button("disabled", "禁用项").with_enabled(false),
+            ToolbarItem::separator(),
+            ToolbarItem::button("play", "预览")
+                .with_icon(IconRef::from_static("cell/actions/play"))
+                .with_shortcut("⌘R"),
+            ToolbarItem::button("settings", "设置")
+                .with_icon(IconRef::from_static("cell/editor/settings")),
+        ],
+    };
+    Toolbar::new(items)
 }
 
 fn rid(seed: u128) -> TreeGridRowId {

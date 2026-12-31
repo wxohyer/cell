@@ -3553,8 +3553,86 @@ impl EuiApplication for EuiStudio {
         let surface_seg_state_id = self.declarative.output().id("surface-seg-state");
         let surface_seg_backdrop_id = self.declarative.output().id("surface-seg-backdrop");
         let surface_seg_stroke_align_id = self.declarative.output().id("surface-seg-stroke-align");
+        let demo_split_ids: &[(&str, &str)] = &[
+            ("demo-split-primary", "SplitButton「保存」"),
+            ("demo-split-secondary", "SplitButton「运行」"),
+            ("demo-split-danger", "SplitButton「删除」"),
+            ("demo-split-small", "SplitButton「Small 导出」"),
+            ("demo-split-medium", "SplitButton「Medium 操作」"),
+            ("demo-split-large", "SplitButton「Large 构建」"),
+        ];
+        let demo_toolbar_ids: &[(&str, &str)] = &[
+            ("demo-toolbar-full", "Toolbar（完整）"),
+            ("demo-toolbar-narrow", "Toolbar（340px）"),
+            ("demo-toolbar-compact", "Toolbar（210px）"),
+        ];
+        let resolved_split: Vec<_> = demo_split_ids
+            .iter()
+            .filter_map(|(id, label)| Some((self.declarative.output().id(id)?, *label)))
+            .collect();
+        let resolved_toolbar: Vec<_> = demo_toolbar_ids
+            .iter()
+            .filter_map(|(id, label)| Some((self.declarative.output().id(id)?, *label)))
+            .collect();
 
         for action in &frame.actions {
+            if let Some((_, label)) = resolved_split
+                .iter()
+                .find(|(id, _)| *id == action.source)
+            {
+                let msg = match (&action.kind, &action.value) {
+                    (UiActionKind::Activated, UiActionValue::Item { key, index, .. }) => {
+                        let k = key.as_deref().unwrap_or("item");
+                        Some((format!("{label} 菜单项激活：key={k} (index={index})"), MessageKind::Success))
+                    }
+                    (UiActionKind::Activated, _) => {
+                        Some((format!("{label} 主按钮触发 (Activated)"), MessageKind::Success))
+                    }
+                    (UiActionKind::Opened, _) => {
+                        Some((format!("{label} 下拉菜单已展开"), MessageKind::Info))
+                    }
+                    (UiActionKind::Closed, _) => {
+                        Some((format!("{label} 下拉菜单已收起"), MessageKind::Info))
+                    }
+                    _ => None,
+                };
+                if let Some((text, kind)) = msg {
+                    self.declarative
+                        .view_model_mut()
+                        .insert("demo.toolbar_split.last_event".into(), UiValue::Text(text.clone()));
+                    self.declarative.apply_bindings();
+                    self.push_message(text, kind);
+                    changed = true;
+                }
+                continue;
+            }
+            if let Some((_, label)) = resolved_toolbar
+                .iter()
+                .find(|(id, _)| *id == action.source)
+            {
+                let msg = match (&action.kind, &action.value) {
+                    (UiActionKind::Activated, UiActionValue::Item { key, index, .. }) => {
+                        let k = key.as_deref().unwrap_or("item");
+                        Some((format!("{label} 项激活：key={k} (index={index})"), MessageKind::Success))
+                    }
+                    (UiActionKind::Opened, _) => {
+                        Some((format!("{label} 溢出菜单已展开"), MessageKind::Info))
+                    }
+                    (UiActionKind::Closed, _) => {
+                        Some((format!("{label} 溢出菜单已收起"), MessageKind::Info))
+                    }
+                    _ => None,
+                };
+                if let Some((text, kind)) = msg {
+                    self.declarative
+                        .view_model_mut()
+                        .insert("demo.toolbar_split.last_event".into(), UiValue::Text(text.clone()));
+                    self.declarative.apply_bindings();
+                    self.push_message(text, kind);
+                    changed = true;
+                }
+                continue;
+            }
             if Some(action.source) == fx_stage_id {
                 match (&action.kind, &action.value) {
                     (UiActionKind::Activated, UiActionValue::Text(key)) => {
@@ -4254,6 +4332,10 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
         ("runtime.platform".into(), UiValue::Text(PLATFORM_LABEL.into())),
         ("search.query".into(), UiValue::Text(String::new())),
         ("demo.button.state".into(), UiValue::Text("等待点击按钮".into())),
+        (
+            "demo.toolbar_split.last_event".into(),
+            UiValue::Text("尚未触发操作 — 点击任意分裂按钮或工具栏项体验交互".into()),
+        ),
         ("demo.button.loading_text".into(), UiValue::Text("加载状态：空闲".into())),
         ("demo.icon.selected".into(), UiValue::Text("点击任意图标复制 icon-ref".into())),
         ("demo.input.basic".into(), UiValue::Text("EUI Studio".into())),

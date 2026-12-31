@@ -90,6 +90,8 @@ pub use widgets::drag_drop::{
     DragEvent, DragSession, DragSessionState, DropZoneVisualState, FileDropZone, FileDropZoneStyle,
 };
 pub use widgets::pagination::{Pagination, PaginationStyle};
+pub use widgets::split_button::{SplitButton, SplitButtonKind, SplitButtonSize, SplitButtonStyle};
+pub use widgets::toolbar::{Toolbar, ToolbarItem, ToolbarItemKind, ToolbarStyle};
 
 pub use cell_graphics::paint_image::ExternalImageId;
 pub use cell_graphics::post_process::{

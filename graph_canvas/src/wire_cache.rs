@@ -68,7 +68,10 @@ struct CachedWireEntry {
     to_node: NodeKey,
     from_pos: Vec2,
     to_pos: Vec2,
+    /// 当前端点坐标是否有效（端点缺失或非有限时为 `false`，主动撤销幽灵几何）。
+    endpoints_valid: bool,
     reroute_positions: Vec<Vec2>,
+    /// 纯中心线世界空间 AABB（不耦合构建时 zoom，裁剪阶段按当前 zoom 动态外扩视口）。
     aabb: Rect,
     /// Slice inside `WireGeometryCache::pool_segments` (backing tessellation cache with headroom).
     pool_range: Range<usize>,
@@ -88,6 +91,11 @@ struct CachedWireEntry {
     color: Color32,
     /// Decoupled pulse progress — ONLY consumed by `orb_segments`, never dirties `core_segments`.
     pulse_u: Option<f32>,
+}
+
+#[inline]
+fn vec2_is_finite(v: Vec2) -> bool {
+    v.x.is_finite() && v.y.is_finite()
 }
 
 #[inline]
@@ -223,17 +231,10 @@ fn tessellate_wire_chain(
         flags |= WIRE_FLAG_DIMMED;
     }
 
+    // 错误发光色由 GPU `WireThemeUniform::error_color` 在着色器中按 `WIRE_FLAG_ERROR` 动态注入，
+    // 静态实例始终打包 `wire.color`，彻底实现切深浅主题零缓冲重建与零脏线上传。
     let color_rgba8 = pack_graph_rgba8(wire.color);
-    let glow_color_rgba8 = pack_graph_rgba8(if wire.has_error {
-        Color32::from_rgba_unmultiplied(
-            style.error_color[0],
-            style.error_color[1],
-            style.error_color[2],
-            255,
-        )
-    } else {
-        wire.color
-    });
+    let glow_color_rgba8 = color_rgba8;
     let half_w = style.base_half_width_px;
     let obb_w = (half_w + style.feather_sigma_px * 2.5) * 2.0;
     let mut obb_area_world = 0.0_f32;
@@ -272,12 +273,8 @@ fn tessellate_wire_chain(
         out_spans.push(span_idx);
     }
 
-    let pad = (style.base_half_width_px * style.exec_width_multiplier + style.orb_radius_px)
-        / zoom.max(0.1);
-    (
-        Rect::from_min_max(aabb_min - Vec2::splat(pad), aabb_max + Vec2::splat(pad)),
-        obb_area_world,
-    )
+    // 缓存纯中心线世界空间 AABB，裁剪时按当前 zoom 动态外扩视口，避免缩小视图时复用旧 pad 导致边缘误裁。
+    (Rect::from_min_max(aabb_min, aabb_max), obb_area_world)
 }
 
 /// Bundled per-frame viewport & style parameters for [`WireGeometryCache::sync`].
@@ -314,6 +311,7 @@ pub struct WireGeometryCache {
     last_quality: Option<WireQualityConfig>,
     last_tension: f32,
     last_base_half_width: f32,
+    last_cull_pad_world: f32,
     last_visible_world: Option<Rect>,
     last_revision: Option<u64>,
     last_zoom_rebuild: Option<Instant>,
@@ -346,6 +344,7 @@ impl WireGeometryCache {
             last_quality: None,
             last_tension: 0.45,
             last_base_half_width: 1.65,
+            last_cull_pad_world: 0.0,
             last_visible_world: None,
             last_revision: None,
             last_zoom_rebuild: None,
@@ -417,6 +416,16 @@ impl WireGeometryCache {
         self.dirty_ranges.clear();
         self.dirty_mode_full = false;
 
+        let cull_pad_world = (style.base_half_width_px.max(0.5)
+            * style.exec_width_multiplier.max(1.0)
+            + style.orb_radius_px.max(0.0)
+            + style.feather_sigma_px.max(0.0) * 2.5)
+            / zoom.max(0.05);
+        let expanded_visible_world = Rect::from_min_max(
+            visible_world.min - Vec2::splat(cull_pad_world),
+            visible_world.max + Vec2::splat(cull_pad_world),
+        );
+        let cull_pad_changed = (self.last_cull_pad_world - cull_pad_world).abs() > 1.0e-3;
         let culling_changed = self
             .last_quality
             .is_none_or(|q| q.viewport_culling != quality.viewport_culling);
@@ -465,13 +474,14 @@ impl WireGeometryCache {
             zoom_trigger
         };
 
-        let mut visible_needs_repack = culling_changed;
+        let mut visible_needs_repack = culling_changed || cull_pad_changed;
 
         if let Some(trigger) = full_rebuild_trigger {
             self.rebuild_all(wires, pin_positions, params, trigger);
-            self.repack_visible_core_segments(visible_world, quality);
+            self.repack_visible_core_segments(expanded_visible_world, quality);
             self.last_revision = graph_revision;
-            self.last_visible_world = Some(visible_world);
+            self.last_visible_world = Some(expanded_visible_world);
+            self.last_cull_pad_world = cull_pad_world;
             self.rebuild_orb_and_stats(wires, visible_world, zoom, style, quality);
             return;
         }
@@ -490,21 +500,55 @@ impl WireGeometryCache {
             let mut needs_compaction = false;
 
             for (idx, wire) in wires.iter().enumerate() {
-                let Some(&from_pos) = pin_positions.get(&wire.from_pin) else {
-                    continue;
-                };
-                let Some(&to_pos) = pin_positions.get(&wire.to_pin) else {
+                let endpoints = pin_positions
+                    .get(&wire.from_pin)
+                    .copied()
+                    .zip(pin_positions.get(&wire.to_pin).copied())
+                    .filter(|(a, b)| vec2_is_finite(*a) && vec2_is_finite(*b));
+
+                let Some((from_pos, to_pos)) = endpoints else {
+                    // 端点缺失或非有限：主动撤销旧几何，彻底杜绝幽灵连线残留。
+                    if self.entries[idx].endpoints_valid {
+                        dirty_wires += 1;
+                        let old_pool = self.entries[idx].pool_range.clone();
+                        let prev_active = self.entries[idx].active_seg_count;
+                        for dead in &mut self.pool_segments[old_pool.start..old_pool.end] {
+                            *dead = WireSegInstance::default();
+                        }
+                        if let Some(vrange) = self.entries[idx].visible_range.clone() {
+                            for dead in &mut self.visible_core_segments[vrange.start..vrange.end] {
+                                *dead = WireSegInstance::default();
+                            }
+                            self.dirty_ranges.push(vrange);
+                            visible_needs_repack = true;
+                        }
+                        self.total_active_core_segments =
+                            self.total_active_core_segments.saturating_sub(prev_active);
+                        let entry_mut = &mut self.entries[idx];
+                        entry_mut.endpoints_valid = false;
+                        entry_mut.active_seg_count = 0;
+                        entry_mut.obb_area_world = 0.0;
+                        entry_mut.span_indices.clear();
+                        entry_mut.aabb = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+                    }
                     continue;
                 };
                 let entry = &self.entries[idx];
-                let geom_changed = (entry.from_pos - from_pos).length_squared() > 1.0e-4
+                let geom_changed = !entry.endpoints_valid
+                    || !vec2_is_finite(entry.from_pos)
+                    || !vec2_is_finite(entry.to_pos)
+                    || (entry.from_pos - from_pos).length_squared() > 1.0e-4
                     || (entry.to_pos - to_pos).length_squared() > 1.0e-4
                     || entry.reroute_positions.len() != wire.reroutes.len()
                     || entry
                         .reroute_positions
                         .iter()
                         .zip(wire.reroutes.iter())
-                        .any(|(old, new_rr)| (*old - new_rr.position).length_squared() > 1.0e-4);
+                        .any(|(old, new_rr)| {
+                            !vec2_is_finite(*old)
+                                || !vec2_is_finite(new_rr.position)
+                                || (*old - new_rr.position).length_squared() > 1.0e-4
+                        });
 
                 let state_changed = entry.selected != wire.selected
                     || entry.hovered != wire.hovered
@@ -540,16 +584,7 @@ impl WireGeometryCache {
                         flags |= WIRE_FLAG_DIMMED;
                     }
                     let color_rgba8 = pack_graph_rgba8(wire.color);
-                    let glow_color_rgba8 = pack_graph_rgba8(if wire.has_error {
-                        Color32::from_rgba_unmultiplied(
-                            style.error_color[0],
-                            style.error_color[1],
-                            style.error_color[2],
-                            255,
-                        )
-                    } else {
-                        wire.color
-                    });
+                    let glow_color_rgba8 = color_rgba8;
                     for seg in &mut self.pool_segments[pool_start..pool_start + active] {
                         seg.flags = flags;
                         seg.width_z[1] = depth_z;
@@ -599,7 +634,7 @@ impl WireGeometryCache {
                         *dead = WireSegInstance::default();
                     }
                     let now_visible =
-                        !quality.viewport_culling || rect_intersects(aabb, visible_world);
+                        !quality.viewport_culling || rect_intersects(aabb, expanded_visible_world);
                     let old_vrange = entry.visible_range.clone();
                     match (old_vrange, now_visible) {
                         (Some(vrange), true) if active <= vrange.len() => {
@@ -622,6 +657,7 @@ impl WireGeometryCache {
                     let entry_mut = &mut self.entries[idx];
                     entry_mut.from_pos = from_pos;
                     entry_mut.to_pos = to_pos;
+                    entry_mut.endpoints_valid = true;
                     entry_mut.reroute_positions =
                         wire.reroutes.iter().map(|r| r.position).collect();
                     entry_mut.aabb = aabb;
@@ -647,9 +683,10 @@ impl WireGeometryCache {
                     params,
                     WireRebuildTrigger::TopologyChanged,
                 );
-                self.repack_visible_core_segments(visible_world, quality);
+                self.repack_visible_core_segments(expanded_visible_world, quality);
                 self.last_revision = graph_revision;
-                self.last_visible_world = Some(visible_world);
+                self.last_visible_world = Some(expanded_visible_world);
+                self.last_cull_pad_world = cull_pad_world;
                 self.rebuild_orb_and_stats(wires, visible_world, zoom, style, quality);
                 return;
             } else if dirty_wires > 0 {
@@ -662,19 +699,22 @@ impl WireGeometryCache {
             self.last_revision = graph_revision;
         }
 
-        // Check if viewport movement changed which wires are visible.
+        // Check if viewport movement or dynamic zoom cull-padding changed visible wires.
         let viewport_changed = self
             .last_visible_world
-            .is_none_or(|prev| !rects_close(prev, visible_world));
+            .is_none_or(|prev| !rects_close(prev, expanded_visible_world));
         if visible_needs_repack {
-            self.repack_visible_core_segments(visible_world, quality);
-            self.last_visible_world = Some(visible_world);
+            self.repack_visible_core_segments(expanded_visible_world, quality);
+            self.last_visible_world = Some(expanded_visible_world);
+            self.last_cull_pad_world = cull_pad_world;
         } else if viewport_changed {
-            self.last_visible_world = Some(visible_world);
+            self.last_visible_world = Some(expanded_visible_world);
+            self.last_cull_pad_world = cull_pad_world;
             if quality.viewport_culling {
                 self.scratch_visible_indices.clear();
                 for (idx, entry) in self.entries.iter().enumerate() {
-                    if rect_intersects(entry.aabb, visible_world) {
+                    if entry.endpoints_valid && rect_intersects(entry.aabb, expanded_visible_world)
+                    {
                         self.scratch_visible_indices.push(idx);
                     }
                 }
@@ -726,10 +766,45 @@ impl WireGeometryCache {
 
         let effective_zoom = zoom.max(0.05);
         for (idx, wire) in wires.iter().enumerate() {
-            let Some(&from_pos) = pin_positions.get(&wire.from_pin) else {
-                continue;
-            };
-            let Some(&to_pos) = pin_positions.get(&wire.to_pin) else {
+            let endpoints = pin_positions
+                .get(&wire.from_pin)
+                .copied()
+                .zip(pin_positions.get(&wire.to_pin).copied())
+                .filter(|(a, b)| vec2_is_finite(*a) && vec2_is_finite(*b));
+
+            let Some((from_pos, to_pos)) = endpoints else {
+                // 保留失效占位项，确保与 `wires` 索引一一对齐并在端点恢复时可增量激活。
+                let start = self.pool_segments.len();
+                let slot_cap = 16usize;
+                for _ in 0..slot_cap {
+                    self.pool_segments.push(WireSegInstance::default());
+                }
+                let end = self.pool_segments.len();
+                let entry_idx = self.entries.len();
+                self.index_by_wire.insert(wire.key, entry_idx);
+                self.entries.push(CachedWireEntry {
+                    key: wire.key,
+                    source_wire_idx: idx,
+                    from_node: wire.from_node,
+                    to_node: wire.to_node,
+                    from_pos: Vec2::ZERO,
+                    to_pos: Vec2::ZERO,
+                    endpoints_valid: false,
+                    reroute_positions: Vec::new(),
+                    aabb: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                    pool_range: start..end,
+                    active_seg_count: 0,
+                    obb_area_world: 0.0,
+                    visible_range: None,
+                    span_indices: Vec::new(),
+                    selected: wire.selected,
+                    hovered: wire.hovered,
+                    has_error: wire.has_error,
+                    dimmed: wire.dimmed,
+                    kind: wire.kind,
+                    color: wire.color,
+                    pulse_u: wire.pulse_u,
+                });
                 continue;
             };
             let depth_z = Self::wire_depth_z(idx, wires.len(), wire.selected, wire.has_error);
@@ -766,6 +841,7 @@ impl WireGeometryCache {
                 to_node: wire.to_node,
                 from_pos,
                 to_pos,
+                endpoints_valid: true,
                 reroute_positions: wire.reroutes.iter().map(|r| r.position).collect(),
                 aabb,
                 pool_range: start..end,
@@ -794,16 +870,24 @@ impl WireGeometryCache {
         self.stats.last_trigger = Some(trigger);
     }
 
-    fn repack_visible_core_segments(&mut self, visible_world: Rect, quality: &WireQualityConfig) {
+    fn repack_visible_core_segments(
+        &mut self,
+        expanded_visible_world: Rect,
+        quality: &WireQualityConfig,
+    ) {
         self.scratch_visible_indices.clear();
         if quality.viewport_culling {
             for (idx, entry) in self.entries.iter().enumerate() {
-                if rect_intersects(entry.aabb, visible_world) {
+                if entry.endpoints_valid && rect_intersects(entry.aabb, expanded_visible_world) {
                     self.scratch_visible_indices.push(idx);
                 }
             }
         } else {
-            self.scratch_visible_indices.extend(0..self.entries.len());
+            for (idx, entry) in self.entries.iter().enumerate() {
+                if entry.endpoints_valid {
+                    self.scratch_visible_indices.push(idx);
+                }
+            }
         }
         self.repack_visible_from_scratch();
     }
@@ -835,10 +919,7 @@ impl WireGeometryCache {
             .iter()
             .map(|&idx| self.entries[idx].active_seg_count + headroom)
             .sum();
-        if self.visible_core_segments.capacity() < est_segs {
-            self.visible_core_segments
-                .reserve(est_segs - self.visible_core_segments.capacity());
-        }
+        self.visible_core_segments.reserve(est_segs);
 
         for &idx in &self.visible_entry_indices {
             let entry = &mut self.entries[idx];
@@ -966,14 +1047,33 @@ impl WireGeometryCache {
             .collect()
     }
 
-    /// Exact `[A, B]` polyline Hit-Test reusing cached segments (selected/error wires prioritized on tie).
+    /// 零拷贝返回指定连线当前活跃的细分折线段切片（供精确折线框选复用）。
+    pub fn wire_active_segments(&self, wire: WireKey) -> Option<&[WireSegInstance]> {
+        let &entry_idx = self.index_by_wire.get(&wire)?;
+        let entry = self.entries.get(entry_idx)?;
+        if !entry.endpoints_valid || entry.active_seg_count == 0 {
+            return None;
+        }
+        let start = entry.pool_range.start;
+        Some(&self.pool_segments[start..start + entry.active_seg_count])
+    }
+
+    /// 精确 `[A, B]` 折线命中测试：以几何距离为主，仅当距离差在视觉容差内时按 `error > selected > normal` 破平局。
     pub fn hit_test(&self, world_pos: Vec2, hit_radius_world: f32) -> Option<WireHit> {
-        let r = hit_radius_world.max(1.0);
+        if !vec2_is_finite(world_pos) || !hit_radius_world.is_finite() || hit_radius_world < 0.0 {
+            return None;
+        }
+        let r = hit_radius_world;
         let r_sq = r * r;
+        // 破平局容差：仅当两条线距离几乎一致时才允许 error/selected 优先，杜绝远处选中线抢占近处普通线。
+        let tie_eps = (r * 0.15).min(1.5).max(1.0e-3);
         let query = Point2::new(world_pos.x, world_pos.y);
 
         let mut best: Option<(WireHit, u8)> = None;
         for entry in &self.entries {
+            if !entry.endpoints_valid || entry.active_seg_count == 0 {
+                continue;
+            }
             let expanded = Rect::from_min_max(
                 entry.aabb.min - Vec2::splat(r),
                 entry.aabb.max + Vec2::splat(r),
@@ -997,7 +1097,7 @@ impl WireGeometryCache {
                 let a = Point2::new(seg.a_pos[0], seg.a_pos[1]);
                 let b = Point2::new(seg.b_pos[0], seg.b_pos[1]);
                 let (dist_sq, t) = point_to_segment_distance_sq(query, a, b);
-                if dist_sq > r_sq {
+                if !dist_sq.is_finite() || dist_sq > r_sq {
                     continue;
                 }
                 let dist = dist_sq.sqrt();
@@ -1014,8 +1114,13 @@ impl WireGeometryCache {
                 let replace = match best {
                     None => true,
                     Some((prev, prev_prio)) => {
-                        priority > prev_prio
-                            || (priority == prev_prio && dist < prev.distance_world)
+                        let diff = prev.distance_world - dist;
+                        if diff.abs() <= tie_eps {
+                            priority > prev_prio
+                                || (priority == prev_prio && dist < prev.distance_world)
+                        } else {
+                            dist < prev.distance_world
+                        }
                     }
                 };
                 if replace {
@@ -1419,5 +1524,211 @@ mod tests {
         assert!((poly.first().unwrap().x - 10.0).abs() < 1.0e-3);
         assert!((poly.last().unwrap().x - 260.0).abs() < 1.0e-3);
         assert!(cache.wire_polyline_world(WireKey(999)).is_none());
+    }
+
+    #[test]
+    fn hit_test_prioritizes_closer_wire_over_distant_error_wire() {
+        let mut cache = WireGeometryCache::new();
+        let style = WireStyleTokens::dark();
+        let quality = WireQualityConfig::high();
+        let visible = Rect::from_min_max(Vec2::new(-50.0, -50.0), Vec2::new(400.0, 200.0));
+
+        // Wire 1: 普通线在 y=50；Wire 2: 错误线在 y=61（两者都在半径 12 范围内）
+        let w_normal = make_wire(1, 1, 2, None);
+        let mut w_error = make_wire(2, 3, 4, None);
+        w_error.has_error = true;
+        let wires = vec![w_normal, w_error];
+
+        let mut pins = HashMap::new();
+        pins.insert(PinKey(2), Vec2::new(0.0, 50.0));
+        pins.insert(PinKey(3), Vec2::new(200.0, 50.0));
+        pins.insert(PinKey(4), Vec2::new(0.0, 61.0));
+        pins.insert(PinKey(5), Vec2::new(200.0, 61.0));
+
+        let params = WireSyncParams {
+            visible_world: visible,
+            zoom: 1.0,
+            style: &style,
+            quality: &quality,
+            pointer_up_now: false,
+            now: Instant::now(),
+        };
+        cache.sync(&wires, &pins, &params);
+
+        // 光标贴近普通线 (100, 50.2)，距离错误线 10.8 -> 必须命中普通线！
+        let hit_near_normal = cache
+            .hit_test(Vec2::new(100.0, 50.2), 12.0)
+            .expect("must hit normal wire");
+        assert_eq!(
+            hit_near_normal.wire,
+            WireKey(1),
+            "远处错误线不得抢占近处普通线命中"
+        );
+
+        // 光标在两条重合/等距线中间（距离差 <= tie_eps）-> 错误线破平局优先
+        let hit_tie = cache
+            .hit_test(Vec2::new(100.0, 55.5), 12.0)
+            .expect("must hit error wire on tie");
+        assert_eq!(hit_tie.wire, WireKey(2));
+    }
+
+    #[test]
+    fn incremental_sync_matches_fresh_full_rebuild_across_edits() {
+        let mut inc = WireGeometryCache::new();
+        let mut style = WireStyleTokens::dark();
+        let quality = WireQualityConfig::high();
+        let t0 = Instant::now();
+
+        let mut wires: Vec<GraphWireView> = (0..6u64)
+            .map(|i| {
+                let mut w = make_wire(i + 1, i + 1, i + 100, None);
+                if i == 1 {
+                    w.has_error = true;
+                }
+                w
+            })
+            .collect();
+        let mut pins = HashMap::new();
+        for i in 0..6u64 {
+            pins.insert(PinKey((i + 1) * 2), Vec2::new(0.0, i as f32 * 60.0));
+            pins.insert(
+                PinKey((i + 1) * 2 + 1),
+                Vec2::new(240.0, i as f32 * 60.0 + 20.0),
+            );
+        }
+
+        let assert_equiv = |inc: &WireGeometryCache,
+                            wires: &[GraphWireView],
+                            pins: &HashMap<PinKey, Vec2>,
+                            visible: Rect,
+                            zoom: f32,
+                            style: &WireStyleTokens| {
+            let mut fresh = WireGeometryCache::new();
+            let p = WireSyncParams {
+                visible_world: visible,
+                zoom,
+                style,
+                quality: &quality,
+                pointer_up_now: false,
+                now: t0,
+            };
+            fresh.sync(wires, pins, &p);
+
+            for w in wires {
+                let inc_segs = inc.wire_active_segments(w.key);
+                let fresh_segs = fresh.wire_active_segments(w.key);
+                assert_eq!(
+                    inc_segs.map(|s| s.len()),
+                    fresh_segs.map(|s| s.len()),
+                    "wire {:?} 活跃段数必须与全量重建一致",
+                    w.key
+                );
+                if let (Some(a), Some(b)) = (inc_segs, fresh_segs) {
+                    assert_eq!(a[0].color_rgba8, b[0].color_rgba8);
+                    assert_eq!(a[0].glow_color_rgba8, b[0].glow_color_rgba8);
+                    assert_eq!(a[0].flags, b[0].flags);
+                    assert!((a[0].a_pos[0] - b[0].a_pos[0]).abs() < 1.0e-3);
+                    assert!((a.last().unwrap().b_pos[1] - b.last().unwrap().b_pos[1]).abs() < 1.0e-3);
+                }
+            }
+            assert_eq!(
+                inc.stats().visible_wires,
+                fresh.stats().visible_wires,
+                "可见连线计数必须与全量重建一致"
+            );
+        };
+
+        let visible = Rect::from_min_max(Vec2::new(-40.0, -40.0), Vec2::new(300.0, 260.0));
+        let mut rev = 1u64;
+        let run_step = |inc: &mut WireGeometryCache,
+                        rev: u64,
+                        wires: &[GraphWireView],
+                        pins: &HashMap<PinKey, Vec2>,
+                        vis: Rect,
+                        zoom: f32,
+                        style: &WireStyleTokens| {
+            let p = WireSyncParams {
+                visible_world: vis,
+                zoom,
+                style,
+                quality: &quality,
+                pointer_up_now: false,
+                now: t0,
+            };
+            inc.sync_with_revision(rev, wires, pins, &p);
+        };
+
+        // Step 1: 初始全量同步
+        run_step(&mut inc, rev, &wires, &pins, visible, 1.0, &style);
+        assert_equiv(&inc, &wires, &pins, visible, 1.0, &style);
+
+        // Step 2: 移动端点 + 插入 Reroute
+        rev += 1;
+        pins.insert(PinKey(3), Vec2::new(260.0, 95.0));
+        wires[0].reroutes.push(crate::model::RerouteAnchor {
+            key: crate::model::RerouteKey(1),
+            position: Vec2::new(130.0, 120.0),
+        });
+        run_step(&mut inc, rev, &wires, &pins, visible, 1.0, &style);
+        assert_equiv(&inc, &wires, &pins, visible, 1.0, &style);
+
+        // Step 3: 某条线端点消失 -> 必须撤销幽灵几何且不再被命中
+        rev += 1;
+        let removed_pin = pins.remove(&PinKey(6)).unwrap();
+        run_step(&mut inc, rev, &wires, &pins, visible, 1.0, &style);
+        assert!(
+            inc.wire_active_segments(WireKey(3)).is_none(),
+            "缺失端点的连线不得残留幽灵段"
+        );
+        assert_equiv(&inc, &wires, &pins, visible, 1.0, &style);
+
+        // Step 4: 端点恢复 + 仅改 error_color 样式 -> 必须重新激活并同步新错误色
+        rev += 1;
+        pins.insert(PinKey(6), removed_pin);
+        style.error_color = [255, 20, 140, 255];
+        run_step(&mut inc, rev, &wires, &pins, visible, 1.0, &style);
+        assert!(inc.wire_active_segments(WireKey(3)).is_some());
+        assert_equiv(&inc, &wires, &pins, visible, 1.0, &style);
+
+        // Step 5: 缩小视图（zoom=0.88，防抖期内不重细分）+ 视口移动，验证动态 zoom 裁剪可见集一致；
+        // 随后 pointer_up_now=true 结束防抖，验证重细分后的活跃段数也与全量新建完全等价。
+        let shifted = Rect::from_min_max(Vec2::new(10.0, 45.0), Vec2::new(320.0, 320.0));
+        run_step(&mut inc, rev, &wires, &pins, shifted, 0.88, &style);
+        {
+            let mut fresh_debounce = WireGeometryCache::new();
+            let p_init = WireSyncParams {
+                visible_world: shifted,
+                zoom: 1.0,
+                style: &style,
+                quality: &quality,
+                pointer_up_now: false,
+                now: t0,
+            };
+            fresh_debounce.sync(&wires, &pins, &p_init);
+            let p_zoom = WireSyncParams {
+                visible_world: shifted,
+                zoom: 0.88,
+                style: &style,
+                quality: &quality,
+                pointer_up_now: false,
+                now: t0,
+            };
+            fresh_debounce.sync(&wires, &pins, &p_zoom);
+            assert_eq!(
+                inc.stats().visible_wires,
+                fresh_debounce.stats().visible_wires,
+                "防抖期间动态 zoom 裁剪后的可见连线数必须一致"
+            );
+        }
+        let p_up = WireSyncParams {
+            visible_world: shifted,
+            zoom: 0.88,
+            style: &style,
+            quality: &quality,
+            pointer_up_now: true,
+            now: t0,
+        };
+        inc.sync_with_revision(rev, &wires, &pins, &p_up);
+        assert_equiv(&inc, &wires, &pins, shifted, 0.88, &style);
     }
 }

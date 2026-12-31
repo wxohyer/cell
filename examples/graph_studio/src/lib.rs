@@ -974,9 +974,14 @@ impl GraphStudioApp {
                     .view_model_mut()
                     .insert("preset.status".into(), UiValue::Text(summary.message));
                 let preview = if summary.json.len() > 1100 {
+                    // 按合法 UTF-8 字符边界截断，避免落在多字节中文字符内部触发 panic。
+                    let mut end = 1100.min(summary.json.len());
+                    while end > 0 && !summary.json.is_char_boundary(end) {
+                        end -= 1;
+                    }
                     format!(
                         "{}...\n（总计 {} 字节）",
-                        &summary.json[..1100],
+                        &summary.json[..end],
                         summary.bytes
                     )
                 } else {
@@ -1754,11 +1759,12 @@ impl GraphStudioApp {
                                     self.camera
                                         .step_edge_auto_pan(local, vp_size, dt, pan_bounds);
                                 }
-                                let preview = marquee.preview_selection(
+                                let preview = marquee.preview_selection_with_wire_cache(
                                     &self.camera,
                                     self.graph.nodes(),
                                     self.graph.wires(),
                                     self.node_layout.world_pin_positions(),
+                                    Some(&self.wire_cache),
                                 );
                                 self.interaction.marquee_preview_nodes = Some(preview.node_set());
                                 self.interaction_rev = self.interaction_rev.wrapping_add(1);
@@ -2163,11 +2169,12 @@ impl GraphStudioApp {
                         Some(ActiveCanvasGesture::MarqueeSelect) => {
                             self.interaction.marquee_preview_nodes = None;
                             if let Some(marquee) = self.active_marquee.take() {
-                                let final_sel = marquee.finish(
+                                let final_sel = marquee.finish_with_wire_cache(
                                     &self.camera,
                                     self.graph.nodes(),
                                     self.graph.wires(),
                                     self.node_layout.world_pin_positions(),
+                                    Some(&self.wire_cache),
                                 );
                                 self.selection_state = final_sel;
                                 self.commit_selection_state();

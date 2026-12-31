@@ -28,6 +28,11 @@ pub const DEFAULT_NODE_HEADER_HEIGHT: f32 = 34.0;
 pub const DEFAULT_PIN_ROW_GAP: f32 = 26.0;
 
 #[inline]
+fn vec2_is_finite(v: Vec2) -> bool {
+    v.x.is_finite() && v.y.is_finite()
+}
+
+#[inline]
 fn rect_intersects(a: Rect, b: Rect) -> bool {
     a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y
 }
@@ -55,6 +60,48 @@ pub struct CachedPinLocal {
     pub slot_local_rect: Option<Rect>,
 }
 
+/// 单个引脚的有序布局签名，用于精确判断节点局部布局缓存是否失效。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PinLayoutSignatureItem {
+    key: PinKey,
+    direction: PinDirection,
+    local_offset_x_bits: Option<u32>,
+    local_offset_y_bits: Option<u32>,
+    has_inline_slot: bool,
+}
+
+#[inline]
+fn build_pin_layout_signature(node: &GraphNodeView) -> Vec<PinLayoutSignatureItem> {
+    let mut sig = Vec::with_capacity(node.inputs.len() + node.outputs.len());
+    for pin in node.inputs.iter().chain(node.outputs.iter()) {
+        sig.push(PinLayoutSignatureItem {
+            key: pin.key,
+            direction: pin.direction,
+            local_offset_x_bits: pin.local_offset.map(|v| v.x.to_bits()),
+            local_offset_y_bits: pin.local_offset.map(|v| v.y.to_bits()),
+            has_inline_slot: pin.has_inline_slot,
+        });
+    }
+    sig
+}
+
+#[inline]
+fn pin_layout_signature_matches(cached: &[PinLayoutSignatureItem], node: &GraphNodeView) -> bool {
+    if cached.len() != node.inputs.len() + node.outputs.len() {
+        return false;
+    }
+    cached
+        .iter()
+        .zip(node.inputs.iter().chain(node.outputs.iter()))
+        .all(|(c, pin)| {
+            c.key == pin.key
+                && c.direction == pin.direction
+                && c.local_offset_x_bits == pin.local_offset.map(|v| v.x.to_bits())
+                && c.local_offset_y_bits == pin.local_offset.map(|v| v.y.to_bits())
+                && c.has_inline_slot == pin.has_inline_slot
+        })
+}
+
 /// Cached local geometry for one node at `zoom = 1.0` (dragging only shifts `world_pos`).
 #[derive(Clone, Debug)]
 pub struct CachedNodeGeometry {
@@ -63,6 +110,7 @@ pub struct CachedNodeGeometry {
     pub size: Vec2,
     pub pins: Vec<CachedPinLocal>,
     pub pin_count_signature: (usize, usize),
+    pin_layout_signature: Vec<PinLayoutSignatureItem>,
 }
 
 /// Per-frame interaction highlight context used to compute GPU bitmasks without rebuilding geometry.
@@ -106,6 +154,8 @@ pub struct NodePinGpuBatch {
 pub struct NodeLayoutCache {
     cached: HashMap<NodeKey, CachedNodeGeometry>,
     world_pin_positions: HashMap<PinKey, Vec2>,
+    /// 记录每个 PinKey 当前归属的节点，避免跨节点迁移时删除旧节点误删新归属坐标。
+    pin_owners: HashMap<PinKey, NodeKey>,
     last_revision: Option<u64>,
     layout_rebuilds: u64,
     position_only_updates: u64,
@@ -125,6 +175,7 @@ impl NodeLayoutCache {
         Self {
             cached: HashMap::new(),
             world_pin_positions: HashMap::new(),
+            pin_owners: HashMap::new(),
             last_revision: None,
             layout_rebuilds: 0,
             position_only_updates: 0,
@@ -170,13 +221,18 @@ impl NodeLayoutCache {
         }
 
         for node in nodes {
+            if !vec2_is_finite(node.position) || !vec2_is_finite(node.size) {
+                continue;
+            }
             let sig = (node.inputs.len(), node.outputs.len());
             let (is_new, needs_local_rebuild) = match self.cached.get(&node.key) {
-                Some(entry) => (
-                    false,
-                    entry.pin_count_signature != sig
-                        || (entry.size - node.size).length_squared() > 1.0e-4,
-                ),
+                Some(entry) => {
+                    let size_changed = !vec2_is_finite(entry.size)
+                        || (entry.size - node.size).length_squared() > 1.0e-4;
+                    let pins_changed = entry.pin_count_signature != sig
+                        || !pin_layout_signature_matches(&entry.pin_layout_signature, node);
+                    (false, size_changed || pins_changed)
+                }
                 None => (true, true),
             };
 
@@ -187,12 +243,18 @@ impl NodeLayoutCache {
             if needs_local_rebuild {
                 let mut pins = Vec::with_capacity(node.inputs.len() + node.outputs.len());
                 for (idx, pin) in node.inputs.iter().enumerate() {
-                    let y = DEFAULT_NODE_HEADER_HEIGHT + 18.0 + idx as f32 * DEFAULT_PIN_ROW_GAP;
-                    let local_offset = pin.local_offset.unwrap_or(Vec2::new(8.0, y));
+                    let default_y =
+                        DEFAULT_NODE_HEADER_HEIGHT + 18.0 + idx as f32 * DEFAULT_PIN_ROW_GAP;
+                    let local_offset = pin
+                        .local_offset
+                        .filter(|v| vec2_is_finite(*v))
+                        .unwrap_or(Vec2::new(8.0, default_y));
+                    // 内嵌控件纵向基准与引脚实际 local_offset.y 对齐，避免自定义偏移错行。
+                    let slot_y = local_offset.y;
                     let slot_local_rect = pin.has_inline_slot.then(|| {
                         Rect::from_min_max(
-                            Vec2::new(24.0, y - 10.0),
-                            Vec2::new((node.size.x - 24.0).max(56.0), y + 10.0),
+                            Vec2::new(24.0, slot_y - 10.0),
+                            Vec2::new((node.size.x - 24.0).max(56.0), slot_y + 10.0),
                         )
                     });
                     pins.push(CachedPinLocal {
@@ -205,8 +267,12 @@ impl NodeLayoutCache {
                     });
                 }
                 for (idx, pin) in node.outputs.iter().enumerate() {
-                    let y = DEFAULT_NODE_HEADER_HEIGHT + 18.0 + idx as f32 * DEFAULT_PIN_ROW_GAP;
-                    let local_offset = pin.local_offset.unwrap_or(Vec2::new(node.size.x - 8.0, y));
+                    let default_y =
+                        DEFAULT_NODE_HEADER_HEIGHT + 18.0 + idx as f32 * DEFAULT_PIN_ROW_GAP;
+                    let local_offset = pin
+                        .local_offset
+                        .filter(|v| vec2_is_finite(*v))
+                        .unwrap_or(Vec2::new(node.size.x - 8.0, default_y));
                     pins.push(CachedPinLocal {
                         key: pin.key,
                         direction: pin.direction,
@@ -216,10 +282,7 @@ impl NodeLayoutCache {
                         slot_local_rect: None,
                     });
                 }
-                for p in &pins {
-                    self.world_pin_positions
-                        .insert(p.key, node.position + p.local_offset);
-                }
+                let pin_layout_signature = build_pin_layout_signature(node);
                 if let Some(old) = self.cached.insert(
                     node.key,
                     CachedNodeGeometry {
@@ -228,43 +291,59 @@ impl NodeLayoutCache {
                         size: node.size,
                         pins,
                         pin_count_signature: sig,
+                        pin_layout_signature,
                     },
                 ) {
-                    // Clean up any removed pin keys if pin signature changed on an existing node.
+                    // 仅清理仍归属本节点且不再存在的旧引脚，避免误删已迁移到其他节点的 PinKey。
                     let new_pins = &self.cached[&node.key].pins;
                     for old_pin in &old.pins {
-                        if !new_pins.iter().any(|p| p.key == old_pin.key) {
+                        if !new_pins.iter().any(|p| p.key == old_pin.key)
+                            && self.pin_owners.get(&old_pin.key) == Some(&node.key)
+                        {
                             self.world_pin_positions.remove(&old_pin.key);
+                            self.pin_owners.remove(&old_pin.key);
                         }
                     }
                 }
-                self.layout_rebuilds += 1;
-            } else if let Some(entry) = self.cached.get_mut(&node.key)
-                && (entry.world_pos - node.position).length_squared() > 1.0e-5
-            {
-                entry.world_pos = node.position;
-                self.position_only_updates += 1;
-                for p in &entry.pins {
+                for p in &self.cached[&node.key].pins {
                     self.world_pin_positions
-                        .insert(p.key, entry.world_pos + p.local_offset);
+                        .insert(p.key, node.position + p.local_offset);
+                    self.pin_owners.insert(p.key, node.key);
+                }
+                self.layout_rebuilds += 1;
+            } else if let Some(entry) = self.cached.get_mut(&node.key) {
+                let pos_changed = !vec2_is_finite(entry.world_pos)
+                    || (entry.world_pos - node.position).length_squared() > 1.0e-5;
+                if pos_changed {
+                    entry.world_pos = node.position;
+                    self.position_only_updates += 1;
+                    for p in &entry.pins {
+                        self.world_pin_positions
+                            .insert(p.key, entry.world_pos + p.local_offset);
+                        self.pin_owners.insert(p.key, node.key);
+                    }
                 }
             }
         }
 
         if topology_dirty || self.cached.len() != nodes.len() {
             let live_keys: HashSet<NodeKey> = nodes.iter().map(|n| n.key).collect();
-            let mut removed_pins = Vec::new();
-            self.cached.retain(|k, entry| {
-                let keep = live_keys.contains(k);
+            let mut removed_pins: Vec<(NodeKey, PinKey)> = Vec::new();
+            self.cached.retain(|&k, entry| {
+                let keep = live_keys.contains(&k);
                 if !keep {
                     for p in &entry.pins {
-                        removed_pins.push(p.key);
+                        removed_pins.push((k, p.key));
                     }
                 }
                 keep
             });
-            for pk in removed_pins {
-                self.world_pin_positions.remove(&pk);
+            // 两阶段归属核对：只有当 PinKey 仍归属被删除的旧节点时才移除，跨节点迁移的新坐标保留无损。
+            for (old_owner, pk) in removed_pins {
+                if self.pin_owners.get(&pk) == Some(&old_owner) {
+                    self.world_pin_positions.remove(&pk);
+                    self.pin_owners.remove(&pk);
+                }
             }
         }
     }
@@ -774,5 +853,47 @@ mod tests {
             let hdr_left = header.rect[0] - header.rect[2];
             assert!((hdr_left - (shell_left + inset)).abs() < 1.0e-3);
         }
+    }
+
+    #[test]
+    fn same_count_pin_replacement_offset_and_cross_node_migration_stay_consistent() {
+        let mut inc = NodeLayoutCache::new();
+        let mut node_a = sample_node(Vec2::new(100.0, 200.0));
+        node_a.key = NodeKey(1);
+        inc.sync_nodes(&[node_a.clone()]);
+        assert!(inc.world_pin_positions().contains_key(&PinKey(10)));
+
+        // 1. 等数量替换 PinKey + 改自定义 local_offset.y，必须触发局部布局重建并同步更新 slot 与世界坐标。
+        node_a.inputs[0].key = PinKey(99);
+        node_a.inputs[0].local_offset = Some(Vec2::new(12.0, 120.0));
+        inc.sync_nodes(&[node_a.clone()]);
+        assert!(
+            !inc.world_pin_positions().contains_key(&PinKey(10)),
+            "旧 PinKey(10) 坐标必须被清理"
+        );
+        assert_eq!(
+            inc.world_pin_positions().get(&PinKey(99)).copied(),
+            Some(Vec2::new(112.0, 320.0))
+        );
+        let slot_rect = inc.cached[&NodeKey(1)].pins[0]
+            .slot_local_rect
+            .expect("inline slot rect");
+        let slot_center_y = (slot_rect.min.y + slot_rect.max.y) * 0.5;
+        assert!((slot_center_y - 120.0).abs() < 1.0e-3);
+
+        // 2. 跨节点迁移：删除旧节点 1，同时新增节点 2 承接同一 PinKey(99)，不得被清理阶段误删。
+        let mut node_b = sample_node(Vec2::new(400.0, 300.0));
+        node_b.key = NodeKey(2);
+        node_b.inputs[0].key = PinKey(99);
+        node_b.inputs[0].local_offset = Some(Vec2::new(8.0, 50.0));
+        inc.sync_nodes(&[node_b.clone()]);
+
+        let mut fresh = NodeLayoutCache::new();
+        fresh.sync_nodes(&[node_b]);
+        assert_eq!(
+            inc.world_pin_positions(),
+            fresh.world_pin_positions(),
+            "跨节点迁移后增量缓存必须与全新全量同步结果完全等价"
+        );
     }
 }

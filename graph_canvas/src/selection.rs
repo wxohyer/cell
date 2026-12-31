@@ -408,13 +408,14 @@ impl MarqueeSession {
         )
     }
 
-    /// Computes the live preview selection without mutating authoritative graph selection.
-    pub fn preview_selection(
+    /// 计算实时框选预览（优先复用 `wire_cache` 已细分折线段做精确线段-矩形相交，回退时对端点+Reroute 折线精确求交）。
+    pub fn preview_selection_with_wire_cache(
         &self,
         camera: &GraphCamera,
         nodes: &[GraphNodeView],
         wires: &[GraphWireView],
         pin_positions: &HashMap<PinKey, Vec2>,
+        wire_cache: Option<&crate::wire_cache::WireGeometryCache>,
     ) -> GraphSelectionState {
         let mut selected_nodes: BTreeSet<NodeKey> = if self.intent == GraphSelectionIntent::Replace
         {
@@ -455,31 +456,47 @@ impl MarqueeSession {
 
             if self.include_wires {
                 for wire in wires {
-                    let (Some(&a), Some(&b)) = (
-                        pin_positions.get(&wire.from_pin),
-                        pin_positions.get(&wire.to_pin),
-                    ) else {
-                        continue;
-                    };
-                    let hit = if crossing {
-                        let w_rect = Rect::from_min_max(
-                            Vec2::new(a.x.min(b.x), a.y.min(b.y)),
-                            Vec2::new(a.x.max(b.x), a.y.max(b.y)),
-                        );
-                        point_in_rect(world_rect, a)
-                            || point_in_rect(world_rect, b)
-                            || wire
-                                .reroutes
-                                .iter()
-                                .any(|r| point_in_rect(world_rect, r.position))
-                            || rect_intersects(w_rect, world_rect)
+                    let hit = if let Some(segs) = wire_cache.and_then(|wc| wc.wire_active_segments(wire.key)) {
+                        if crossing {
+                            segs.iter().any(|s| {
+                                segment_intersects_rect(
+                                    Vec2::new(s.a_pos[0], s.a_pos[1]),
+                                    Vec2::new(s.b_pos[0], s.b_pos[1]),
+                                    world_rect,
+                                )
+                            })
+                        } else {
+                            segs.iter().all(|s| {
+                                point_in_rect(world_rect, Vec2::new(s.a_pos[0], s.a_pos[1]))
+                                    && point_in_rect(world_rect, Vec2::new(s.b_pos[0], s.b_pos[1]))
+                            })
+                        }
                     } else {
-                        point_in_rect(world_rect, a)
-                            && point_in_rect(world_rect, b)
-                            && wire
-                                .reroutes
-                                .iter()
-                                .all(|r| point_in_rect(world_rect, r.position))
+                        let (Some(&a), Some(&b)) = (
+                            pin_positions.get(&wire.from_pin),
+                            pin_positions.get(&wire.to_pin),
+                        ) else {
+                            continue;
+                        };
+                        if crossing {
+                            let mut prev = a;
+                            let mut any_hit = false;
+                            for r in &wire.reroutes {
+                                if segment_intersects_rect(prev, r.position, world_rect) {
+                                    any_hit = true;
+                                    break;
+                                }
+                                prev = r.position;
+                            }
+                            any_hit || segment_intersects_rect(prev, b, world_rect)
+                        } else {
+                            point_in_rect(world_rect, a)
+                                && point_in_rect(world_rect, b)
+                                && wire
+                                    .reroutes
+                                    .iter()
+                                    .all(|r| point_in_rect(world_rect, r.position))
+                        }
                     };
                     if hit {
                         match self.intent {
@@ -508,6 +525,29 @@ impl MarqueeSession {
         }
     }
 
+    /// Computes the live preview selection without mutating authoritative graph selection.
+    pub fn preview_selection(
+        &self,
+        camera: &GraphCamera,
+        nodes: &[GraphNodeView],
+        wires: &[GraphWireView],
+        pin_positions: &HashMap<PinKey, Vec2>,
+    ) -> GraphSelectionState {
+        self.preview_selection_with_wire_cache(camera, nodes, wires, pin_positions, None)
+    }
+
+    /// Consumes the marquee session on pointer release using exact cached wire polylines.
+    pub fn finish_with_wire_cache(
+        self,
+        camera: &GraphCamera,
+        nodes: &[GraphNodeView],
+        wires: &[GraphWireView],
+        pin_positions: &HashMap<PinKey, Vec2>,
+        wire_cache: Option<&crate::wire_cache::WireGeometryCache>,
+    ) -> GraphSelectionState {
+        self.preview_selection_with_wire_cache(camera, nodes, wires, pin_positions, wire_cache)
+    }
+
     /// Consumes the marquee session on pointer release and returns the final selection state.
     pub fn finish(
         self,
@@ -520,6 +560,48 @@ impl MarqueeSession {
     }
 }
 
+/// Liang-Barsky 线段与轴对齐矩形精确相交判定（替代易误选的整线端点 AABB）。
+#[inline]
+fn segment_intersects_rect(a: Vec2, b: Vec2, rect: Rect) -> bool {
+    if point_in_rect(rect, a) || point_in_rect(rect, b) {
+        return true;
+    }
+    let d = b - a;
+    let mut t0 = 0.0_f32;
+    let mut t1 = 1.0_f32;
+    let checks = [
+        (-d.x, a.x - rect.min.x),
+        (d.x, rect.max.x - a.x),
+        (-d.y, a.y - rect.min.y),
+        (d.y, rect.max.y - a.y),
+    ];
+    for (p, q) in checks {
+        if p.abs() <= 1.0e-8 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return false;
+                }
+                if r > t0 {
+                    t0 = r;
+                }
+            } else {
+                if r < t0 {
+                    return false;
+                }
+                if r < t1 {
+                    t1 = r;
+                }
+            }
+        }
+    }
+    t0 <= t1
+}
+
 /// Computes the world-space bounding rect of `selected_nodes`, falling back to all `nodes`
 /// when `selected_nodes` is empty (for `F` focus-selection / fit-canvas shortcut).
 pub fn selection_or_all_world_bounds(
@@ -530,9 +612,12 @@ pub fn selection_or_all_world_bounds(
     let mut max = Vec2::splat(f32::NEG_INFINITY);
     let mut count = 0usize;
 
-    let use_selected = !selected_nodes.is_empty();
+    let selected_set: Option<HashSet<NodeKey>> =
+        (!selected_nodes.is_empty()).then(|| selected_nodes.iter().copied().collect());
     for node in nodes {
-        if use_selected && !selected_nodes.contains(&node.key) {
+        if let Some(set) = &selected_set
+            && !set.contains(&node.key)
+        {
             continue;
         }
         let r = node.world_rect();
@@ -541,7 +626,7 @@ pub fn selection_or_all_world_bounds(
         count += 1;
     }
 
-    if count == 0 && use_selected {
+    if count == 0 && selected_set.is_some() {
         return selection_or_all_world_bounds(nodes, &[]);
     }
     (count > 0).then(|| Rect::from_min_max(min, max))
@@ -739,5 +824,60 @@ mod tests {
             m.screen_rect(&cam).min.x < down.x,
             "world-anchored marquee start must shift left in screen space as camera pans right"
         );
+    }
+
+    #[test]
+    fn crossing_marquee_uses_exact_wire_polyline_not_endpoint_aabb() {
+        let cam = GraphCamera::default();
+        let vp = Vec2::new(800.0, 600.0);
+        let wire = GraphWireView {
+            key: WireKey(1),
+            from_pin: PinKey(1),
+            to_pin: PinKey(2),
+            from_node: NodeKey(1),
+            to_node: NodeKey(2),
+            kind: crate::model::WireKind::Data,
+            color: Color32::from_rgb(255, 255, 255),
+            selected: false,
+            hovered: false,
+            has_error: false,
+            dimmed: false,
+            pulse_u: None,
+            reroutes: Vec::new(),
+        };
+        let mut pins = HashMap::new();
+        pins.insert(PinKey(1), Vec2::new(0.0, 0.0));
+        pins.insert(PinKey(2), Vec2::new(200.0, 200.0));
+
+        // 右下角空白处 (165, 5) - (195, 35) 落在端点 AABB [0..200, 0..200] 内，但离对角线很远 -> 绝不可误选！
+        let mut miss_box = MarqueeSession::begin(
+            Vec2::new(195.0, 35.0),
+            &cam,
+            vp,
+            GraphSelectionIntent::Replace,
+            MarqueeMatchMode::Directional, // right-to-left => Crossing
+            true,
+            &GraphSelectionState::default(),
+        );
+        miss_box.update(Vec2::new(165.0, 5.0), vp);
+        let res_miss = miss_box.finish(&cam, &[], &[wire.clone()], &pins);
+        assert!(
+            res_miss.wires.is_empty(),
+            "Crossing 框选不得因端点 AABB 重叠而误选未穿过的连线"
+        );
+
+        // 真正横穿中段 (90, 90) - (110, 110) 的框选 -> 必须命中！
+        let mut hit_box = MarqueeSession::begin(
+            Vec2::new(110.0, 110.0),
+            &cam,
+            vp,
+            GraphSelectionIntent::Replace,
+            MarqueeMatchMode::Directional,
+            true,
+            &GraphSelectionState::default(),
+        );
+        hit_box.update(Vec2::new(90.0, 90.0), vp);
+        let res_hit = hit_box.finish(&cam, &[], &[wire], &pins);
+        assert_eq!(res_hit.wires, vec![WireKey(1)]);
     }
 }

@@ -202,14 +202,29 @@ pub fn elastic_forward_uv(src_uv: Vec2, pull: Vec2) -> Vec2 {
 }
 
 #[inline]
+fn vec2_is_finite(v: Vec2) -> bool {
+    v.x.is_finite() && v.y.is_finite()
+}
+
+#[inline]
 fn clamp_pan(pan: Vec2, pan_bounds: Option<(Vec2, Vec2)>) -> Vec2 {
     let Some((min_pan, max_pan)) = pan_bounds else {
         return pan;
     };
-    Vec2::new(
-        pan.x.clamp(min_pan.x, max_pan.x),
-        pan.y.clamp(min_pan.y, max_pan.y),
-    )
+    if !vec2_is_finite(min_pan) || !vec2_is_finite(max_pan) || !vec2_is_finite(pan) {
+        return pan;
+    }
+    let (lo_x, hi_x) = if min_pan.x <= max_pan.x {
+        (min_pan.x, max_pan.x)
+    } else {
+        (max_pan.x, min_pan.x)
+    };
+    let (lo_y, hi_y) = if min_pan.y <= max_pan.y {
+        (min_pan.y, max_pan.y)
+    } else {
+        (max_pan.y, min_pan.y)
+    };
+    Vec2::new(pan.x.clamp(lo_x, hi_x), pan.y.clamp(lo_y, hi_y))
 }
 
 fn step_critically_damped_axis_with_thresholds(
@@ -415,12 +430,40 @@ impl GraphCamera {
         (unstretched - self.render_pan) / self.zoom.max(1.0e-4)
     }
 
-    /// Visible rectangle in world coordinates (with optional safety margin in world units).
+    /// 计算当前视口对应的保守世界空间可见矩形（含安全外扩边距）。
+    /// 二维非线性弹性形变存在跨轴泊松耦合，因此需反变换视口四个角点并取分量极值。
     #[inline]
     pub fn visible_world_rect(&self, viewport_size: Vec2, margin_world: f32) -> Rect {
-        let min = self.screen_to_world(Vec2::ZERO) - Vec2::splat(margin_world);
-        let max = self.screen_to_world(viewport_size) + Vec2::splat(margin_world);
-        Rect::from_min_max(min, max)
+        let m = if margin_world.is_finite() {
+            margin_world.max(0.0)
+        } else {
+            0.0
+        };
+        if self.stretch.is_identity() {
+            let min = self.screen_to_world(Vec2::ZERO) - Vec2::splat(m);
+            let max = self.screen_to_world(viewport_size) + Vec2::splat(m);
+            return Rect::from_min_max(min, max);
+        }
+        let corners = [
+            self.screen_to_world(Vec2::ZERO),
+            self.screen_to_world(Vec2::new(viewport_size.x, 0.0)),
+            self.screen_to_world(Vec2::new(0.0, viewport_size.y)),
+            self.screen_to_world(viewport_size),
+        ];
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for c in corners {
+            min_x = min_x.min(c.x);
+            min_y = min_y.min(c.y);
+            max_x = max_x.max(c.x);
+            max_y = max_y.max(c.y);
+        }
+        Rect::from_min_max(
+            Vec2::new(min_x - m, min_y - m),
+            Vec2::new(max_x + m, max_y + m),
+        )
     }
 
     /// Computes legal pan bounds `[min_pan, max_pan]` from the content bounding box + padding.
@@ -472,11 +515,52 @@ impl GraphCamera {
         };
         let sign = over.signum();
         let abs_over = over.abs();
-        let c = coeff.clamp(0.05, 0.95);
-        let d = max_over.max(1.0);
-        // Apple UIScrollView 双曲阻尼：f'(0) = c ∈ (0, 1)，lim_{x->∞} f(x) = d
-        let damped = (abs_over * c * d) / (d + c * abs_over);
+        let c = if coeff.is_finite() {
+            coeff.clamp(0.05, 0.95)
+        } else {
+            CAMERA_RUBBER_BAND_COEFF
+        };
+        let d = if max_over.is_finite() {
+            max_over.max(1.0)
+        } else {
+            140.0
+        };
+        // Apple UIScrollView 双曲阻尼（改写为抗溢出等价形式）：f'(0) = c ∈ (0, 1)，lim_{x->∞} f(x) = d
+        let damped = d / (d / (c * abs_over).max(1.0e-6) + 1.0);
         edge + sign * damped
+    }
+
+    /// 双曲阻尼逆映射：将已阻尼的越界渲染位移 `rendered_over` 反推为等效 `raw_over`，
+    /// 保证越界回弹途中重新抓取时再送入 `map_asymptotic_axis` 与当前画面完全连续，不发生二次阻尼跳变。
+    #[inline]
+    fn inverse_asymptotic_over(rendered_over: f32, coeff: f32, max_over: f32) -> f32 {
+        if !rendered_over.is_finite() || rendered_over.abs() <= 1.0e-4 {
+            return 0.0;
+        }
+        let c = if coeff.is_finite() {
+            coeff.clamp(0.05, 0.95)
+        } else {
+            CAMERA_RUBBER_BAND_COEFF
+        };
+        let d = if max_over.is_finite() {
+            max_over.max(1.0)
+        } else {
+            140.0
+        };
+        let sign = rendered_over.signum();
+        let abs_damped = rendered_over.abs().min(d * 0.995);
+        let raw_abs = (abs_damped * d) / (c * (d - abs_damped).max(d * 0.005));
+        sign * raw_abs
+    }
+
+    /// 按当前越界状态反推连续 `raw_pan`，避免越界中重抓产生二次阻尼位置回跳。
+    fn sync_raw_pan_for_regrab(&mut self) {
+        let coeff = self.config.rubber_band_coeff;
+        let max_over = self.config.max_overscroll_px;
+        let edge = self.render_pan - self.last_overscroll;
+        let raw_over_x = Self::inverse_asymptotic_over(self.last_overscroll.x, coeff, max_over);
+        let raw_over_y = Self::inverse_asymptotic_over(self.last_overscroll.y, coeff, max_over);
+        self.raw_pan = Vec2::new(edge.x + raw_over_x, edge.y + raw_over_y);
     }
 
     /// 拖拽与回弹共用同一单轴微拉伸计算：
@@ -578,13 +662,13 @@ impl GraphCamera {
         }
     }
 
-    /// 开始交互式平移拖拽手势。
+    /// 开始交互式平移拖拽手势（若正处于越界回弹中，通过双曲逆映射保持连续接管，不发生二次阻尼跳变）。
     pub fn begin_pan_drag(&mut self) {
         self.gesture_active = true;
         self.os_momentum_active = false;
         self.os_momentum_arrested = [false; 2];
         self.pan_velocity = Vec2::ZERO;
-        self.raw_pan = self.render_pan;
+        self.sync_raw_pan_for_regrab();
     }
 
     /// 应用交互式平移增量（逻辑像素）：
@@ -597,6 +681,10 @@ impl GraphCamera {
         viewport_size: Vec2,
         bounds: Option<(Vec2, Vec2)>,
     ) {
+        if !vec2_is_finite(delta_px) || !vec2_is_finite(viewport_size) {
+            return;
+        }
+        let dt = if dt.is_finite() { dt } else { 0.0 };
         self.gesture_active = true;
         self.os_momentum_arrested = [false; 2];
         if delta_px.length_squared() > 1.0e-8 {
@@ -675,7 +763,7 @@ impl GraphCamera {
                 self.gesture_active = true;
                 self.os_momentum_active = false;
                 self.os_momentum_arrested = [false; 2];
-                self.raw_pan = self.render_pan;
+                self.sync_raw_pan_for_regrab();
                 self.pan_velocity = Vec2::ZERO;
             }
             ScrollPhase::Changed => {
@@ -743,10 +831,14 @@ impl GraphCamera {
                             if delta * cur_over >= 0.0 {
                                 return;
                             }
-                            // 若惯性方向反转回界内，允许自然回拉。
+                            // 若惯性方向反转回界内，按原越界方向判定是否越回合法边界，允许自然回拉。
                             let next = *pos + delta;
-                            if (next - max_v) * cur_over <= 0.0 && (next - min_v) * cur_over <= 0.0
-                            {
+                            let returned = if cur_over > 0.0 {
+                                next <= max_v
+                            } else {
+                                next >= min_v
+                            };
+                            if returned {
                                 *pos = next.clamp(min_v, max_v);
                                 *raw = *pos;
                                 *vel = 0.0;
@@ -872,14 +964,23 @@ impl GraphCamera {
     }
 
     /// Frames `world_rect` inside `viewport_size` with `padding_px` logical margin (`F` shortcut).
-    /// Returns `false` if `viewport_size` is degenerate.
+    /// Returns `false` if `viewport_size` or `world_rect` is invalid/degenerate.
     pub fn focus_world_rect(&mut self, world_rect: Rect, viewport_size: Vec2, padding_px: f32) -> bool {
-        if viewport_size.x <= 1.0 || viewport_size.y <= 1.0 {
+        if !vec2_is_finite(viewport_size)
+            || viewport_size.x <= 1.0
+            || viewport_size.y <= 1.0
+            || !vec2_is_finite(world_rect.min)
+            || !vec2_is_finite(world_rect.max)
+        {
             return false;
         }
-        let pad = padding_px.max(0.0);
-        let avail_w = (viewport_size.x - pad * 2.0).max(32.0);
-        let avail_h = (viewport_size.y - pad * 2.0).max(32.0);
+        let pad = if padding_px.is_finite() {
+            padding_px.max(0.0)
+        } else {
+            0.0
+        };
+        let avail_w = (viewport_size.x - pad * 2.0).max(1.0).min(viewport_size.x);
+        let avail_h = (viewport_size.y - pad * 2.0).max(1.0).min(viewport_size.y);
         let content_size = world_rect.size();
         let zoom_x = if content_size.x > 1.0 {
             avail_w / content_size.x
@@ -891,15 +992,23 @@ impl GraphCamera {
         } else {
             1.0
         };
-        let target_zoom = zoom_x
-            .min(zoom_y)
-            .clamp(self.config.min_zoom, self.config.max_zoom.min(1.5));
-        let world_center = (world_rect.min + world_rect.max) * 0.5;
+        let min_z = self.config.min_zoom.max(1.0e-4);
+        let max_z = self.config.max_zoom.max(min_z);
+        let soft_max_z = max_z.min(1.5).max(min_z);
+        let target_zoom = zoom_x.min(zoom_y).clamp(min_z, soft_max_z);
+        let world_center = world_rect.min + content_size * 0.5;
         let next_pan = viewport_size * 0.5 - world_center * target_zoom;
+        if !vec2_is_finite(next_pan) {
+            return false;
+        }
         self.zoom = target_zoom;
         self.raw_pan = next_pan;
         self.render_pan = next_pan;
         self.pan_velocity = Vec2::ZERO;
+        self.gesture_active = false;
+        self.os_momentum_active = false;
+        self.os_momentum_arrested = [false; 2];
+        self.suppress_bounce_until_pan = false;
         self.last_overscroll = Vec2::ZERO;
         self.stretch = CanvasStretchTransform::IDENTITY;
         true
@@ -907,16 +1016,21 @@ impl GraphCamera {
 
     /// Zooms smoothly around a focal point in viewport-local logical pixels.
     pub fn zoom_around(&mut self, factor: f32, anchor_screen: Vec2) {
-        if !factor.is_finite() || factor <= 0.0 {
+        if !factor.is_finite() || factor <= 0.0 || !vec2_is_finite(anchor_screen) {
             return;
         }
+        let min_z = self.config.min_zoom.max(1.0e-4);
+        let max_z = self.config.max_zoom.max(min_z);
         let world_before = self.screen_to_world(anchor_screen);
-        let next_zoom = (self.zoom * factor).clamp(self.config.min_zoom, self.config.max_zoom);
+        let next_zoom = (self.zoom * factor).clamp(min_z, max_z);
         if (next_zoom - self.zoom).abs() <= 1.0e-6 {
             return;
         }
-        self.zoom = next_zoom;
         let next_pan = anchor_screen - world_before * next_zoom;
+        if !vec2_is_finite(next_pan) {
+            return;
+        }
+        self.zoom = next_zoom;
         self.raw_pan = next_pan;
         self.render_pan = next_pan;
         self.pan_velocity = Vec2::ZERO;
@@ -936,6 +1050,9 @@ impl GraphCamera {
         dt: f32,
         bounds: Option<(Vec2, Vec2)>,
     ) -> Vec2 {
+        if !dt.is_finite() || !vec2_is_finite(viewport_size) || !vec2_is_finite(pointer_screen) {
+            return Vec2::ZERO;
+        }
         let dt = dt.clamp(0.0, 0.05);
         if dt <= 0.0 || viewport_size.x <= 1.0 || viewport_size.y <= 1.0 {
             return Vec2::ZERO;
@@ -1028,6 +1145,9 @@ impl GraphCamera {
             return false;
         }
 
+        if !dt.is_finite() || !vec2_is_finite(viewport_size) {
+            return false;
+        }
         let dt = dt.clamp(0.0, 0.05);
         if dt <= 0.0 {
             self.last_overscroll = over_before;
@@ -1573,5 +1693,115 @@ mod tests {
             cam.step_bounce_back(1.0 / 60.0, vp, Some(cur_bounds)),
             "subsequent pan overscroll should still bounce back normally"
         );
+    }
+
+    #[test]
+    fn regrab_during_overscroll_bounce_is_continuous_without_double_damping_jump() {
+        let mut cam = GraphCamera::default();
+        let vp = Vec2::new(1000.0, 600.0);
+        let content = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(1600.0, 1200.0));
+        let bounds = cam.compute_pan_bounds(vp, Some(content)).unwrap();
+
+        cam.raw_pan = bounds.1;
+        cam.render_pan = bounds.1;
+        cam.begin_pan_drag();
+        cam.apply_pan_drag(Vec2::new(260.0, 0.0), 1.0 / 60.0, vp, Some(bounds));
+        cam.end_pan_drag();
+
+        // 回弹若干帧后仍在越界状态，此时重新抓取并向外拖动 1px。
+        assert!(cam.step_bounce_back(1.0 / 60.0, vp, Some(bounds)));
+        let pan_before_regrab = cam.render_pan;
+        assert!(pan_before_regrab.x > bounds.1.x + 10.0);
+
+        cam.begin_pan_drag();
+        cam.apply_pan_drag(Vec2::new(1.0, 0.0), 1.0 / 60.0, vp, Some(bounds));
+        assert!(
+            cam.render_pan.x >= pan_before_regrab.x - 1.0e-3
+                && cam.render_pan.x <= pan_before_regrab.x + 1.0,
+            "越界重抓向外拖 1px 不得出现二次阻尼回跳：before={}, after={}",
+            pan_before_regrab.x,
+            cam.render_pan.x
+        );
+    }
+
+    #[test]
+    fn arrested_momentum_reversing_back_in_bounds_clears_arrest_and_velocity() {
+        let mut cam = GraphCamera::default();
+        let vp = Vec2::new(1000.0, 600.0);
+        let content = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(1600.0, 1200.0));
+        let bounds = cam.compute_pan_bounds(vp, Some(content)).unwrap();
+
+        // 模拟惯性撞破上界并被弹簧接管（arrested=true）
+        cam.raw_pan = Vec2::new(bounds.1.x - 5.0, (bounds.0.y + bounds.1.y) * 0.5);
+        cam.render_pan = cam.raw_pan;
+        cam.handle_scroll(Vec2::new(40.0, 0.0), ScrollPhase::Momentum, 1.0 / 60.0, vp, Some(bounds));
+        assert!(cam.os_momentum_arrested[0]);
+        assert!(cam.render_pan.x > bounds.1.x);
+
+        // 反向惯性一次性拉回合法区间内，必须解除接管并清零速度。
+        let over = cam.render_pan.x - bounds.1.x;
+        cam.handle_scroll(
+            Vec2::new(-(over + 15.0), 0.0),
+            ScrollPhase::Momentum,
+            1.0 / 60.0,
+            vp,
+            Some(bounds),
+        );
+        assert!(
+            !cam.os_momentum_arrested[0],
+            "反向惯性回到合法区间后必须解除 arrested 状态"
+        );
+        assert_eq!(cam.pan_velocity.x, 0.0);
+        assert!(cam.render_pan.x <= bounds.1.x && cam.render_pan.x >= bounds.0.x);
+    }
+
+    #[test]
+    fn focus_world_rect_high_min_zoom_and_nan_inputs_never_panic_or_poison() {
+        let mut cfg = GraphCameraConfig::default();
+        cfg.min_zoom = 2.0;
+        cfg.max_zoom = 4.0;
+        let mut cam = GraphCamera::new(cfg);
+        let vp = Vec2::new(1000.0, 600.0);
+        let rect = Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(400.0, 300.0));
+        assert!(cam.focus_world_rect(rect, vp, 40.0));
+        assert!(cam.zoom >= 2.0 && cam.zoom <= 4.0);
+
+        // 非有限输入不能污染状态
+        let snap_pan = cam.render_pan;
+        let snap_zoom = cam.zoom;
+        cam.zoom_around(1.2, Vec2::new(f32::NAN, 100.0));
+        cam.apply_pan_drag(Vec2::new(f32::INFINITY, 0.0), 1.0 / 60.0, vp, None);
+        assert!(!cam.focus_world_rect(rect, Vec2::new(f32::NAN, 600.0), 40.0));
+        assert_eq!(cam.render_pan, snap_pan);
+        assert_eq!(cam.zoom, snap_zoom);
+        assert!(vec2_is_finite(cam.render_pan));
+    }
+
+    #[test]
+    fn visible_world_rect_covers_all_four_corners_under_2d_elastic_stretch() {
+        let mut cam = GraphCamera::default();
+        let vp = Vec2::new(1920.0, 1080.0);
+        cam.stretch = CanvasStretchTransform {
+            pivot: Vec2::ZERO,
+            scale: Vec2::new(1.24, 1.24),
+            pull: Vec2::new(0.24, 0.24),
+            viewport_size: vp,
+        };
+        let vis = cam.visible_world_rect(vp, 0.0);
+        for corner in [
+            Vec2::ZERO,
+            Vec2::new(vp.x, 0.0),
+            Vec2::new(0.0, vp.y),
+            vp,
+        ] {
+            let w = cam.screen_to_world(corner);
+            assert!(
+                w.x >= vis.min.x - 1.0e-3
+                    && w.x <= vis.max.x + 1.0e-3
+                    && w.y >= vis.min.y - 1.0e-3
+                    && w.y <= vis.max.y + 1.0e-3,
+                "4 角点 {corner:?} -> {w:?} 必须全部落入可见世界矩形 {vis:?}"
+            );
+        }
     }
 }

@@ -1016,6 +1016,16 @@ impl GraphCanvasGpuTarget {
 
         pipes.wires.write_camera(queue, &camera);
         pipes.wires.write_theme(queue, &data.wire_theme);
+        // 动态相机与全局着色参数独立于静态批次上传，确保静态批次命中缓存时缩放/平移/时间仍实时更新。
+        pipes.pins.write_camera(queue, &camera);
+        pipes.surfaces.write_globals(
+            queue,
+            [size.x, size.y],
+            scale,
+            data.time_sec,
+            [0.0, 0.0],
+            false,
+        );
         let wire_upload = pipes.wires.upload_segments(
             &device,
             queue,
@@ -1075,17 +1085,8 @@ impl GraphCanvasGpuTarget {
                 self.surface_clips_scratch.push(None);
             }
 
-            pipes.pins.write_camera(queue, &camera);
             let pin_upload_bytes = pipes.pins.upload_pins(&device, queue, data.pins);
 
-            pipes.surfaces.write_globals(
-                queue,
-                [size.x, size.y],
-                scale,
-                data.time_sec,
-                [0.0, 0.0],
-                false,
-            );
             let inst_bytes = pipes.surfaces.upload_instances(
                 &device,
                 queue,

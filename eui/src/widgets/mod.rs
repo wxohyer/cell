@@ -64,6 +64,7 @@ pub mod date_picker;
 #[cfg(feature = "descriptions")]
 pub mod descriptions;
 pub mod divider;
+pub mod drag_drop;
 pub mod drawer;
 pub mod dropdown;
 pub(crate) mod edit_context_menu;
@@ -168,6 +169,9 @@ pub use descriptions::{
     DescriptionsError, DescriptionsStyle,
 };
 pub use divider::{Divider, DividerOrientation, DividerStyle};
+pub use drag_drop::{
+    DragEvent, DragSession, DragSessionState, DropZoneVisualState, FileDropZone, FileDropZoneStyle,
+};
 pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle};
 pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,

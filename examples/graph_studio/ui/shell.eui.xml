@@ -212,7 +212,7 @@
                 <Label class="section-title" text="背景网格 (默认低干扰弱化)"/>
                 <HBox class="btn-row">
                   <Button id="btn-grid-muted-classic" type="default" size="small" text="对比原版高对比" on-click="test:grid-classic"/>
-                  <Button id="btn-grid-pattern" type="default" size="small" text="样式: Dots" on-click="act:grid-pattern"/>
+                  <Button id="btn-grid-pattern" type="default" size="small" text="样式: Lines" on-click="act:grid-pattern"/>
                 </HBox>
                 <HBox class="slider-row" cross-align="center">
                   <Label class="slider-label" text="次透明"/>
@@ -222,7 +222,7 @@
                   <Label class="slider-label" text="主透明"/>
                   <Slider id="sld-grid-major" class="inspector-slider" min="0" max="0.9" value="0.21" slot-grow="1"/>
                 </HBox>
-                <Checkbox id="chk-grid-axes" text="显示原点坐标轴 (0,0)" checked="true"/>
+                <Checkbox id="chk-grid-axes" text="显示原点坐标轴 (0,0)" checked="false"/>
                 <HBox class="slider-row" cross-align="center">
                   <Label class="slider-label" text="轴透明"/>
                   <Slider id="sld-grid-axis-alpha" class="inspector-slider" min="0" max="0.6" value="0.20" slot-grow="1"/>

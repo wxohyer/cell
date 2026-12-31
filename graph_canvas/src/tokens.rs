@@ -277,9 +277,9 @@ impl WireQualityConfig {
 /// Infinite grid visual pattern.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GridPattern {
-    #[default]
     Dots,
     Cross,
+    #[default]
     Lines,
 }
 
@@ -329,12 +329,12 @@ impl GridStyleTokens {
     /// Muted, low-distraction dark canvas grid (default).
     pub fn dark() -> Self {
         Self {
-            pattern: GridPattern::Dots,
+            pattern: GridPattern::Lines,
             base_spacing: 24.0,
             major_subdivisions: 5.0,
             minor_opacity: 0.11,
             major_opacity: 0.21,
-            show_origin_axes: true,
+            show_origin_axes: false,
             axis_opacity: 0.20,
             vignette_strength: 0.14,
             lod_crossfade_span: 1.0,
@@ -349,12 +349,12 @@ impl GridStyleTokens {
     /// Muted, low-distraction light canvas grid (default).
     pub fn light() -> Self {
         Self {
-            pattern: GridPattern::Dots,
+            pattern: GridPattern::Lines,
             base_spacing: 24.0,
             major_subdivisions: 5.0,
             minor_opacity: 0.12,
             major_opacity: 0.22,
-            show_origin_axes: true,
+            show_origin_axes: false,
             axis_opacity: 0.22,
             vignette_strength: 0.06,
             lod_crossfade_span: 1.0,
@@ -572,12 +572,16 @@ mod tests {
     #[test]
     fn default_grid_tokens_use_muted_low_interference_alphas() {
         let dark = GridStyleTokens::dark();
+        assert_eq!(dark.pattern, GridPattern::Lines);
+        assert!(!dark.show_origin_axes);
         assert!(dark.minor_opacity >= 0.08 && dark.minor_opacity <= 0.14);
         assert!(dark.major_opacity >= 0.16 && dark.major_opacity <= 0.24);
         let dark_classic = GridStyleTokens::dark_classic();
         assert!(dark_classic.minor_opacity > 0.35 && dark_classic.major_opacity > 0.65);
 
         let light = GridStyleTokens::light();
+        assert_eq!(light.pattern, GridPattern::Lines);
+        assert!(!light.show_origin_axes);
         assert!(light.minor_opacity >= 0.08 && light.minor_opacity <= 0.14);
         assert!(light.major_opacity >= 0.16 && light.major_opacity <= 0.24);
     }

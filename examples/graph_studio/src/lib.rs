@@ -1111,6 +1111,8 @@ impl GraphStudioApp {
         self.set_slider_by_xml("sld-orb-glow", ws.orb_glow_intensity);
         self.set_checkbox_by_xml("chk-orb-split-app", pf.orb_layer_split);
 
+        let pattern_label = format!("样式: {:?}", gs.pattern);
+        self.set_button_label_by_xml("btn-grid-pattern", &pattern_label);
         self.set_slider_by_xml("sld-grid-minor", gs.minor_opacity);
         self.set_slider_by_xml("sld-grid-major", gs.major_opacity);
         self.set_checkbox_by_xml("chk-grid-axes", gs.show_origin_axes);

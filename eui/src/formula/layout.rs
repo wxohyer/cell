@@ -394,6 +394,10 @@ impl LayoutEngine<'_> {
         } else {
             FontStyle::Italic
         };
+        // U+2209 的规范分解是 ∈ 加斜杠覆盖。KaTeX Main 只有基字，
+        // 优先使用原生 ∉，否则以相同的字形预算排版基字并追加描边。
+        let compose_notin = text == "∉" && !self.service.formula_text_supported(text, &request);
+        let text = if compose_notin { "∈" } else { text };
         if !self.service.formula_text_supported(text, &request) {
             return Err(diagnostic(
                 FormulaDiagnosticCode::MissingGlyph,
@@ -468,6 +472,22 @@ impl LayoutEngine<'_> {
             }
         }
         result.items.push(FormulaPaint::Text { measured, origin });
+        if compose_notin {
+            let ink = result.ink.ok_or_else(|| {
+                diagnostic(
+                    FormulaDiagnosticCode::MissingGlyph,
+                    "Missing membership symbol ink",
+                )
+            })?;
+            let em = self.em(level);
+            let center = (ink.min + ink.max) * 0.5;
+            let offset = Vec2::new(ink.width() * 0.32, -ink.height() * 0.5 - em * 0.1);
+            self.path(
+                &mut result,
+                &[center - offset, center + offset],
+                (em * 0.04).max(0.5),
+            )?;
+        }
         Ok(result)
     }
 

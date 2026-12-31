@@ -26,6 +26,10 @@ impl TextInput {
     /// 用户变更共用一个准入入口；宿主投影有意不走此入口。
     pub(super) fn replace_selection(&mut self, insert: &str) -> bool {
         let insert = self.normalize_insert(insert);
+        // 插入不是删除；显式清空由删除命令（含 SetValue 的 backspace）处理。
+        if insert.is_empty() {
+            return false;
+        }
         let range = self.composition_range();
         // UTF-16 长度可相加，而字素边界取决于完整拼接结果；
         // 区域指示符与 ZWJ 可能与任一侧邻接文本合并。
@@ -1021,9 +1025,8 @@ impl TextInput {
                 self.delete_selection()
             }
             crate::ClipboardOperation::Paste => {
-                let text = edit.text.clone()?;
-                // An empty clipboard read (including a non-text platform fallback)
-                // must not act like Delete on the current selection.
+                // 过滤后没有可粘贴内容时，不进入编辑流程，也不打断组合输入。
+                let text = self.normalize_insert(edit.text.as_deref()?);
                 if text.is_empty() {
                     return Some(WidgetUpdate::default());
                 }

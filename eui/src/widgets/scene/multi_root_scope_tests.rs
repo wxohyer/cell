@@ -580,6 +580,23 @@ fn external_root_cannot_pierce_another_visible_scope() {
     f.runtime.focus_widget(f.field);
     f.runtime.update(SIZE);
     assert_eq!(f.runtime.scene().focused_widget(), Some(second_field));
+
+    // 共同祖先同样不能重新开放旧模态，但独立注册的合法外部根仍然可用。
+    f.runtime.scene_mut().with_widget_mut(second_id, |widget| {
+        let scope = widget.as_any_mut().downcast_mut::<ScopedWindow>().unwrap();
+        scope.roots = vec![root_id, f.console];
+    });
+    f.runtime.update(SIZE);
+    let order = f.runtime.scene().navigation_focus_order();
+    assert!(order.contains(&second_field) && order.contains(&f.console));
+    assert!(!order.contains(&f.field));
+    assert!(!order.contains(&f.author));
+    f.runtime.focus_widget(f.field);
+    f.runtime.update(SIZE);
+    assert_eq!(f.runtime.scene().focused_widget(), Some(second_field));
+    f.runtime.focus_widget(f.console);
+    f.runtime.update(SIZE);
+    assert_eq!(f.runtime.scene().focused_widget(), Some(f.console));
 }
 
 fn start_from_author() -> Fixture {

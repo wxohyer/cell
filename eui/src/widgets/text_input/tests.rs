@@ -119,6 +119,65 @@ fn slot_multiline_measure_uses_known_width_for_auto_height() {
 }
 
 #[test]
+fn paste_filters_before_replacing_selection_or_recording_undo() {
+    for (multiline, pasted, expected) in [
+        (false, "\r\n", "abc"),
+        (false, "\u{2028}\u{2029}", "abc"),
+        (false, "x\r\ny", "xy"),
+        (true, "\n", "\n"),
+    ] {
+        let mut input = TextInput::new();
+        input.set_multiline(multiline);
+        input.set_text("abc");
+        input.select_all();
+        let target = crate::ClipboardTarget {
+            widget: input.id(),
+            edit_revision: input.edit.edit_revision,
+            focus_generation: 0,
+        };
+        let update = input
+            .apply_clipboard_edit(&crate::ClipboardEdit {
+                target,
+                operation: crate::ClipboardOperation::Paste,
+                text: Some(pasted.into()),
+            })
+            .unwrap();
+        assert_eq!(input.text(), expected);
+        let changed = expected != "abc";
+        assert_eq!(input.can_undo(), changed);
+        assert_eq!(update.actions.len(), usize::from(changed));
+        if !changed {
+            assert_eq!(input.selection_range(), Some(0..3));
+            assert_eq!(input.edit.edit_revision, target.edit_revision);
+        }
+    }
+}
+
+#[test]
+fn filtered_insert_is_not_a_delete_but_explicit_empty_value_clears() {
+    let mut input = TextInput::new();
+    input.set_text("abc");
+    input.select_all();
+    let event = input.update_interaction(EventState {
+        focus: true,
+        text_edit: Some(TextEditState {
+            insert: Some("\n".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert!(!event.changed);
+    assert_eq!(input.text(), "abc");
+    assert_eq!(input.selection_range(), Some(0..3));
+    assert!(!input.can_undo());
+    input
+        .perform_semantics_action(input.id(), &crate::SemanticsAction::SetValue(String::new()))
+        .unwrap();
+    assert_eq!(input.text(), "");
+    assert!(input.can_undo());
+}
+
+#[test]
 fn selected_text_is_replaced_by_insert() {
     let mut input = TextInput::new();
     input.set_text("中文 abc");

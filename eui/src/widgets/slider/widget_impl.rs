@@ -120,10 +120,6 @@ impl Widget for Slider {
                 self.hover_handle = None;
                 self.dirty = true;
             }
-            if pointer.modifiers.alt != self.drag_alt_fine {
-                self.drag_alt_fine = pointer.modifiers.alt;
-                self.fine_anchor = None;
-            }
             if pointer.kind == P::Down {
                 if self.keyboard_key.is_some() {
                     let update = self.finish();
@@ -166,9 +162,12 @@ impl Widget for Slider {
                     ctx.capture_pointer();
                 }
             }
+            if pointer.modifiers.alt != self.drag_alt_fine {
+                self.drag_alt_fine = pointer.modifiers.alt;
+                self.fine_anchor = (self.dragging && self.drag_alt_fine)
+                    .then(|| (self.last_axis, self.values()[self.active_handle]));
+            }
             if pointer.kind == P::Up {
-                self.drag_alt_fine = false;
-                self.fine_anchor = None;
                 ctx.release_pointer();
             }
         }
@@ -556,4 +555,3 @@ impl crate::widgets::widget::WidgetSurface for Slider {
         self.set_layout_rect(rect);
     }
 }
-

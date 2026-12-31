@@ -27,6 +27,7 @@ fn all_paint_ink_is_contained_in_normalized_size() {
     for size in [14.0, 24.0, 40.0] {
         for source in [
             r"\!j",
+            r"a\notin S_{x\notin T}",
             r"\frac{1}{1+\frac{1}{x}}",
             r"\sqrt{1+\sqrt{x}}",
             r"\left(\frac{x_1^2+1}{x-1}\right)^2",
@@ -64,6 +65,20 @@ fn all_paint_ink_is_contained_in_normalized_size() {
         }
     }
 }
+#[test]
+fn composed_notin_crosses_the_membership_symbol_without_changing_advance() {
+    let member = prepared(r"\in", 24.0);
+    let notin = prepared(r"\notin", 24.0);
+    assert_eq!(notin.size.x, member.size.x);
+    let (ink, _) = text_ink_and_baseline(&notin.items[0]);
+    let FormulaPaint::Path { points, .. } = &notin.items[1] else {
+        panic!("expected a negation stroke");
+    };
+    let center_x = (ink.min.x + ink.max.x) * 0.5;
+    assert!(points[0].x < center_x && points[0].y > ink.max.y);
+    assert!(points[1].x > center_x && points[1].y < ink.min.y);
+}
+
 #[test]
 fn fraction_rule_separates_numerator_and_denominator_ink() {
     let formula = prepared(r"\frac{a}{b}", 24.0);

@@ -274,6 +274,8 @@ impl Slider {
     pub fn cancel_edit(&mut self) {
         self.dragging = false;
         self.dragging_track = false;
+        self.fine_anchor = None;
+        self.drag_alt_fine = false;
         self.keyboard_key = None;
         self.dirty = true;
     }
@@ -607,7 +609,7 @@ impl Slider {
             } else {
                 false
             }
-        } else if self.drag_alt_fine {
+        } else if self.drag_alt_fine && !self.marks_only {
             let (lo, hi) = self.track_ends();
             if hi <= lo {
                 return false;
@@ -705,6 +707,10 @@ impl Slider {
             }
             if self.dragging {
                 let axis = self.axis(pointer.position);
+                // 手柄按下时不重算数值，但微调必须从按下点计量第一段位移。
+                if response.drag_started && self.drag_alt_fine {
+                    self.fine_anchor = Some((axis, self.values()[self.active_handle]));
+                }
                 // 滑块手柄 Down 时精确保留已接受值，只有沿轨道移动才重新映射；
                 // 垂直于轨道的移动不能引入抖动。
                 if (response.drag_started && (handle.is_none() || self.dragging_track))
@@ -716,6 +722,8 @@ impl Slider {
                 if pointer.released {
                     self.dragging = false;
                     self.dragging_track = false;
+                    self.fine_anchor = None;
+                    self.drag_alt_fine = false;
                     response.drag_ended = true;
                     self.dirty = true;
                 }
@@ -1245,4 +1253,3 @@ impl Slider {
         !self.declarative_managed
     }
 }
-

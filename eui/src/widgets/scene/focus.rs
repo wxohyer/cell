@@ -278,11 +278,16 @@ pub(super) fn collect_modal_focus_scopes(
             visit_widget_on_path(root, index.active_path(owner)?, |widget| {
                 for extra in widget.overlay_focus_roots() {
                     let allowed = index.active_path(*extra).is_some_and(|path| {
-                        // 外部根不能重新开放另一模态的子树；拥有者自身子树始终独立允许。
+                        // 外部根既不能位于另一模态内，也不能通过共同祖先重新开放它。
+                        // 当前拥有者自己的子树仍然允许，以支持嵌套模态。
                         path.contains(&owner)
-                            || !owners
-                                .iter()
-                                .any(|other| *other != owner && path.contains(other))
+                            || !owners.iter().any(|other| {
+                                *other != owner
+                                    && (path.contains(other)
+                                        || index
+                                            .active_path(*other)
+                                            .is_some_and(|other_path| other_path.contains(extra)))
+                            })
                     });
                     if allowed && !roots.contains(extra) {
                         roots.push(*extra);

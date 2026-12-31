@@ -109,6 +109,51 @@ fn ordered_drag_begins_and_completes_once_in_one_batch_or_partitioned_frames() {
 }
 
 #[test]
+fn alt_drag_uses_the_handle_press_as_anchor_even_with_a_single_move() {
+    for split in [false, true] {
+        let (mut runtime, id, _, mut input) = fixture();
+        input.modifiers_input(input::UiModifiers {
+            alt: true,
+            ..Default::default()
+        });
+        input.pointer_moved(point(&runtime, id, 0.25));
+        input.primary_pressed();
+        if split {
+            let down = frame(&mut runtime, &mut input);
+            assert!(changed(&down.actions, id).is_empty());
+        }
+        input.pointer_moved(point(&runtime, id, 0.48));
+        input.primary_released();
+        let end = frame(&mut runtime, &mut input);
+        assert!((value(&runtime, id) - 27.3).abs() < 1e-4);
+        assert_eq!(changed(&end.actions, id).len(), 1);
+        assert_eq!(count(&end.actions, id, UiActionKind::EditConfirmed), 1);
+    }
+}
+
+#[test]
+fn switching_to_alt_during_drag_uses_last_position_and_cancel_restores_baseline() {
+    let (mut runtime, id, _, mut input) = fixture();
+    input.pointer_moved(point(&runtime, id, 0.25));
+    input.primary_pressed();
+    input.pointer_moved(point(&runtime, id, 0.50));
+    frame(&mut runtime, &mut input);
+    assert_eq!(value(&runtime, id), 50.0);
+    input.modifiers_input(input::UiModifiers {
+        alt: true,
+        ..Default::default()
+    });
+    input.pointer_moved(point(&runtime, id, 0.70));
+    frame(&mut runtime, &mut input);
+    assert!((value(&runtime, id) - 52.0).abs() < 1e-4);
+    input.key_input(UiInputKey::Escape, true, false);
+    let cancel = frame(&mut runtime, &mut input);
+    assert_eq!(value(&runtime, id), 25.0);
+    assert_eq!(count(&cancel.actions, id, UiActionKind::EditCancelled), 1);
+    assert_eq!(count(&cancel.actions, id, UiActionKind::EditConfirmed), 0);
+}
+
+#[test]
 fn captured_handle_keeps_grab_offset_and_does_not_edit_the_control_under_the_pointer() {
     let (mut runtime, id, other, mut input) = fixture();
     let grabbed = point(&runtime, id, 0.25) + Vec2::new(4.0, 0.0);
@@ -409,6 +454,17 @@ fn marks_only_pointer_and_keyboard_use_declared_stops() {
     let left = frame(&mut runtime, &mut input);
     assert_eq!(value(&runtime, id), 25.0);
     assert_eq!(count(&left.actions, id, UiActionKind::EditConfirmed), 1);
+
+    input.modifiers_input(input::UiModifiers {
+        alt: true,
+        ..Default::default()
+    });
+    input.pointer_moved(point(&runtime, id, 0.25));
+    input.primary_pressed();
+    input.pointer_moved(point(&runtime, id, 0.55));
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    assert_eq!(value(&runtime, id), 60.0, "Alt must not bypass marks");
 }
 
 #[test]

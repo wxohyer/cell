@@ -165,7 +165,7 @@ impl Widget for Select {
         );
         renderer.push_clip(text_clip);
         // 宿主拒绝字体准备时，兼容绘制应保持可恢复；居中计算不能把失败变成 panic。
-        let _ = renderer.draw_text_layout(&label, text_color);
+        let _ = renderer.draw_text_layout_with_y_snap(&label, text_color, false);
         renderer.pop_clip();
         if self.allow_clear && self.has_selection() && self.enabled {
             draw_centered(
@@ -583,4 +583,3 @@ impl crate::widgets::widget::BoundedSemanticsWidget for Select {
         Some(update)
     }
 }
-

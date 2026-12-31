@@ -160,6 +160,16 @@ impl<'a> Renderer<'a> {
         layout: &TextLayout,
         color: Color32,
     ) -> Result<(), StaleMeshError> {
+        self.draw_text_layout_with_y_snap(layout, color, true)
+    }
+
+    /// 对已经按墨迹居中的单行标签可保留纵向位置，避免逐字吸附破坏基线和中心。
+    pub(crate) fn draw_text_layout_with_y_snap(
+        &mut self,
+        layout: &TextLayout,
+        color: Color32,
+        snap_y: bool,
+    ) -> Result<(), StaleMeshError> {
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
         let snap_scale = if (self.paint_scale - 1.0).abs() <= 1e-4 {
             let s = self.font.scale_factor();
@@ -179,7 +189,11 @@ impl<'a> Renderer<'a> {
                         let size = glyph.rect.max - glyph.rect.min;
                         let snapped = Vec2::new(
                             (glyph.rect.min.x * scale).round() * inv_scale,
-                            (glyph.rect.min.y * scale).round() * inv_scale,
+                            if snap_y {
+                                (glyph.rect.min.y * scale).round() * inv_scale
+                            } else {
+                                glyph.rect.min.y
+                            },
                         );
                         (snapped, snapped + size)
                     } else {

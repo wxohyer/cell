@@ -7,9 +7,7 @@ exclude = [
     "vendor/read-fonts",
     "arena/sdf",
     "arena/gaussian_splatting",
-    "arena/fire_lab",
     "arena/fluid_lab",
-    "arena/fire_editor",
     "arena/altas",
     "arena/console",
     "arena/cell_eui_console",
@@ -87,6 +85,8 @@ members = [
     "examples/plot_studio",
     "examples/eui_studio",
     "examples/graph_studio",
+    "arena/fire_lab",
+    "arena/fire_editor",
 ]
 resolver = "3"
 

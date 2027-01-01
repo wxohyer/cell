@@ -8,7 +8,10 @@ use std::{
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{
     ParsedTemplate, TemplateInstance,
-    inspector::{InspectorChange, InspectorController, InspectorDomain, RowKey, RowSpec, RowState},
+    inspector::{
+        CollapseMemory, InspectorChange, InspectorController, InspectorDomain, RowKey, RowSpec,
+        RowState,
+    },
 };
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
@@ -115,10 +118,16 @@ struct InspectorChromeIds {
     type_icon: WidgetId,
     type_icon_visible: WidgetId,
     search_input: WidgetId,
+    search_count: WidgetId,
     search_visible: WidgetId,
+    search_empty_visible: WidgetId,
     slot_group: WidgetId,
     padding_group: WidgetId,
     coordinate_group: WidgetId,
+    typography_group: WidgetId,
+    attribute_group: WidgetId,
+    render_group: WidgetId,
+    event_group: WidgetId,
     slot_visible: WidgetId,
     padding_visible: WidgetId,
     typography_visible: WidgetId,
@@ -136,10 +145,16 @@ impl InspectorChromeIds {
             type_icon: id("ui-inspector-type-icon")?,
             type_icon_visible: id("ui-inspector-type-icon-visible")?,
             search_input: id("ui-inspector-search")?,
+            search_count: id("ui-inspector-search-count")?,
             search_visible: id("ui-inspector-search-visible")?,
+            search_empty_visible: id("ui-inspector-search-empty-visible")?,
             slot_group: id("ui-slot-group")?,
             padding_group: id("ui-padding-group")?,
             coordinate_group: id("ui-inspector-coordinate-group")?,
+            typography_group: id("ui-typography-group")?,
+            attribute_group: id("ui-attribute-group")?,
+            render_group: id("ui-render-group")?,
+            event_group: id("ui-event-group")?,
             slot_visible: id("ui-slot-visible")?,
             padding_visible: id("ui-padding-visible")?,
             typography_visible: id("ui-typography-visible")?,
@@ -181,7 +196,12 @@ pub struct UiWidgetInspector {
     editable: bool,
     event_context_available: bool,
     search_query: String,
+    /// 字段级复制缓冲（字段键, 值）；粘贴走统一提交通道。
+    field_clipboard: Option<(String, String)>,
     coordinates_expanded: bool,
+    /// 分组折叠态按控件类型记忆；宿主可经 encode/restore 持久化。
+    collapse_memory: CollapseMemory,
+    collapse_type: Option<String>,
     color_draft: Option<color::ColorDraft>,
     formula_draft: Option<formula::FormulaDraft>,
     batch_submissions: BTreeMap<WidgetId, String>,
@@ -221,7 +241,10 @@ impl UiWidgetInspector {
             editable: false,
             event_context_available: false,
             search_query: String::new(),
+            field_clipboard: None,
             coordinates_expanded: false,
+            collapse_memory: CollapseMemory::default(),
+            collapse_type: None,
             color_draft: None,
             formula_draft: None,
             batch_submissions: BTreeMap::new(),
@@ -350,6 +373,53 @@ impl UiWidgetInspector {
         self.work
     }
 
+    /// 折叠记忆的持久化文本（宿主存入工作区偏好，启动时 restore）。
+    pub fn collapse_memory_text(&self) -> String {
+        self.collapse_memory.encode()
+    }
+
+    pub fn restore_collapse_memory(&mut self, text: &str) {
+        self.collapse_memory = CollapseMemory::decode(text);
+        // 强制下次 sync 按记忆恢复当前类型分组。
+        self.collapse_type = None;
+    }
+
+    fn collapse_groups(&self) -> [(WidgetId, &'static str, bool); 7] {
+        [
+            (self.chrome.slot_group, "slot", true),
+            (self.chrome.padding_group, "padding", false),
+            (self.chrome.coordinate_group, "coordinates", false),
+            (self.chrome.typography_group, "typography", true),
+            (self.chrome.attribute_group, "attributes", true),
+            (self.chrome.render_group, "render", false),
+            (self.chrome.event_group, "events", true),
+        ]
+    }
+
+    /// 切换选中类型时恢复该类型上次的折叠态（无记忆用模板默认）。
+    fn restore_collapse_for_type(&mut self, ui: &mut DeclarativeUi, type_key: &str) {
+        for (group, key, default) in self.collapse_groups() {
+            let desired = self
+                .collapse_memory
+                .expanded(type_key, key)
+                .unwrap_or(default);
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(group, |widget| {
+                    if let Some(collapse) = widget.as_any_mut().downcast_mut::<eui::Collapse>() {
+                        collapse.set_expanded(key, desired);
+                    }
+                });
+        }
+    }
+
+    fn record_collapse_for_type(&mut self, ui: &DeclarativeUi, type_key: &str) {
+        for (group, key, _) in self.collapse_groups() {
+            let state = expanded(ui, group, key);
+            self.collapse_memory.record(type_key, key, state);
+        }
+    }
+
     /// 当前来源有新字段变化时，即使画布拖动未发出控件动作也需要同步。
     pub fn needs_field_sync(&self, views: &UiAuthorViews) -> bool {
         self.source
@@ -379,7 +449,9 @@ impl UiWidgetInspector {
             .iter()
             .filter(|field| {
                 !matches!(field.key.as_str(), "slot.section" | "attribute.section")
-                    && (self.coordinates_expanded || !is_coordinate(&field.key))
+                    && (self.coordinates_expanded
+                        || !self.search_query.is_empty()
+                        || !is_coordinate(&field.key))
                     && field_matches_query(field, &self.search_query)
             })
             .map(|field| {
@@ -479,7 +551,7 @@ impl UiWidgetInspector {
             self.cancel_color_draft(ui);
             self.cancel_formula_draft(ui);
         }
-        let coordinates_expanded = expanded(ui, self.chrome.coordinate_group, "coordinates");
+        let mut coordinates_expanded = expanded(ui, self.chrome.coordinate_group, "coordinates");
         let next_query = ui
             .runtime()
             .scene()
@@ -519,6 +591,24 @@ impl UiWidgetInspector {
                 .as_ref()
                 .and_then(|_| views.inspector_selection_title());
             self.present_sections(ui, title.as_ref(), &mut updates);
+        }
+        // 折叠记忆：搜索期间分组被自动展开，不记录也不恢复，避免污染记忆。
+        if self.search_query.is_empty() {
+            let type_key = frame
+                .as_ref()
+                .and_then(|_| views.inspector_selection_title())
+                .map(|(title, _)| title);
+            if type_key != self.collapse_type {
+                if let Some(type_key) = &type_key {
+                    self.restore_collapse_for_type(ui, type_key);
+                }
+                self.collapse_type = type_key;
+                coordinates_expanded =
+                    expanded(ui, self.chrome.coordinate_group, "coordinates");
+            } else if let Some(type_key) = &type_key {
+                let type_key = type_key.clone();
+                self.record_collapse_for_type(ui, &type_key);
+            }
         }
         let structure =
             refresh_schema || search_changed || coordinates_expanded != self.coordinates_expanded;

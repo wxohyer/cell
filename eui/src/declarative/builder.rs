@@ -115,8 +115,8 @@ fn override_widget_attribute(
 pub use registry::{
     AuthoringLeaf, DeclarativeImageResource, LayoutChildTopology, LayoutUnit, SlotFieldDescriptor,
     SlotFieldType, SlotParentKind, WidgetAuthoringContract, WidgetBindingAdapter,
-    WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
-    WidgetLayoutCapability, WidgetLayoutDescriptor,
+    PropertyKind, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
+    WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor, WidgetPropertyMeta,
 };
 
 mod output;

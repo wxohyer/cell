@@ -34,7 +34,7 @@ use eui::{
 use fire_fields::{FireField, RampField};
 use fire_motion::FirePathField;
 use fluid_fields::FluidField;
-use math::{Color32, CornerRadii, Vec2};
+use math::{CornerRadii, Vec2};
 use system_panel::SystemPanel;
 use transform_fields::TransformField;
 
@@ -3228,10 +3228,11 @@ impl ParticleInspector {
     }
 }
 
-// ── UI Inspector 风格构建辅助（与 eui_components::inspector / frontend/ui/ui/inspector* 保持一致）──
-
-const INSPECTOR_LABEL_WIDTH: f32 = 74.;
-const INSPECTOR_ROW_HEIGHT: f32 = 32.;
+// ── 行构建走 eui_components::inspector 共享骨架，不再手抄样式 ──
+use eui_components::inspector::{
+    inspector_collapse, inspector_note_label, inspector_row, inspector_row_label,
+    inspector_title_label,
+};
 
 fn inspector_vbox() -> eui::VBox {
     let mut v = eui::VBox::new();
@@ -3252,57 +3253,9 @@ fn push_stretch(parent: &mut eui::VBox, child: WidgetRef) {
         .expect("inspector row supports exact layout");
 }
 
-fn inspector_title_label(text: &str) -> eui::Label {
-    let mut label = eui::Label::new(text);
-    label.set_theme_style(|theme, s| {
-        s.font_size = 12.;
-        s.text_color = theme.palette.muted;
-        s.padding = Vec2::ZERO;
-    });
-    label
-}
 
-fn inspector_note_label(text: &str) -> eui::Label {
-    let mut label = eui::Label::new(text);
-    label.set_theme_style(|theme, s| {
-        s.font_size = 10.;
-        s.text_color = theme.palette.muted;
-        s.padding = Vec2::ZERO;
-    });
-    label
-}
 
-fn inspector_row_label(text: &str) -> eui::Label {
-    let mut label = eui::Label::new(text);
-    label.set_theme_style(|_, s| {
-        s.font_size = 12.;
-        s.padding = Vec2::ZERO;
-    });
-    label
-}
 
-fn inspector_collapse() -> eui::Collapse {
-    let mut collapse = eui::Collapse::new();
-    collapse.set_bordered(false);
-    collapse.set_theme_style(|theme, s| {
-        s.min_width = 0.;
-        s.header_height = 30.;
-        s.header_padding = Vec2::new(10., 6.);
-        s.body_padding = Vec2::ZERO;
-        s.font_size = 12.;
-        s.arrow_size = 10.;
-        s.arrow_stroke_width = 1.;
-        s.arrow_gap = 8.;
-        s.corner_radii = CornerRadii::same(0.);
-        s.border_width = 0.;
-        s.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-        s.header_background = theme.palette.field;
-        s.header_hover_background = theme.palette.elevated;
-        s.body_background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-        s.text_color = theme.palette.text;
-    });
-    collapse
-}
 
 fn number_style<const COMPACT: bool>(_: &eui::Theme, style: &mut eui::InputNumberStyle) {
     style.size = Vec2::new(0., 24.);
@@ -3376,37 +3329,7 @@ fn inspector_button_widget(label: &str) -> eui::Button {
 }
 
 fn push_inspector_row(parent: &mut eui::VBox, caption_text: &str, editor: WidgetRef) {
-    let mut caption = eui::SizeBox::new();
-    caption.set_width(Some(INSPECTOR_LABEL_WIDTH));
-    caption.set_padding(Vec2::ZERO);
-    caption.set_child(Box::new(inspector_row_label(caption_text)));
-
-    let mut line = eui::HBox::new();
-    line.set_padding(Vec2::new(12., 3.));
-    line.set_spacing(6.);
-    line.add_child_with_slot(
-        Box::new(caption),
-        LinearSlot {
-            cross_align: Align::Center,
-            ..Default::default()
-        },
-    )
-    .expect("caption slot");
-
-    line.add_child_with_slot(
-        editor,
-        LinearSlot {
-            grow: 1.,
-            cross_align: Align::Stretch,
-            ..Default::default()
-        },
-    )
-    .expect("editor slot");
-
-    let mut row = eui::SizeBox::new().with_child(line);
-    row.set_height(Some(INSPECTOR_ROW_HEIGHT));
-    row.set_padding(Vec2::ZERO);
-    push_stretch(parent, Box::new(row));
+    push_stretch(parent, inspector_row(caption_text, editor));
 }
 
 fn add_select_row(parent: &mut eui::VBox, label: &str) -> WidgetId {

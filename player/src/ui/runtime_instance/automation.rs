@@ -589,6 +589,12 @@ impl<R: Clone> RuntimeUiInstance<R> {
                     eui::PointerButton::Primary => down.pointer_pressed = true,
                     eui::PointerButton::Secondary => down.secondary_pointer_pressed = true,
                     eui::PointerButton::Middle => down.middle_pointer = Some(true),
+                    eui::PointerButton::Back | eui::PointerButton::Forward => {
+                        return Err(error(
+                            "runtime.value",
+                            "pointer_drag supports primary, secondary, or middle button",
+                        ));
+                    }
                 }
                 let combined =
                     self.update_input(self.viewport, down, None, None, down_lease, false)?;

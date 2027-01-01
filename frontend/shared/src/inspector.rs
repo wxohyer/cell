@@ -160,6 +160,130 @@ fn project<D: InspectorDomain>(
     }
 }
 
+/// 分组折叠态按对象类型记忆（专业编辑器惯例：切回同类对象恢复上次展开状态）。
+/// 编解码为稳定文本格式，供宿主经工作区偏好持久化；本类型不做 I/O。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CollapseMemory {
+    by_type: BTreeMap<String, BTreeMap<String, bool>>,
+}
+
+impl CollapseMemory {
+    /// 记录某类型某分组的展开态；与默认值相同也记录，恢复时以记录为准。
+    pub fn record(&mut self, type_key: &str, group: &str, expanded: bool) {
+        self.by_type
+            .entry(type_key.to_owned())
+            .or_default()
+            .insert(group.to_owned(), expanded);
+    }
+
+    pub fn expanded(&self, type_key: &str, group: &str) -> Option<bool> {
+        self.by_type.get(type_key)?.get(group).copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_type.is_empty()
+    }
+
+    /// `类型\t分组\t0|1` 逐行；类型/分组名含制表符或换行时跳过该条，
+    /// 避免坏数据污染整个偏好文件。
+    pub fn encode(&self) -> String {
+        let mut out = String::new();
+        for (type_key, groups) in &self.by_type {
+            for (group, expanded) in groups {
+                if type_key.contains(['\t', '\n']) || group.contains(['\t', '\n']) {
+                    continue;
+                }
+                out.push_str(type_key);
+                out.push('\t');
+                out.push_str(group);
+                out.push('\t');
+                out.push(if *expanded { '1' } else { '0' });
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// 容错解码：坏行跳过，条数与单行长度有硬预算，防偏好文件膨胀拖慢启动。
+    pub fn decode(text: &str) -> Self {
+        const MAX_ENTRIES: usize = 4096;
+        let mut memory = Self::default();
+        for line in text.lines().take(MAX_ENTRIES) {
+            if line.len() > 256 {
+                continue;
+            }
+            let mut parts = line.split('\t');
+            let (Some(type_key), Some(group), Some(flag), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if type_key.is_empty() || group.is_empty() {
+                continue;
+            }
+            match flag {
+                "1" => memory.record(type_key, group, true),
+                "0" => memory.record(type_key, group, false),
+                _ => {}
+            }
+        }
+        memory
+    }
+}
+
+/// 大 schema 虚拟化窗口：给定行高、滚动偏移与视口高，算出应挂载的行区间
+/// 及上下占位高度。`VirtualList` 只绘制文本项、不能承载编辑行，故属性
+/// 面板虚拟化走「窗口化挂载 + 占位」路线，本函数是其纯计算核心。
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowWindow {
+    pub range: std::ops::Range<usize>,
+    pub top_spacer: f32,
+    pub bottom_spacer: f32,
+}
+
+pub fn row_window(
+    row_heights: &[f32],
+    scroll_offset: f32,
+    viewport_height: f32,
+    overscan_rows: usize,
+) -> RowWindow {
+    let total: f32 = row_heights.iter().sum();
+    if row_heights.is_empty() || viewport_height <= 0.0 {
+        return RowWindow {
+            range: 0..0,
+            top_spacer: 0.0,
+            bottom_spacer: total,
+        };
+    }
+    let offset = scroll_offset.clamp(0.0, (total - viewport_height).max(0.0));
+    let mut start = row_heights.len();
+    let mut end = row_heights.len();
+    let mut cursor = 0.0f32;
+    for (index, height) in row_heights.iter().enumerate() {
+        let next = cursor + height;
+        if start == row_heights.len() && next > offset {
+            start = index;
+        }
+        if cursor >= offset + viewport_height {
+            end = index;
+            break;
+        }
+        cursor = next;
+    }
+    if start == row_heights.len() {
+        start = row_heights.len().saturating_sub(1);
+    }
+    let start = start.saturating_sub(overscan_rows);
+    let end = (end + overscan_rows).min(row_heights.len());
+    let top_spacer: f32 = row_heights[..start].iter().sum();
+    let bottom_spacer: f32 = row_heights[end..].iter().sum();
+    RowWindow {
+        range: start..end,
+        top_spacer,
+        bottom_spacer,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,5 +387,38 @@ mod tests {
                 ("X".into(), 21)
             ]
         );
+    }
+
+    #[test]
+    fn collapse_memory_round_trips_and_tolerates_bad_lines() {
+        let mut memory = CollapseMemory::default();
+        memory.record("Button", "attributes", false);
+        memory.record("Button", "slot", true);
+        memory.record("Label", "attributes", true);
+        let decoded = CollapseMemory::decode(&memory.encode());
+        assert_eq!(decoded, memory);
+        assert_eq!(decoded.expanded("Button", "attributes"), Some(false));
+        assert_eq!(decoded.expanded("Label", "slot"), None);
+        let bad = CollapseMemory::decode("garbage\nButton\tslot\tx\n\tslot\t1\nLabel\tslot\t0\n");
+        assert_eq!(bad.expanded("Label", "slot"), Some(false));
+        assert_eq!(bad.expanded("Button", "slot"), None);
+    }
+
+    #[test]
+    fn row_window_covers_viewport_with_overscan_and_spacers() {
+        let heights = vec![30.0; 100];
+        let window = row_window(&heights, 300.0, 300.0, 2);
+        assert_eq!(window.range, 8..22);
+        assert_eq!(window.top_spacer, 240.0);
+        assert_eq!(window.bottom_spacer, 78.0 * 30.0);
+        // 滚到底不越界，空表全占位。
+        let tail = row_window(&heights, 99_999.0, 300.0, 0);
+        assert_eq!(tail.range.end, 100);
+        assert_eq!(tail.bottom_spacer, 0.0);
+        assert_eq!(row_window(&[], 0.0, 300.0, 2).range, 0..0);
+        // 变高行。
+        let varied = row_window(&[10.0, 100.0, 10.0, 100.0], 50.0, 100.0, 0);
+        assert_eq!(varied.range, 1..4);
+        assert_eq!(varied.top_spacer, 10.0);
     }
 }

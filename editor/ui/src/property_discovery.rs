@@ -1,10 +1,13 @@
 //! Public author property contracts from the same registered EUI allowlists as validation.
 use crate::layout_document::bypass_attribute_for;
-use eui::{WidgetDescriptor, WidgetFactoryRegistry};
+use eui::{PropertyKind, WidgetDescriptor, WidgetFactoryRegistry, WidgetPropertyMeta};
 use serde_json::{Value, json};
 
 /// 控件属性的单一事实元数据；供语义发现 JSON 与前端属性检查器共同消费。
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `kind` 与数值边界来自描述符 `meta_for`（覆盖条目优先、其余按名推导）；
+/// `literal_type` 保留旧四值折叠（Enum/Boolean/Color/Text）供既有消费方，
+/// 新消费方应读 `kind`。含 `f64` 边界，故只有 `PartialEq` 没有 `Eq`。
+#[derive(Clone, Debug, PartialEq)]
 pub struct AuthorPropertySpec {
     pub key: String,
     pub style: bool,
@@ -13,195 +16,35 @@ pub struct AuthorPropertySpec {
     pub default: &'static str,
     pub token_allowed: bool,
     pub literal_text: bool,
+    pub kind: PropertyKind,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub unit: Option<String>,
+    pub category: Option<String>,
+    pub label: Option<String>,
+    pub tooltip: Option<String>,
+    pub resettable: bool,
 }
 
 /// 统一的颜色属性判定，供 `property_discovery` 与 `inspector_schema` 共享。
+/// 分类表已下沉 eui 推导（梯度/颜色列表三键不是 `Color`），此处只转调。
 pub fn is_color_property(key: &str) -> bool {
-    if key == "color-gradient" || key == "stroke-colors" || key == "stroke-gradient" {
-        return false;
-    }
-    key.contains("color")
-        || matches!(
-            key,
-            "background"
-                | "hover-background"
-                | "focus-background"
-                | "pressed-background"
-                | "background-hover"
-                | "background-focus"
-                | "background-disabled"
-                | "background-read-only"
-                | "background-filled"
-                | "background-filled-hover"
-                | "focus-ring-error"
-                | "focus-ring-warning"
-                | "border-disabled"
-                | "text-disabled"
-                | "text-read-only"
-        )
+    WidgetPropertyMeta::derive(key).kind == PropertyKind::Color
 }
 
-pub fn property_choices(tag: &str, key: &str) -> Option<Vec<&'static str>> {
-    match key {
-        "noise-mode" if matches!(tag, "Frame" | "FrameContainer") => {
-            Some(vec!["none", "mono", "duo", "multicolor"])
-        }
-        "texture-type" if matches!(tag, "Frame" | "FrameContainer") => {
-            Some(vec!["none", "paper", "linen", "dots"])
-        }
-        "layer-blur-mode" | "backdrop-blur-mode" if matches!(tag, "Frame" | "FrameContainer") => {
-            Some(vec!["none", "uniform", "progressive"])
-        }
-        WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE => Some(vec!["direct", "cached"]),
-        "state" if tag == "Visibility" => Some(vec!["visible", "hidden", "collapsed"]),
-        "type" if tag == "ProgressBar" => Some(vec!["line", "circle", "dashboard"]),
-        "status" if tag == "ProgressBar" => {
-            Some(vec!["auto", "normal", "active", "exception", "success"])
-        }
-        "size" if tag == "ProgressBar" => Some(vec!["default", "medium", "small"]),
-        "stroke-linecap" if tag == "ProgressBar" => Some(vec!["round", "butt", "square"]),
-        "info-placement" if tag == "ProgressBar" => Some(vec!["inner", "outer"]),
-        "info-align" if tag == "ProgressBar" => Some(vec!["start", "center", "end"]),
-        "gap-placement" if tag == "ProgressBar" => {
-            Some(vec!["top", "bottom", "start", "end", "left", "right"])
-        }
-        "gap-position" if tag == "ProgressBar" => {
-            Some(vec!["top", "bottom", "start", "end", "left", "right"])
-        }
-        "size" if tag == "Switch" => Some(vec!["medium", "default", "small"]),
-        "size" if matches!(tag, "TextInput" | "TimePicker") => {
-            Some(vec!["small", "medium", "middle", "large"])
-        }
-        "variant" if matches!(tag, "TextInput" | "TimePicker") => {
-            Some(vec!["outlined", "filled", "borderless", "underlined"])
-        }
-        "status" if matches!(tag, "TextInput" | "TimePicker") => {
-            Some(vec!["none", "error", "warning"])
-        }
-        "placement" if tag == "TimePicker" => {
-            Some(vec!["bottom-left", "bottom-right", "top-left", "top-right"])
-        }
-        "count-mode" if tag == "TextInput" => Some(vec!["utf16", "graphemes"]),
-        "font-weight" => Some(vec!["regular", "semibold"]),
-        "text-align" => Some(vec!["left", "center", "right"]),
-        "type" => Some(vec!["primary", "secondary", "text"]),
-        "math-style" if tag == "MathFormula" => Some(vec!["text", "display"]),
-        "formula-align" if tag == "MathFormula" => Some(vec!["start", "center", "end"]),
-        "pan-axes" | "zoom-axes" if tag == "Plot" => Some(vec!["both", "x", "y", "none"]),
-        "tick-placement" if tag == "Plot" => Some(vec!["axes", "frame"]),
-        "equal-units" if tag == "Plot" => Some(vec!["false", "true"]),
-        _ => None,
-    }
-}
-
-fn is_boolean_property(tag: &str, key: &str) -> bool {
-    matches!(
-        key,
-        "enabled"
-            | "disabled"
-            | "password"
-            | "read-only"
-            | "submit-on-blur"
-            | "multiline"
-            | "allow-clear"
-            | "show-count"
-            | "password-reveal"
-            | "password-visible"
-            | "checked"
-            | "loading"
-            | "autoplay"
-            | "loop"
-            | "use-12-hours"
-            | "show-now"
-            | "need-confirm"
-            | "open"
-            | "input-read-only"
-            | "change-on-scroll"
-            | "hide-disabled-options"
-            | "shadow-show-behind"
-            | "glass-enabled"
-    ) || (tag == "ProgressBar" && matches!(key, "show-info" | "show-value" | "animate"))
-}
-
-fn property_default(tag: &str, key: &str) -> &'static str {
-    match (tag, key) {
-        (_, WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE) => "direct",
-        ("Visibility", "state") => "visible",
-        ("Plot", "x-min") => "-10",
-        ("Plot", "x-max") => "10",
-        ("Plot", "y-min") => "-6",
-        ("Plot", "y-max") => "6",
-        ("Plot", "pan-axes" | "zoom-axes") => "both",
-        ("Plot", "tick-placement") => "frame",
-        ("Plot", "equal-units") => "false",
-        ("MathFormula", "math-style") => "display",
-        ("MathFormula", "formula-align") => "start",
-        ("Button", "enabled") => "true",
-        ("Button", "type") => "secondary",
-        (_, "font-weight") => "regular",
-        (_, "text-align") => "left",
-        ("Switch", "size") => "medium",
-        ("TimePicker", "size") => "medium",
-        ("TimePicker", "variant") => "outlined",
-        ("TimePicker", "status") => "none",
-        ("TimePicker", "placement") => "bottom-left",
-        ("TimePicker", "allow-clear" | "show-now" | "need-confirm") => "true",
-        ("TimePicker", "format") => "HH:mm:ss",
-        ("TimePicker", "hour-step" | "minute-step" | "second-step") => "1",
-        ("ProgressBar", "type") => "line",
-        ("ProgressBar", "status") => "auto",
-        ("ProgressBar", "size") => "default",
-        ("ProgressBar", "stroke-linecap") => "round",
-        ("ProgressBar", "info-placement") => "outer",
-        ("ProgressBar", "info-align") => "end",
-        ("ProgressBar", "show-info") => "true",
-        _ if is_boolean_property(tag, key) => "false",
-        _ => "",
-    }
-}
-
-fn is_literal_text_property(tag: &str, key: &str) -> bool {
-    matches!(
-        (tag, key),
-        ("Plot", "x-min" | "x-max" | "y-min" | "y-max" | "annotations")
-            | ("MathFormula", "semantics-label")
-            | ("TextInput" | "TimePicker", "placeholder" | "prefix-icon" | "suffix-icon")
-            | ("TextInput", "error")
-            | ("Button", "icon-ref")
-            | (
-                "Switch",
-                "checked-text"
-                    | "unchecked-text"
-                    | "checked-icon"
-                    | "unchecked-icon"
-                    | "semantics-label"
-            )
-            | (
-                "TimePicker",
-                "value"
-                    | "format"
-                    | "hour-step"
-                    | "minute-step"
-                    | "second-step"
-                    | "disabled-hours"
-                    | "disabled-minutes"
-                    | "disabled-seconds"
-                    | "prefix"
-            )
-            | ("ProgressBar", "info-text")
-    )
-}
-
-fn contract(tag: &str, key: &str, style: bool) -> Value {
+/// JSON 合同与 `allowed_property_specs` 同源读描述符 meta；此处只保留
+/// 合同特有的 syntax/validation 文案分支，不再维护 choices/default 表。
+fn contract(descriptor: &WidgetDescriptor, tag: &str, key: &str, style: bool) -> Value {
     let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
-    let choices = property_choices(tag, key);
-    if key == WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE {
-        v["default"] = json!("direct");
+    let meta = descriptor.meta_for(key);
+    if let Some(default) = meta.default {
+        v["default"] = json!(default);
     }
-    if let Some(values) = choices {
+    if meta.kind == PropertyKind::Enum && !meta.choices.is_empty() {
         v["literal_type"] = json!("Enum");
-        v["allowed"] = json!(values);
-    } else if is_boolean_property(tag, key) {
+        v["allowed"] = json!(meta.choices.iter().map(|(value, _)| *value).collect::<Vec<_>>());
+    } else if meta.kind == PropertyKind::Boolean {
         v["literal_type"] = json!("Boolean");
         v["allowed"] = json!(["true", "false"]);
     } else if tag == "TimePicker" && matches!(key, "hour-step" | "minute-step" | "second-step") {
@@ -344,42 +187,64 @@ fn contract(tag: &str, key: &str, style: bool) -> Value {
 }
 
 /// 返回单个控件可作者化属性的去重列表（按注册顺序），供前端检查器直接消费。
+/// 全部元数据来自描述符 `meta_for`（注册声明优先、其余按名推导），
+/// 与 agent JSON 合同同源，不再有本地猜测表。
 pub fn allowed_property_specs(
     registry: &WidgetFactoryRegistry,
     tag: &str,
 ) -> Vec<AuthorPropertySpec> {
-    if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG
-        || registry.descriptor_ref(tag).is_none()
-    {
+    if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG {
         return Vec::new();
     }
+    let Some(descriptor) = registry.descriptor_ref(tag) else {
+        return Vec::new();
+    };
     let mut seen = std::collections::BTreeMap::<String, usize>::new();
     let mut specs = Vec::<AuthorPropertySpec>::new();
     visit_allowed_fields(registry, tag, |key, style| {
-        let choices = if let Some(values) = property_choices(tag, key) {
-            values
-        } else if is_boolean_property(tag, key) {
+        let meta = descriptor.meta_for(key);
+        // choices/default 只来自声明条目（'static），推导条目两者皆空。
+        let declared = descriptor
+            .property_meta
+            .iter()
+            .find(|item| item.name == key);
+        let choices = if let Some(declared) = declared.filter(|item| !item.choices.is_empty()) {
+            declared.choices.iter().map(|(value, _)| *value).collect()
+        } else if meta.kind == PropertyKind::Boolean {
             vec!["false", "true"]
         } else {
             Vec::new()
         };
-        let literal_type = if property_choices(tag, key).is_some() {
-            "Enum"
-        } else if is_boolean_property(tag, key) {
-            "Boolean"
-        } else if is_color_property(key) {
-            "Color"
-        } else {
-            "Text"
+        let literal_type = match meta.kind {
+            PropertyKind::Enum => "Enum",
+            PropertyKind::Boolean => "Boolean",
+            PropertyKind::Color => "Color",
+            _ => "Text",
         };
         let spec = AuthorPropertySpec {
             key: key.to_owned(),
             style,
             literal_type,
             choices,
-            default: property_default(tag, key),
-            token_allowed: style && !is_literal_text_property(tag, key),
-            literal_text: is_literal_text_property(tag, key),
+            // 声明条目的 default 是 'static；推导条目无默认，布尔回退 false。
+            default: declared
+                .and_then(|item| item.default)
+                .unwrap_or(if meta.kind == PropertyKind::Boolean {
+                    "false"
+                } else {
+                    ""
+                }),
+            token_allowed: meta.token_allowed.unwrap_or(style && !meta.literal_text),
+            literal_text: meta.literal_text,
+            kind: meta.kind,
+            min: meta.min,
+            max: meta.max,
+            step: meta.step,
+            unit: meta.unit.map(str::to_owned),
+            category: meta.category.map(str::to_owned),
+            label: meta.label.map(str::to_owned),
+            tooltip: meta.tooltip.map(str::to_owned),
+            resettable: meta.resettable,
         };
         if let Some(&idx) = seen.get(key) {
             specs[idx] = spec;
@@ -603,7 +468,8 @@ pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value 
     }
     let mut fields = std::collections::BTreeMap::new();
     visit_allowed_fields(registry, tag, |key, style| {
-        fields.insert(key.to_owned(), contract(tag, key, style));
+        let descriptor = registry.descriptor_ref(tag).expect("checked above");
+        fields.insert(key.to_owned(), contract(descriptor, tag, key, style));
     });
     let result = json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text"},{"field":"text","wire_type":"Text"},{"field":"visible","wire_type":"Bool"}],"attributes":fields.into_values().collect::<Vec<_>>(),"layout":{"operation":"ui.layout_set","field":"ui.slot","wire_type":"Object","discovery":"ui.slot + typed Slot contracts; x/y/width/height/margin are not arbitrary attributes"},"reserved":{"attribute.style":"Unsupported: use discovered attribute.<key> for individual styles; arbitrary inline CSS is not an author property","attribute.id":"Use typed name; persistent node identity is immutable","stylesheet":"Use ui.stylesheet_set on the current root for local CSS; ui.stylesheet is a read-only source projection"}});
     #[cfg(feature = "math-formula")]
@@ -1067,5 +933,108 @@ mod author_tests {
         );
         assert!(bad.is_err());
         assert_eq!(a.encode_layout(&saved).unwrap(), bytes);
+    }
+}
+
+#[cfg(test)]
+mod meta_spec_tests {
+    use super::*;
+    use eui::WidgetPropertyMeta;
+
+    fn spec<'a>(specs: &'a [AuthorPropertySpec], key: &str) -> &'a AuthorPropertySpec {
+        specs
+            .iter()
+            .find(|spec| spec.key == key)
+            .unwrap_or_else(|| panic!("missing spec {key}"))
+    }
+
+    #[test]
+    fn specs_carry_derived_kind_and_bounds_with_legacy_literal_type() {
+        let registry = WidgetFactoryRegistry::new();
+        let label = allowed_property_specs(&registry, "Label");
+        let font_size = spec(&label, "font-size");
+        assert_eq!(font_size.kind, PropertyKind::Number);
+        assert_eq!(
+            (font_size.min, font_size.max, font_size.step),
+            (Some(6.0), Some(256.0), Some(1.0))
+        );
+        assert_eq!(font_size.unit.as_deref(), Some("px"));
+        // 旧 literal_type 折叠不变，细分类只出现在 kind。
+        assert_eq!(font_size.literal_type, "Text");
+        assert_eq!(spec(&label, "color").kind, PropertyKind::Color);
+        assert_eq!(spec(&label, "color").literal_type, "Color");
+        assert_eq!(spec(&label, "background").kind, PropertyKind::Color);
+
+        let vbox = allowed_property_specs(&registry, "VBox");
+        let spacing = spec(&vbox, "spacing");
+        assert_eq!(spacing.kind, PropertyKind::Length);
+        assert_eq!(spacing.min, Some(0.0));
+        assert_eq!(spacing.unit.as_deref(), Some("px"));
+
+        let button = allowed_property_specs(&registry, "Button");
+        let enabled = spec(&button, "enabled");
+        assert_eq!(enabled.kind, PropertyKind::Boolean);
+        assert_eq!(enabled.choices, vec!["false", "true"]);
+        assert_eq!(enabled.default, "true");
+        // type 枚举来自 Button 描述符声明。
+        let button_type = spec(&button, "type");
+        assert_eq!(button_type.kind, PropertyKind::Enum);
+        assert_eq!(button_type.literal_type, "Enum");
+        assert!(!button_type.choices.is_empty());
+
+        let switch = allowed_property_specs(&registry, "Switch");
+        assert_eq!(spec(&switch, "size").kind, PropertyKind::Enum);
+        assert_eq!(spec(&switch, "checked").kind, PropertyKind::Boolean);
+
+        let progress = allowed_property_specs(&registry, "ProgressBar");
+        assert_eq!(spec(&progress, "show-info").kind, PropertyKind::Boolean);
+        assert_eq!(
+            spec(&progress, "stroke-colors").kind,
+            PropertyKind::ColorList
+        );
+        assert_eq!(spec(&progress, "stroke-colors").literal_type, "Text");
+    }
+
+    #[test]
+    fn color_predicate_matches_derivation() {
+        assert!(is_color_property("background"));
+        assert!(is_color_property("border-color"));
+        assert!(!is_color_property("color-gradient"));
+        assert!(!is_color_property("stroke-colors"));
+        assert!(!is_color_property("stroke-gradient"));
+        assert!(!is_color_property("font-size"));
+    }
+
+    #[test]
+    fn registered_meta_declaration_drives_specs() {
+        let mut registry = WidgetFactoryRegistry::new();
+        let mut descriptor = WidgetDescriptor::custom("MetaCard");
+        descriptor.properties = vec!["mode".into(), "accent-color".into()];
+        let mut mode = WidgetPropertyMeta::new("mode", PropertyKind::Enum);
+        mode.choices = &[("a", "甲"), ("b", "乙")];
+        mode.default = Some("b");
+        mode.label = Some("模式");
+        mode.category = Some("外观");
+        mode.tooltip = Some("选择模式");
+        mode.token_allowed = Some(false);
+        mode.literal_text = true;
+        mode.resettable = false;
+        descriptor.property_meta = vec![mode];
+        registry
+            .register_descriptor(descriptor, |_, _| Ok(Box::new(eui::Label::new("x"))))
+            .unwrap();
+        let specs = allowed_property_specs(&registry, "MetaCard");
+        let mode = spec(&specs, "mode");
+        assert_eq!(mode.kind, PropertyKind::Enum);
+        assert_eq!(mode.choices, vec!["a", "b"]);
+        assert_eq!(mode.default, "b");
+        assert_eq!(mode.label.as_deref(), Some("模式"));
+        assert_eq!(mode.category.as_deref(), Some("外观"));
+        assert_eq!(mode.tooltip.as_deref(), Some("选择模式"));
+        assert!(!mode.token_allowed);
+        assert!(mode.literal_text);
+        assert!(!mode.resettable);
+        // 未覆盖的属性仍按名推导。
+        assert_eq!(spec(&specs, "accent-color").kind, PropertyKind::Color);
     }
 }

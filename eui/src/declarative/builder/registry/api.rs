@@ -518,10 +518,14 @@ impl WidgetFactoryRegistry {
         }
         let d = self.descriptor_ref(tag)?;
         let mut bytes = text(&d.tag)?;
+        // property_meta 条目只借用静态字符串，克隆仅复制 Vec 缓冲本身。
         bytes = bytes
             .checked_add(vector::<BindingProperty>(d.binding_properties.len())?)?
             .checked_add(vector::<String>(d.properties.len())?)?
             .checked_add(vector::<String>(d.style_properties.len())?)?
+            .checked_add(vector::<WidgetPropertyMeta<'static>>(
+                d.property_meta.len(),
+            )?)?
             .checked_add(vector::<UiActionKind>(d.actions.len())?)?;
         for value in d.properties.iter().chain(&d.style_properties) {
             bytes = bytes.checked_add(text(value)?)?;
@@ -537,6 +541,7 @@ impl WidgetFactoryRegistry {
         use std::mem::size_of;
         const _: () = assert!(!std::mem::needs_drop::<UiActionKind>());
         const _: () = assert!(!std::mem::needs_drop::<BindingProperty>());
+        const _: () = assert!(!std::mem::needs_drop::<WidgetPropertyMeta<'static>>());
         fn text(value: &String) -> Option<u64> {
             if value.capacity() == 0 {
                 Some(0)
@@ -579,6 +584,7 @@ impl WidgetFactoryRegistry {
                 binding_properties,
                 properties,
                 style_properties,
+                property_meta,
                 actions,
                 child_policy: _,
                 builtin: _,
@@ -589,6 +595,9 @@ impl WidgetFactoryRegistry {
                 .checked_add(vector::<BindingProperty>(binding_properties.capacity())?)?
                 .checked_add(vector::<String>(properties.capacity())?)?
                 .checked_add(vector::<String>(style_properties.capacity())?)?
+                .checked_add(vector::<WidgetPropertyMeta<'static>>(
+                    property_meta.capacity(),
+                )?)?
                 .checked_add(vector::<UiActionKind>(actions.capacity())?)?;
             for value in properties.iter().chain(style_properties) {
                 bytes = bytes.checked_add(text(value)?)?;
@@ -796,6 +805,7 @@ impl WidgetFactoryRegistry {
                 "default_binding must be listed in binding_properties".into(),
             ));
         }
+        descriptor.validate_property_meta(&[]).map_err(invalid)?;
         if descriptor.binding_properties.is_empty() == has_binding_adapter {
             return Err(invalid(if has_binding_adapter {
                 "binding adapter requires at least one binding property".into()
@@ -815,6 +825,16 @@ impl WidgetFactoryRegistry {
         widget_bytes: u64,
         parser_allocation: ParserAllocation,
     ) {
+        // 内置描述的 style_properties 是影子列表，真实样式字段以
+        // styles::supported_fields 为准；校验时并入后者避免误报。
+        // 内置登记是代码内合同，错误只在 debug 构建中断言暴露。
+        debug_assert!(
+            descriptor
+                .validate_property_meta(styles::supported_fields(&descriptor.tag))
+                .is_ok(),
+            "invalid builtin property_meta for {}",
+            descriptor.tag
+        );
         let layout = builtin_layout_descriptor(&descriptor);
         // These constructors parse their own fields before attaching the children.
         // Edge parsing is independently checked with the actual projected child.

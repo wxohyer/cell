@@ -9,7 +9,13 @@
       </HBox>
       <Visibility id="ui-inspector-search-visible" state="collapsed" slot-cross-align="stretch">
         <HBox padding="4 12" spacing="0">
-          <TextInput id="ui-inspector-search" class="inspector-input ui-inspector-search" placeholder="筛选属性…" slot-grow="1"/>
+          <TextInput id="ui-inspector-search" class="inspector-input ui-inspector-search" placeholder="筛选属性…" allow-clear="true" slot-grow="1"/>
+          <Label id="ui-inspector-search-count" class="inspector-note" text="" slot-cross-align="center"/>
+        </HBox>
+      </Visibility>
+      <Visibility id="ui-inspector-search-empty-visible" state="collapsed" slot-cross-align="stretch">
+        <HBox padding="18 12" spacing="0">
+          <Label id="ui-inspector-search-empty" class="inspector-note" text="无匹配属性，试试其他关键词" slot-cross-align="center"/>
         </HBox>
       </Visibility>
       <VBox id="ui-inspector-basic-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
@@ -56,7 +62,7 @@
         </Collapse>
       </Visibility>
       <Visibility id="ui-render-visible" state="collapsed" slot-cross-align="stretch">
-        <Collapse class="inspector-group" bordered="false">
+        <Collapse id="ui-render-group" class="inspector-group" bordered="false">
           <CollapseItem key="render" label="渲染" expanded="false">
             <VBox id="ui-inspector-render-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
           </CollapseItem>

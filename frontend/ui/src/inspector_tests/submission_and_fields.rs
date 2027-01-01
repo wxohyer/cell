@@ -203,6 +203,12 @@ fn slot_receipt_compares_normalized_candidate_instead_of_display_spelling() {
             choices: vec![],
             attribute: None,
             mixed: false,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            tooltip: None,
+            default_value: None,
         },
         "120"
     ));
@@ -1096,4 +1102,188 @@ fn typography_section_isolates_text_attributes_and_upgrades_font_controls() {
                 && edits[0].value == cell_semantics::SemanticValue::Text("right".into())
         )
     );
+}
+
+#[test]
+fn vector_row_fits_narrow_panel_with_copy_paste_reset_and_search_empty_state_shows() {
+    let (views, mut ui, mut rows, _document, _node, owner) = fixture("OverlayPanel");
+    // 向量行（attribute.padding）：窄面板下四分量与三钮都应在行宽内。
+    let key = rows
+        .current
+        .iter()
+        .find(|key| key.variant == "vector-v1")
+        .expect("vector row mounted")
+        .clone();
+    for name in ["ui-row-v0", "ui-row-v3", "ui-row-copy", "ui-row-paste", "ui-row-reset"] {
+        assert!(rows.rows.row(&key).unwrap().id(name).is_some(), "{name}");
+    }
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(300., 600.), Default::default());
+    let v3 = control(&mut rows, &key.field, "ui-row-v3");
+    let reset = control(&mut rows, &key.field, "ui-row-reset");
+    for id in [v3, reset] {
+        let bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| widget.bounds())
+            .unwrap();
+        assert!(bounds.max.x <= 300.5, "{bounds:?} overflows narrow panel");
+        assert!(bounds.width() > 0., "{bounds:?}");
+    }
+    // 搜索无匹配时空状态可见，有匹配时隐藏。
+    let search = rows.chrome.search_input;
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(search, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("不存在的属性xyz");
+        });
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(rows.chrome.search_empty_visible, |w| w.visibility()),
+        Some(eui::WidgetVisibility::Visible)
+    );
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(search, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("");
+        });
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(rows.chrome.search_empty_visible, |w| w.visibility()),
+        Some(eui::WidgetVisibility::Collapsed)
+    );
+}
+
+#[test]
+fn enter_confirm_advances_focus_to_next_field_but_blur_submit_does_not() {
+    let (views, mut ui, mut rows, _document, _node, _owner) = fixture("OverlayPanel");
+    let name = control(&mut rows, "widget.name", "ui-row-text");
+    let text = control(&mut rows, "widget.text", "ui-row-text");
+    // 失焦提交（未聚焦）：不跳行。
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(name, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("名称".into())),
+        &views,
+        &mut ui,
+    ));
+    assert_ne!(ui.runtime().scene().focused_widget(), Some(text));
+    // Enter 提交（仍聚焦）：跳到下一字段。
+    ui.runtime_mut().scene_mut().request_focus(name);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(name, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("名称2".into())),
+        &views,
+        &mut ui,
+    ));
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(text));
+}
+
+#[test]
+fn parent_reference_selector_and_non_attribute_reset_cover_basic_and_slot_fields() {
+    let (views, mut ui, mut rows, _document, _node, _owner) = fixture("OverlayPanel");
+    // 父容器是节点引用下拉（容器名+类型），不是自由文本。
+    let parent = control(&mut rows, "widget.parent", "ui-row-choice");
+    ui.runtime()
+        .scene()
+        .with_widget(parent, |widget| {
+            let select = widget.as_any().downcast_ref::<eui::Select>().unwrap();
+            assert!(
+                select
+                    .options()
+                    .iter()
+                    .any(|option| option.label().contains("OverlayPanel")),
+                "{:?}",
+                select.options()
+            );
+        })
+        .unwrap();
+    // 可见性重置：先关再重置回 true，走统一提交。
+    let visible = control(&mut rows, "widget.visible", "ui-row-boolean");
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(visible, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Bool(false)),
+        &views,
+        &mut ui,
+    ));
+    assert!(!views.drain_actions().is_empty());
+    let reset = control(&mut rows, "widget.visible", "ui-row-reset");
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(reset, UiActionKind::Activated),
+        &views,
+        &mut ui,
+    ));
+    assert!(
+        views.drain_actions().iter().any(|action| matches!(
+            action,
+            crate::UiAuthorAction::SetProperty { property, value, .. }
+                if property == "visible"
+                    && *value == cell_semantics::SemanticValue::Bool(true)
+        )),
+        "reset must submit the default value"
+    );
+    // Slot 字段重置钮存在（宽度默认 Auto）。
+    let slot_reset = control(&mut rows, "slot.item.width", "ui-row-reset");
+    rows.begin_action_batch(&views);
+    assert!(rows.handle_action(
+        &UiAction::new(slot_reset, UiActionKind::Activated),
+        &views,
+        &mut ui,
+    ));
+}
+
+#[test]
+fn collapse_state_is_remembered_per_widget_type_and_round_trips() {
+    let (views, mut ui, mut rows, _document, _node, owner) = fixture("OverlayPanel");
+    // Button 类型：收起属性组。
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(rows.chrome.attribute_group, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Collapse>()
+                .unwrap()
+                .set_expanded("attributes", false);
+        });
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(rows.collapse_memory_text().contains("Button\tattributes\t0"));
+    // 切到 Label：属性组恢复默认展开；切回 Button：恢复收起。
+    let mut label_doc = (*_document).clone();
+    label_doc.nodes.get_mut(&_node).unwrap().tag = "Label".into();
+    views.set_document(Some(Arc::new(label_doc)), 8);
+    views.set_selection(Some(_node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(expanded(&ui, rows.chrome.attribute_group, "attributes"));
+    views.set_document(Some(_document.clone()), 9);
+    views.set_selection(Some(_node));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert!(!expanded(&ui, rows.chrome.attribute_group, "attributes"));
+    // 编解码往返：新面板 restore 后同样恢复。
+    let text = rows.collapse_memory_text();
+    let (views2, mut ui2, mut rows2, _d2, _n2, owner2) = fixture("OverlayPanel");
+    rows2.restore_collapse_memory(&text);
+    rows2.sync(&mut ui2, &views2, Some(owner2)).unwrap();
+    assert!(!expanded(&ui2, rows2.chrome.attribute_group, "attributes"));
 }

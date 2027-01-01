@@ -177,6 +177,7 @@ fn input_edge(event: &UiInputEvent) -> Option<(Source, BlueprintInput, bool, boo
         UiPointerButton::Primary => BlueprintMouseButton::Primary,
         UiPointerButton::Secondary => BlueprintMouseButton::Secondary,
         UiPointerButton::Middle => BlueprintMouseButton::Middle,
+        UiPointerButton::Back | UiPointerButton::Forward => return None,
     };
     Some((
         Source::Mouse(button),

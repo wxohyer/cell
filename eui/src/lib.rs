@@ -93,6 +93,7 @@ pub use widgets::button_group::{ButtonGroup, ButtonGroupItem, ButtonGroupMode, B
 pub use widgets::combo_box::{ComboBox, ComboBoxStyle};
 pub use widgets::kbd::{Kbd, KbdStyle};
 pub use widgets::key_binding_editor::{KeyBindingEditor, KeyBindingEditorStyle};
+pub use widgets::keyed_rows::{KeyedRow, KeyedRowPanel};
 pub use widgets::pagination::{Pagination, PaginationStyle};
 pub use widgets::search_box::{SearchBox, SearchBoxStyle};
 pub use widgets::split_button::{SplitButton, SplitButtonKind, SplitButtonSize, SplitButtonStyle};
@@ -111,8 +112,9 @@ pub use declarative::{
     LayoutChildTopology, LayoutDiagnostic, LayoutUnit, LayoutValidationReport, PreparedOutputTheme,
     ResolvedStyle, SlotFieldDescriptor, SlotFieldType, SlotParentKind, SourceElementKey,
     StyleSheet, UiBinding, UiDocument, UiElement, UiValue, ValidatedLayoutNode, ValidatedSlot,
-    WidgetAuthoringContract, WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy,
-    WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
+    PropertyKind, WidgetAuthoringContract, WidgetBindingAdapter, WidgetBuildContext,
+    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability,
+    WidgetLayoutDescriptor, WidgetPropertyMeta,
     validate_layout_document,
 };
 pub use export::{

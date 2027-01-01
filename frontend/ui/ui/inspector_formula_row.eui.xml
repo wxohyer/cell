@@ -2,7 +2,10 @@
   <OverlayPanel>
     <AnchorPanel slot-align-x="stretch" slot-align-y="stretch">
       <Label id="ui-row-label" class="inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
-      <Button id="ui-formula-open" text="编辑公式…" class="ui-formula-button" slot-x="stretch(0, 1, 104px, 8px)" slot-y="point(0, 0px)" slot-height="24px"/>
+      <Button id="ui-formula-open" text="编辑公式…" class="ui-formula-button" slot-x="stretch(0, 1, 104px, 40px)" slot-y="point(0, 0px)" slot-height="24px"/>
+      <Tooltip title="重置" placement="left" slot-x="point(1, -33px)" slot-y="point(0, 0px)" slot-width="28px" slot-height="24px">
+        <Button id="ui-row-reset" icon-ref="cell/actions/reset" semantics-label="重置" class="ui-inspector-reset"/>
+      </Tooltip>
     </AnchorPanel>
     <Modal id="ui-formula-modal" visible="false">
       <Frame class="ui-formula-frame" padding="14">

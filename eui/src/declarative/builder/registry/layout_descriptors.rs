@@ -274,12 +274,9 @@ pub(super) fn builtin_descriptor(
         "font-size",
         "font-family",
     ];
-    WidgetDescriptor {
-        tag: tag.to_owned(),
-        default_binding,
-        binding_properties: default_binding.into_iter().collect(),
-        properties: properties.iter().map(|value| (*value).to_owned()).collect(),
-        style_properties: (if matches!(
+    let property_names: Vec<String> =
+        properties.iter().map(|value| (*value).to_owned()).collect();
+    let style_names: Vec<String> = (if matches!(
             tag,
             "Label"
                 | "Button"
@@ -299,7 +296,20 @@ pub(super) fn builtin_descriptor(
         })
         .iter()
         .map(|value| (*value).to_owned())
-        .collect(),
+        .collect();
+    let property_meta = super::property_meta_decls::builtin_property_meta(
+        tag,
+        &property_names,
+        &style_names,
+        child_policy,
+    );
+    WidgetDescriptor {
+        tag: tag.to_owned(),
+        default_binding,
+        binding_properties: default_binding.into_iter().collect(),
+        properties: property_names,
+        style_properties: style_names,
+        property_meta,
         actions: actions.to_vec(),
         child_policy,
         builtin: true,

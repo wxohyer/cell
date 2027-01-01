@@ -12,10 +12,11 @@ pub use builder::{
     AuthoringCatalog, AuthoringInputShape, AuthoringLeaf, AuthoringParentLayout,
     AuthoringValidationUpper, BindingProperty, BuildOutput, CommandMap, DeclarativeImageResource,
     LayoutChildTopology, LayoutDiagnostic, LayoutUnit, LayoutValidationReport, PreparedOutputTheme,
-    SlotFieldDescriptor, SlotFieldType, SlotParentKind, UiBinding, UiValue, ValidatedLayoutNode,
-    ValidatedSlot, WidgetAuthoringContract, WidgetBindingAdapter, WidgetBuildContext,
-    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability,
-    WidgetLayoutDescriptor, author_validation_builder_allocation, validate_layout_document,
+    PropertyKind, SlotFieldDescriptor, SlotFieldType, SlotParentKind, UiBinding, UiValue,
+    ValidatedLayoutNode, ValidatedSlot, WidgetAuthoringContract, WidgetBindingAdapter,
+    WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
+    WidgetLayoutCapability, WidgetLayoutDescriptor, WidgetPropertyMeta,
+    author_validation_builder_allocation, validate_layout_document,
 };
 pub use eui_declarative::{
     AuthoringFieldSources, DeclarativeError, ResolvedStyle, SourceElementKey,

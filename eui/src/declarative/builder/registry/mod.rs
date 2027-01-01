@@ -3,6 +3,7 @@ use super::*;
 mod api;
 mod builtin_registrations;
 mod layout_descriptors;
+mod property_meta_decls;
 
 #[cfg(test)]
 mod allocation_usage_tests {
@@ -30,6 +31,215 @@ mod allocation_usage_tests {
             "descriptor flag cannot turn Custom into a native factory"
         );
         assert!(registry.registration_allocation_usage().is_none());
+    }
+}
+
+#[cfg(test)]
+mod property_meta_tests {
+    use super::*;
+
+    fn register(descriptor: WidgetDescriptor) -> Result<WidgetFactoryRegistry, DeclarativeError> {
+        let mut registry = WidgetFactoryRegistry::new();
+        registry.register_descriptor(descriptor, |_, _| Ok(Box::new(crate::Label::new("x"))))?;
+        Ok(registry)
+    }
+
+    #[test]
+    fn derive_classifies_known_names_and_bounds() {
+        for name in ["color", "border-color", "background", "hover-background"] {
+            assert_eq!(
+                WidgetPropertyMeta::derive(name).kind,
+                PropertyKind::Color,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            WidgetPropertyMeta::derive("color-gradient").kind,
+            PropertyKind::Gradient
+        );
+        assert_eq!(
+            WidgetPropertyMeta::derive("stroke-gradient").kind,
+            PropertyKind::Gradient
+        );
+        assert_eq!(
+            WidgetPropertyMeta::derive("stroke-colors").kind,
+            PropertyKind::ColorList
+        );
+        for name in ["enabled", "checked", "show-info", "show-value", "animate"] {
+            assert_eq!(
+                WidgetPropertyMeta::derive(name).kind,
+                PropertyKind::Boolean,
+                "{name}"
+            );
+        }
+        let font_size = WidgetPropertyMeta::derive("font-size");
+        assert_eq!(font_size.kind, PropertyKind::Number);
+        assert_eq!(
+            (font_size.min, font_size.max, font_size.step, font_size.unit),
+            (Some(6.0), Some(256.0), Some(1.0), Some("px"))
+        );
+        let opacity = WidgetPropertyMeta::derive("opacity");
+        assert_eq!(opacity.kind, PropertyKind::Number);
+        assert_eq!(
+            (opacity.min, opacity.max, opacity.step),
+            (Some(0.0), Some(1.0), Some(0.01))
+        );
+        for name in [
+            "padding",
+            "margin",
+            "border-width",
+            "corner-radius",
+            "width",
+            "height",
+            "gap",
+            "item-gap",
+            "content-padding",
+        ] {
+            let meta = WidgetPropertyMeta::derive(name);
+            assert_eq!(meta.kind, PropertyKind::Length, "{name}");
+            assert_eq!((meta.min, meta.unit), (Some(0.0), Some("px")), "{name}");
+        }
+        assert_eq!(
+            WidgetPropertyMeta::derive("icon-ref").kind,
+            PropertyKind::IconRef
+        );
+        assert_eq!(
+            WidgetPropertyMeta::derive("line-height").kind,
+            PropertyKind::Text
+        );
+        assert_eq!(WidgetPropertyMeta::derive("size").kind, PropertyKind::Text);
+        let unknown = WidgetPropertyMeta::derive("frobnicate");
+        assert_eq!(unknown.kind, PropertyKind::Text);
+        assert_eq!(unknown.name, "frobnicate");
+        assert!(unknown.resettable);
+    }
+
+    #[test]
+    fn meta_for_prefers_registered_override_over_derivation() {
+        let mut descriptor = WidgetDescriptor::custom("MetaCard");
+        descriptor.properties = vec!["mode".into(), "background".into()];
+        let mut mode = WidgetPropertyMeta::new("mode", PropertyKind::Enum);
+        mode.choices = &[("a", "甲"), ("b", "乙")];
+        mode.default = Some("b");
+        mode.label = Some("模式");
+        descriptor.property_meta = vec![mode];
+        let registry = register(descriptor).unwrap();
+        let descriptor = registry.descriptor_ref("MetaCard").unwrap();
+        let meta = descriptor.meta_for("mode");
+        assert_eq!(meta.kind, PropertyKind::Enum);
+        assert_eq!(meta.default, Some("b"));
+        assert_eq!(meta.label, Some("模式"));
+        assert_eq!(descriptor.meta_for("background").kind, PropertyKind::Color);
+    }
+
+    #[test]
+    fn registration_rejects_invalid_property_meta() {
+        let base = |meta: WidgetPropertyMeta<'static>| {
+            let mut descriptor = WidgetDescriptor::custom("MetaCard");
+            descriptor.properties = vec!["mode".into()];
+            descriptor.style_properties = vec!["tint".into()];
+            descriptor.property_meta = vec![meta];
+            descriptor
+        };
+        // 未登记的属性名。
+        assert!(register(base(WidgetPropertyMeta::new("nope", PropertyKind::Text))).is_err());
+        // Enum 无 choices。
+        assert!(register(base(WidgetPropertyMeta::new("mode", PropertyKind::Enum))).is_err());
+        // min > max。
+        let mut inverted = WidgetPropertyMeta::new("mode", PropertyKind::Number);
+        inverted.min = Some(2.0);
+        inverted.max = Some(1.0);
+        assert!(register(base(inverted)).is_err());
+        // 非有限边界与非正 step。
+        let mut nan = WidgetPropertyMeta::new("mode", PropertyKind::Number);
+        nan.max = Some(f64::NAN);
+        assert!(register(base(nan)).is_err());
+        let mut zero_step = WidgetPropertyMeta::new("mode", PropertyKind::Number);
+        zero_step.step = Some(0.0);
+        assert!(register(base(zero_step)).is_err());
+        // 重复条目。
+        let mut duplicate = base(WidgetPropertyMeta::new("mode", PropertyKind::Text));
+        duplicate
+            .property_meta
+            .push(WidgetPropertyMeta::new("mode", PropertyKind::Boolean));
+        assert!(register(duplicate).is_err());
+        // Enum 默认值不在 choices 中。
+        let mut bad_default = WidgetPropertyMeta::new("mode", PropertyKind::Enum);
+        bad_default.choices = &[("a", "甲")];
+        bad_default.default = Some("b");
+        assert!(register(base(bad_default)).is_err());
+        // 合法条目（含样式属性）通过，且克隆分配计入 meta 缓冲。
+        let mut valid = base(WidgetPropertyMeta::new("tint", PropertyKind::Color));
+        let without_meta = register({
+            let mut descriptor = valid.clone();
+            descriptor.property_meta.clear();
+            descriptor
+        })
+        .unwrap();
+        valid.property_meta.push({
+            let mut mode = WidgetPropertyMeta::new("mode", PropertyKind::Enum);
+            mode.choices = &[("a", "甲"), ("b", "乙")];
+            mode.default = Some("a");
+            mode
+        });
+        let with_meta = register(valid).unwrap();
+        assert!(
+            with_meta.descriptor_clone_allocation("MetaCard").unwrap()
+                > without_meta
+                    .descriptor_clone_allocation("MetaCard")
+                    .unwrap()
+        );
+        if let (Some(with), Some(without)) = (
+            with_meta.registration_allocation_usage(),
+            without_meta.registration_allocation_usage(),
+        ) {
+            assert!(with.1 > without.1);
+        }
+    }
+
+    #[test]
+    fn builtin_declarations_cover_main_widgets() {
+        let registry = WidgetFactoryRegistry::new();
+        let meta = |tag: &str, name: &'static str| {
+            registry
+                .descriptor_ref(tag)
+                .unwrap_or_else(|| panic!("{tag} registered"))
+                .meta_for(name)
+        };
+        // 枚举/默认/字面/边界来自声明，不再靠发现层猜测表。
+        assert_eq!(meta("ProgressBar", "type").kind, PropertyKind::Enum);
+        assert_eq!(meta("ProgressBar", "type").default, Some("line"));
+        assert_eq!(meta("ProgressBar", "show-info").default, Some("true"));
+        assert_eq!(meta("Switch", "size").default, Some("medium"));
+        assert!(meta("Switch", "checked-text").literal_text);
+        assert_eq!(meta("Switch", "disabled-opacity").max, Some(1.0));
+        assert_eq!(meta("Button", "type").default, Some("secondary"));
+        assert_eq!(meta("Button", "enabled").default, Some("true"));
+        assert_eq!(meta("Visibility", "state").default, Some("visible"));
+        assert_eq!(meta("Label", "font-weight").kind, PropertyKind::Enum);
+        assert_eq!(meta("Label", "text-align").default, Some("left"));
+        // 通用条目只落到注册了该属性的控件：Label 无 type 声明。
+        assert!(
+            registry
+                .descriptor_ref("Label")
+                .unwrap()
+                .property_meta
+                .iter()
+                .all(|item| item.name != "type")
+        );
+        // 容器有 render-surface 声明，叶子没有。
+        assert_eq!(
+            meta("Frame", WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE).default,
+            Some("direct")
+        );
+        assert!(
+            registry
+                .descriptor_ref("Label")
+                .unwrap()
+                .property_meta
+                .iter()
+                .all(|item| item.name != WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE)
+        );
     }
 }
 
@@ -214,14 +424,215 @@ pub trait WidgetBuildContext {
     fn build_widget(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError>;
 }
 
+/// 作者属性的值类别，供属性编辑器选择控件、校验器与发现接口共用同一分类。
+/// 与旧 `literal_type` 字符串对应：`Number`/`Integer`/`Length` 等细分类在旧
+/// 发现接口中仍折叠为 `Text`，新消费方应直接读本枚举。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PropertyKind {
+    Text,
+    Boolean,
+    Enum,
+    Color,
+    Number,
+    Integer,
+    Length,
+    IconRef,
+    ColorList,
+    Gradient,
+    IntegerList,
+}
+
+/// 单个作者属性的稀疏结构化元数据：只登记与默认推导不同或需要补充说明的
+/// 属性，其余属性由 [`WidgetDescriptor::meta_for`] 按名称推导。
+///
+/// 存储在描述符中的条目为 `WidgetPropertyMeta<'static>`（全部字段借用静态
+/// 字符串，克隆描述符只复制 `Vec` 缓冲）；`meta_for` 返回的推导结果借用
+/// 查询名，故带生命周期参数。含 `f64` 边界，因此只有 `PartialEq` 没有 `Eq`。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WidgetPropertyMeta<'a> {
+    pub name: &'a str,
+    pub kind: PropertyKind,
+    pub label: Option<&'a str>,
+    pub category: Option<&'a str>,
+    pub tooltip: Option<&'a str>,
+    pub default: Option<&'a str>,
+    /// `(值, 显示标签)` 对；`Enum` 必须非空。
+    pub choices: &'a [(&'a str, &'a str)],
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub unit: Option<&'a str>,
+    /// `None` 表示沿用消费方的默认规则（如样式属性允许主题令牌）。
+    pub token_allowed: Option<bool>,
+    /// 值按字面文本保存，不做令牌/表达式解释。
+    pub literal_text: bool,
+    pub resettable: bool,
+}
+
+impl<'a> WidgetPropertyMeta<'a> {
+    /// 以推导无关的缺省值创建覆盖条目，调用方按需改写字段。
+    pub const fn new(name: &'a str, kind: PropertyKind) -> Self {
+        Self {
+            name,
+            kind,
+            label: None,
+            category: None,
+            tooltip: None,
+            default: None,
+            choices: &[],
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            token_allowed: None,
+            literal_text: false,
+            resettable: true,
+        }
+    }
+
+    /// 按属性名推导默认元数据：颜色名（含 `color` 子串与已知背景类，梯度/
+    /// 颜色列表三键单独分类）、已知布尔名、`font-size`/`opacity` 数值边界、
+    /// 长度类名称，其余为文本。覆盖条目优先于本推导，见 `meta_for`。
+    pub fn derive(name: &'a str) -> Self {
+        let mut meta = Self::new(name, PropertyKind::Text);
+        match name {
+            "color-gradient" | "stroke-gradient" => meta.kind = PropertyKind::Gradient,
+            "stroke-colors" => meta.kind = PropertyKind::ColorList,
+            "icon-ref" | "prefix-icon" | "suffix-icon" | "checked-icon" | "unchecked-icon" => {
+                meta.kind = PropertyKind::IconRef;
+            }
+            _ if is_boolean_property_name(name) => meta.kind = PropertyKind::Boolean,
+            _ if name == "font-size" || name.ends_with("-font-size") => {
+                meta.kind = PropertyKind::Number;
+                meta.min = Some(6.0);
+                meta.max = Some(256.0);
+                meta.step = Some(1.0);
+                meta.unit = Some("px");
+            }
+            _ if name == "opacity" || name.ends_with("-opacity") => {
+                meta.kind = PropertyKind::Number;
+                meta.min = Some(0.0);
+                meta.max = Some(1.0);
+                meta.step = Some(0.01);
+            }
+            _ if is_color_property_name(name) => meta.kind = PropertyKind::Color,
+            _ if is_length_property_name(name) => {
+                meta.kind = PropertyKind::Length;
+                meta.min = Some(0.0);
+                meta.unit = Some("px");
+            }
+            _ => {}
+        }
+        meta
+    }
+}
+
+/// 已知布尔属性名；原编辑器侧的标签相关三键（ProgressBar 的
+/// `show-info`/`show-value`/`animate`）在此统一为全局布尔名。
+fn is_boolean_property_name(name: &str) -> bool {
+    matches!(
+        name,
+        "enabled"
+            | "disabled"
+            | "password"
+            | "read-only"
+            | "submit-on-blur"
+            | "multiline"
+            | "allow-clear"
+            | "show-count"
+            | "password-reveal"
+            | "password-visible"
+            | "checked"
+            | "loading"
+            | "autoplay"
+            | "loop"
+            | "use-12-hours"
+            | "show-now"
+            | "need-confirm"
+            | "open"
+            | "input-read-only"
+            | "change-on-scroll"
+            | "hide-disabled-options"
+            | "shadow-show-behind"
+            | "glass-enabled"
+            | "show-info"
+            | "show-value"
+            | "animate"
+    )
+}
+
+/// 颜色属性名：含 `color` 子串或已知背景/状态色类名。梯度与颜色列表三键
+/// 已在 `derive` 中先行分类，不会落到这里。
+fn is_color_property_name(name: &str) -> bool {
+    name.contains("color")
+        || matches!(
+            name,
+            "background"
+                | "hover-background"
+                | "focus-background"
+                | "pressed-background"
+                | "background-hover"
+                | "background-focus"
+                | "background-disabled"
+                | "background-read-only"
+                | "background-filled"
+                | "background-filled-hover"
+                | "focus-ring-error"
+                | "focus-ring-warning"
+                | "border-disabled"
+                | "text-disabled"
+                | "text-read-only"
+        )
+}
+
+/// 长度类属性名：精确集合加常见长度后缀。`line-height` 可能是无单位倍数，
+/// 不按 `-height` 后缀归类；裸 `size` 多为枚举档位，也不归类。
+fn is_length_property_name(name: &str) -> bool {
+    if name == "line-height" {
+        return false;
+    }
+    matches!(
+        name,
+        "padding"
+            | "margin"
+            | "border-width"
+            | "corner-radius"
+            | "width"
+            | "height"
+            | "gap"
+            | "spacing"
+            | "row-spacing"
+            | "column-spacing"
+            | "shadow-blur"
+            | "inner-shadow-blur"
+            | "layer-blur-radius"
+            | "layer-blur-start"
+            | "layer-blur-end"
+            | "backdrop-blur-radius"
+            | "backdrop-blur-start"
+            | "backdrop-blur-end"
+            | "indent"
+            | "inline-indent"
+            | "focus-ring-offset"
+            | "inner-shadow-offset"
+    ) || [
+        "-padding", "-margin", "-width", "-height", "-radius", "-gap", "-spacing",
+    ]
+    .iter()
+    .any(|suffix| name.ends_with(suffix))
+}
+
 /// 编辑器、校验器与文档工具查询的统一声明式控件合同。
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// 含 `f64` 边界的 `property_meta` 使本类型只有 `PartialEq` 没有 `Eq`。
+#[derive(Clone, Debug, PartialEq)]
 pub struct WidgetDescriptor {
     pub tag: String,
     pub default_binding: Option<BindingProperty>,
     pub binding_properties: Vec<BindingProperty>,
     pub properties: Vec<String>,
     pub style_properties: Vec<String>,
+    /// 稀疏的属性元数据覆盖条目；未登记的属性由 `meta_for` 按名推导。
+    pub property_meta: Vec<WidgetPropertyMeta<'static>>,
     pub actions: Vec<UiActionKind>,
     pub child_policy: WidgetChildPolicy,
     pub builtin: bool,
@@ -238,6 +649,7 @@ impl WidgetDescriptor {
             binding_properties: Vec::new(),
             properties: Vec::new(),
             style_properties: Vec::new(),
+            property_meta: Vec::new(),
             actions: Vec::new(),
             child_policy: WidgetChildPolicy::None,
             builtin: false,
@@ -252,6 +664,90 @@ impl WidgetDescriptor {
                 .properties
                 .iter()
                 .any(|field| field == Self::RENDER_SURFACE_ATTRIBUTE)
+    }
+
+    /// 查询属性元数据：登记的覆盖条目优先，未登记时按名称推导默认值。
+    /// 不校验该属性是否属于本控件，成员关系由注册校验与发现接口负责。
+    pub fn meta_for<'a>(&self, name: &'a str) -> WidgetPropertyMeta<'a> {
+        self.property_meta
+            .iter()
+            .find(|meta| meta.name == name)
+            .copied()
+            .unwrap_or_else(|| WidgetPropertyMeta::derive(name))
+    }
+
+    /// 校验稀疏元数据条目：名称非空、不重复且属于
+    /// `properties ∪ style_properties ∪ extra_style_names`（内置控件的真实
+    /// 样式字段由 `styles::supported_fields` 给出，描述符里的
+    /// `style_properties` 只是影子列表，调用方须把前者传入避免误报；
+    /// 支持渲染面隔离的控件另允许 `render-surface`），`Enum` 必须有
+    /// choices 且默认值在其中，数值边界有限、`min <= max`、`step > 0`。
+    pub(super) fn validate_property_meta(&self, extra_style_names: &[&str]) -> Result<(), String> {
+        for (index, meta) in self.property_meta.iter().enumerate() {
+            if meta.name.trim().is_empty() {
+                return Err("property_meta name must not be empty".into());
+            }
+            if self.property_meta[..index]
+                .iter()
+                .any(|earlier| earlier.name == meta.name)
+            {
+                return Err(format!("duplicate property_meta for {}", meta.name));
+            }
+            let known = self.properties.iter().any(|field| field == meta.name)
+                || self.style_properties.iter().any(|field| field == meta.name)
+                || extra_style_names.contains(&meta.name)
+                || (meta.name == Self::RENDER_SURFACE_ATTRIBUTE && self.supports_render_surface());
+            if !known {
+                return Err(format!(
+                    "property_meta {} is not a registered property or style property",
+                    meta.name
+                ));
+            }
+            if meta.kind == PropertyKind::Enum && meta.choices.is_empty() {
+                return Err(format!(
+                    "property_meta {} is Enum without choices",
+                    meta.name
+                ));
+            }
+            for (choice_index, (value, _)) in meta.choices.iter().enumerate() {
+                if value.is_empty()
+                    || meta.choices[..choice_index]
+                        .iter()
+                        .any(|(earlier, _)| earlier == value)
+                {
+                    return Err(format!(
+                        "property_meta {} has an empty or duplicate choice",
+                        meta.name
+                    ));
+                }
+            }
+            if meta.kind == PropertyKind::Enum
+                && let Some(default) = meta.default
+                && !meta.choices.iter().any(|(value, _)| *value == default)
+            {
+                return Err(format!(
+                    "property_meta {} default {default} is not one of its choices",
+                    meta.name
+                ));
+            }
+            for (bound, value) in [("min", meta.min), ("max", meta.max), ("step", meta.step)] {
+                if value.is_some_and(|value| !value.is_finite()) {
+                    return Err(format!(
+                        "property_meta {} {bound} must be finite",
+                        meta.name
+                    ));
+                }
+            }
+            if let (Some(min), Some(max)) = (meta.min, meta.max)
+                && min > max
+            {
+                return Err(format!("property_meta {} min exceeds max", meta.name));
+            }
+            if meta.step.is_some_and(|step| step <= 0.0) {
+                return Err(format!("property_meta {} step must be positive", meta.name));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn render_surface_policy(

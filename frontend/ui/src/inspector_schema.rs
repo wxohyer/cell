@@ -28,6 +28,8 @@ pub enum UiInspectorEditorKind {
     AnchorPreset,
     Unit,
     Toggle,
+    Vector4,
+    IconRef,
     Heading,
     ReadOnly,
 }
@@ -52,8 +54,10 @@ pub struct UiInspectorAttribute {
     pub literal_text: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 /// 单个属性行的只读展示描述；字段键由前端映射到现有领域编辑入口。
+/// 数值边界来自描述符元数据（`meta_for`），供滑杆/数值行取 bounds，
+/// 不再按字段名查表。含 `f64`，故只有 `PartialEq`。
 pub struct UiInspectorFieldSpec {
     pub choices: Vec<(String, String)>,
     pub key: String,
@@ -62,6 +66,13 @@ pub struct UiInspectorFieldSpec {
     pub editor: UiInspectorEditorKind,
     pub attribute: Option<UiInspectorAttribute>,
     pub mixed: bool,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub unit: Option<String>,
+    pub tooltip: Option<String>,
+    /// 非 attribute 字段的重置目标值；attribute 字段重置是删覆盖，不用此值。
+    pub default_value: Option<String>,
 }
 
 fn field(
@@ -78,6 +89,12 @@ fn field(
         editor,
         attribute: None,
         mixed: false,
+        min: None,
+        max: None,
+        step: None,
+        unit: None,
+        tooltip: None,
+        default_value: None,
     }
 }
 
@@ -316,7 +333,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 String::new()
             }
         };
-        Some(match key {
+        let mut row = match key {
             "widget.name" => field(key, "名称", text(&node.name), Editor::Text),
             "widget.text" if node.tag == "MathFormula" => {
                 field(key, "公式源码", text(&node.text), Editor::Formula)
@@ -332,12 +349,49 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 },
                 Editor::Boolean,
             ),
-            "widget.parent" => field(
-                key,
-                "父容器",
-                text(&self.document.nodes.get(&(self.parent)(node.id)?)?.name),
-                Editor::Text,
-            ),
+            "widget.parent" => {
+                // 节点引用选择器：列出可接收子节点的容器（排除自身与后代，
+                // 避免成环），值仍是唯一名称，与 reparent 提交语义一致。
+                let mut excluded = std::collections::BTreeSet::from([node.id]);
+                let mut stack = vec![node.id];
+                while let Some(id) = stack.pop() {
+                    if let Some(current) = self.document.nodes.get(&id) {
+                        for link in &current.children {
+                            if excluded.insert(link.child) {
+                                stack.push(link.child);
+                            }
+                        }
+                    }
+                }
+                let mut row = field(
+                    key,
+                    "父容器",
+                    text(&self.document.nodes.get(&(self.parent)(node.id)?)?.name),
+                    Editor::Choice,
+                );
+                row.choices = self
+                    .document
+                    .nodes
+                    .values()
+                    .filter(|candidate| {
+                        !excluded.contains(&candidate.id)
+                            && self
+                                .registry
+                                .descriptor_ref(&candidate.tag)
+                                .is_some_and(|descriptor| {
+                                    descriptor.child_policy
+                                        != eui::WidgetChildPolicy::None
+                                })
+                    })
+                    .map(|candidate| {
+                        (
+                            candidate.name.clone(),
+                            format!("{}（{}）", candidate.name, candidate.tag),
+                        )
+                    })
+                    .collect();
+                row
+            }
             "widget.reparent_rule" if (self.parent)(node.id).is_some() => {
                 field(key, "移入规则", "唯一名称 · 重置布局", Editor::ReadOnly)
             }
@@ -362,7 +416,15 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 Editor::Number,
             ),
             _ => return None,
-        })
+        };
+        row.default_value = match key {
+            "widget.visible" => Some("true".into()),
+            "widget.text" => Some(String::new()),
+            "container.cell_size" => Some("Auto".into()),
+            "container.columns" => Some("1".into()),
+            _ => None,
+        };
+        Some(row)
     }
 
     fn alignment_axis(&self, key: &str) -> eui_components::AlignmentAxis {
@@ -432,6 +494,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             },
         );
         row.mixed = mixed;
+        row.default_value = Some(spec.default_value);
         Some(row)
     }
 }
@@ -826,24 +889,45 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             };
             values.push((value, source, own.is_some()));
         }
+        // 编辑器种类由描述符元数据 kind 决定，不再按字段名猜测：
+        // 布尔走开关、数值/长度走数值行（有界时滑杆）、颜色走取色器。
+        let editor = if spec.key == "padding"
+            || spec.key.ends_with("-padding")
+            || spec.key == "margin"
+            || spec.key.ends_with("-margin")
+        {
+            Editor::Vector4
+        } else if spec.kind == eui::PropertyKind::IconRef {
+            Editor::IconRef
+        } else if spec.key == "font-family" {
+            Editor::FontFamily
+        } else if spec.key == "text-align" && !spec.choices.is_empty() {
+            Editor::Segmented
+        } else {
+            match spec.kind {
+                eui::PropertyKind::Color => Editor::Color,
+                eui::PropertyKind::Boolean => Editor::Boolean,
+                eui::PropertyKind::Number
+                | eui::PropertyKind::Integer
+                | eui::PropertyKind::Length => Editor::Number,
+                eui::PropertyKind::Enum if !spec.choices.is_empty() => Editor::Choice,
+                _ if !spec.choices.is_empty() => Editor::Choice,
+                _ => Editor::Text,
+            }
+        };
         let mut row = field(
             format!("attribute.{}", spec.key),
-            attribute_label(selected_tag, &spec.key),
+            spec.label
+                .clone()
+                .unwrap_or_else(|| attribute_label(selected_tag, &spec.key).to_owned()),
             "",
-            if is_color_attribute(&spec.key) {
-                Editor::Color
-            } else if spec.key == "font-family" {
-                Editor::FontFamily
-            } else if spec.key == "font-size" {
-                Editor::Number
-            } else if spec.key == "text-align" && !spec.choices.is_empty() {
-                Editor::Segmented
-            } else if spec.choices.is_empty() {
-                Editor::Text
-            } else {
-                Editor::Choice
-            },
+            editor,
         );
+        row.min = spec.min;
+        row.max = spec.max;
+        row.step = spec.step;
+        row.unit = spec.unit.clone();
+        row.tooltip = spec.tooltip.clone();
         let mut source = Source::Default;
         if let Some(first) = values.first() {
             row.mixed = values.iter().any(|value| value.0 != first.0);
@@ -1193,10 +1277,7 @@ mod tests {
             .iter()
             .map(|(k, _)| k.as_str())
             .collect();
-        assert_eq!(
-            fw_choices,
-            ui_editor::property_discovery::property_choices("Label", "font-weight").unwrap()
-        );
+        assert_eq!(fw_choices, vec!["regular", "semibold"]);
 
         // Newly registered / previously omitted widget attributes are projected automatically
         for (tag, key) in [

@@ -161,14 +161,10 @@ pub(super) struct LayoutPreferences {
 
 impl CellEditor {
     fn workbench_layout_snapshot(&self) -> Option<WorkbenchLayoutState> {
-        self.declarative
-            .runtime()
-            .scene()
-            .with_widget(self.ids.workbench, |widget| {
-                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
-                (!workbench.is_resizing()).then(|| workbench.snapshot())
-            })
-            .flatten()
+        self.with_widget_as::<Workbench, _>(self.ids.workbench, |workbench| {
+            (!workbench.is_resizing()).then(|| workbench.snapshot())
+        })
+        .flatten()
     }
 
     pub(super) fn reset_workbench_layout(&mut self) {
@@ -332,16 +328,9 @@ impl CellEditor {
     fn apply_stored_workbench_layout(&mut self, layout: &WorkbenchLayoutState) {
         self.with_workbench_mut(|workbench| workbench.restore(layout));
         self.project_panel_collapsed = !layout.panel_visible;
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.project_browser,
-            |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<ProjectBrowser>()
-                    .unwrap()
-                    .set_maximized(layout.panel_maximized);
-            },
-        );
+        self.with_widget_as_mut::<ProjectBrowser, _>(self.ids.project_browser, |browser| {
+            browser.set_maximized(layout.panel_maximized);
+        });
     }
 
     fn show_layout_warning(&mut self, message: String) {

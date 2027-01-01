@@ -9,6 +9,7 @@ mod effect_alias_import;
 mod frame_pipeline;
 mod host_application;
 mod scene_and_inspector;
+mod shell_services;
 mod workbench_layout;
 
 mod appearance_card;

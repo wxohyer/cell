@@ -3,7 +3,10 @@ use cell_3d::{document::SceneComponentKind, parametric::*};
 use editor_ui_shared::color_editor::{linear_to_srgb, srgb_to_linear};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
-    UiSelectionKey, WidgetId, WidgetVisibility,
+    UiSelectionKey, WidgetId,
+};
+use eui_components::inspector::{
+    cancel_number_drafts, has_unconfirmed_number_draft, patch_widget, set_visible,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -279,18 +282,10 @@ impl ParametricControls {
     }
 
     pub fn cancel_author_drafts(&self, ui: &mut DeclarativeUi) {
-        for c in self.numbers.values() {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(c.id, |w| {
-                    let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
-                    input.cancel_edit();
-                    input.clear_error();
-                });
-            ui.runtime_mut()
-                .scene_mut()
-                .retire_widget_edit_session(c.id, true);
-        }
+        cancel_number_drafts(
+            ui.runtime_mut().scene_mut(),
+            self.numbers.values().map(|c| c.id),
+        );
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.color.0, |w| {
@@ -302,15 +297,7 @@ impl ParametricControls {
     }
 
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
-        self.numbers.values().any(|c| {
-            scene
-                .with_widget(c.id, |w| {
-                    w.as_any()
-                        .downcast_ref::<eui::InputNumber>()
-                        .is_some_and(eui::InputNumber::has_unconfirmed_edit)
-                })
-                .unwrap_or(false)
-        })
+        has_unconfirmed_number_draft(scene, self.numbers.values().map(|c| c.id))
     }
 
     pub fn point_selection(&mut self, action: &UiAction) -> Option<CurvePointId> {
@@ -696,18 +683,7 @@ impl ParametricControls {
 }
 
 fn show(ui: &mut DeclarativeUi, id: WidgetId, visible: bool) {
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(id, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui::Visibility>()
-                .unwrap()
-                .set_visibility(if visible {
-                    WidgetVisibility::Visible
-                } else {
-                    WidgetVisibility::Collapsed
-                })
-        });
+    set_visible(ui.runtime_mut().scene_mut(), id, visible);
 }
 
 fn sync_select(
@@ -717,13 +693,15 @@ fn sync_select(
     enabled: bool,
 ) {
     show(ui, pair.1, value.is_some());
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(pair.0, |w| {
-            let select = w.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-            select.set_enabled(enabled);
-            select.set_value(value);
-        });
+    patch_widget::<eui::Select>(
+        ui.runtime_mut().scene_mut(),
+        pair.0,
+        |widget| widget.value() != value || widget.is_enabled() != enabled,
+        |widget| {
+            widget.set_enabled(enabled);
+            widget.set_value(value);
+        },
+    );
 }
 
 pub fn is_parametric(kind: &SceneComponentKind) -> bool {

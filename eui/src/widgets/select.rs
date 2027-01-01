@@ -295,7 +295,7 @@ impl SelectStyle {
             popup_width: 0.0,
             popup_gap: 4.0,
             popup_padding: Vec2::new(4.0, 4.0),
-            popup_background: theme.palette.surface,
+            popup_background: theme.palette.elevated,
             popup_border: theme.palette.border,
             popup_corner_radii: CornerRadii::same(theme.metrics.overlay_corner_radius),
             popup_shadow: theme.shadow(crate::ShadowLevel::Popup),

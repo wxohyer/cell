@@ -1222,7 +1222,9 @@ impl CellEditor {
         changed |= self.sync_run_output();
         // A canvas drag can move the preview without emitting a Project command or EUI
         // action. Consume its field changes in this input frame, including hidden axes.
-        if self.inspector_host.ui.needs_field_sync(&self.author_views) {
+        if self.inspector_host.ui.needs_field_sync(&self.author_views)
+            || self.inspector_host.ui.needs_virtual_sync(&self.declarative)
+        {
             changed |= self
                 .inspector_host
                 .sync_ui(
@@ -1255,6 +1257,7 @@ impl CellEditor {
         self.sync_blueprint_palette();
         self.sync_basic_clipboard_offer();
         self.persist_workbench_layout(false);
+        self.persist_inspector_collapse_memory();
         self.application_run_ui.library_advance.end_frame();
         FrameOutput::with_overlay(mesh, overlay_mesh, mesh_changed)
     }

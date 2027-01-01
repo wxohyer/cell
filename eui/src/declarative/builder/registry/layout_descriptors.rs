@@ -274,33 +274,41 @@ pub(super) fn builtin_descriptor(
         "font-size",
         "font-family",
     ];
-    let property_names: Vec<String> =
-        properties.iter().map(|value| (*value).to_owned()).collect();
+    let property_names: Vec<String> = properties.iter().map(|value| (*value).to_owned()).collect();
     let style_names: Vec<String> = (if matches!(
-            tag,
-            "Label"
-                | "Button"
-                | "TextInput"
-                | "TimePicker"
-                | "Frame"
-                | "MathFormula"
-                | "Slider"
-                | "ColorPicker"
-                | "Splitter"
-                | "ProgressBar"
-                | "Descriptions"
-        ) {
-            styles::supported_fields(tag)
-        } else {
-            COMMON_STYLE
-        })
-        .iter()
-        .map(|value| (*value).to_owned())
-        .collect();
+        tag,
+        "Label"
+            | "Button"
+            | "TextInput"
+            | "TimePicker"
+            | "Frame"
+            | "MathFormula"
+            | "Slider"
+            | "ColorPicker"
+            | "Splitter"
+            | "ProgressBar"
+            | "Descriptions"
+    ) {
+        styles::supported_fields(tag)
+    } else {
+        COMMON_STYLE
+    })
+    .iter()
+    .map(|value| (*value).to_owned())
+    .collect();
+    // 声明保留过滤必须用真实样式字段集（supported_fields），描述符里的
+    // style_properties 只是影子列表；否则 Switch 等标签的样式声明会被
+    // 静默丢弃。无真实字段集时回退影子列表。
+    let supported = styles::supported_fields(tag);
+    let meta_style_names: Vec<String> = if supported.is_empty() {
+        style_names.clone()
+    } else {
+        supported.iter().map(|value| (*value).to_owned()).collect()
+    };
     let property_meta = super::property_meta_decls::builtin_property_meta(
         tag,
         &property_names,
-        &style_names,
+        &meta_style_names,
         child_policy,
     );
     WidgetDescriptor {

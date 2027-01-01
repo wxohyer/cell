@@ -3,11 +3,23 @@ use cell_3d::{
     camera_controller::{CameraControllerConfig, CameraControllerKind},
     document::SceneComponentKind,
 };
+use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue, WidgetId,
-    WidgetVisibility,
+};
+use eui_components::inspector::{
+    InspectorPanel, InspectorRow, cancel_number_drafts, has_unconfirmed_number_draft,
+    patch_widget, register_row_factory, set_checked, set_number, set_visible,
 };
 use std::collections::BTreeMap;
+
+thread_local! {
+    static NUMBER_ROW_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
+        "scene", "controller-number-row", 1,
+        include_str!("../ui/controller_number_row.eui.xml"),
+        crate::INSPECTOR_STYLES,
+    ).expect("valid controller number row template");
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ControllerField {
@@ -36,25 +48,25 @@ pub enum ControllerIntent {
     Enabled(bool),
     InertiaEnabled(bool),
 }
-const FIELDS: [(ControllerField, &str); 18] = [
-    (ControllerField::FocusDistance, "focus-distance"),
-    (ControllerField::MinDistance, "min-distance"),
-    (ControllerField::MaxDistance, "max-distance"),
-    (ControllerField::RotationSensitivity, "rotation-sensitivity"),
-    (ControllerField::PanMultiplier, "pan-multiplier"),
-    (ControllerField::ZoomMultiplier, "zoom-multiplier"),
-    (ControllerField::MinPitch, "min-pitch"),
-    (ControllerField::MaxPitch, "max-pitch"),
-    (ControllerField::InertiaDecay, "inertia-decay"),
-    (ControllerField::MinOrthoHeight, "min-ortho-height"),
-    (ControllerField::MaxOrthoHeight, "max-ortho-height"),
-    (ControllerField::MovementSpeed, "movement-speed"),
-    (ControllerField::BoostMultiplier, "boost-multiplier"),
-    (ControllerField::WorldUpX, "world-up-x"),
-    (ControllerField::WorldUpY, "world-up-y"),
-    (ControllerField::WorldUpZ, "world-up-z"),
-    (ControllerField::LookSensitivity, "look-sensitivity"),
-    (ControllerField::SmoothingSeconds, "smoothing-seconds"),
+const FIELDS: [(ControllerField, &str, &str, &str); 18] = [
+    (ControllerField::FocusDistance, "focus-distance", "焦点距离", "m"),
+    (ControllerField::MinDistance, "min-distance", "最小距离", "m"),
+    (ControllerField::MaxDistance, "max-distance", "最大距离", "m"),
+    (ControllerField::RotationSensitivity, "rotation-sensitivity", "旋转灵敏度", "°/px"),
+    (ControllerField::PanMultiplier, "pan-multiplier", "平移倍率", ""),
+    (ControllerField::ZoomMultiplier, "zoom-multiplier", "缩放倍率", ""),
+    (ControllerField::MinPitch, "min-pitch", "最小俯仰角", "°"),
+    (ControllerField::MaxPitch, "max-pitch", "最大俯仰角", "°"),
+    (ControllerField::InertiaDecay, "inertia-decay", "惯性衰减", "1/s"),
+    (ControllerField::MinOrthoHeight, "min-ortho-height", "最小正交高度", "m"),
+    (ControllerField::MaxOrthoHeight, "max-ortho-height", "最大正交高度", "m"),
+    (ControllerField::MovementSpeed, "movement-speed", "移动速度", "m/s"),
+    (ControllerField::BoostMultiplier, "boost-multiplier", "加速倍率", ""),
+    (ControllerField::WorldUpX, "world-up-x", "世界上方 X", ""),
+    (ControllerField::WorldUpY, "world-up-y", "世界上方 Y", ""),
+    (ControllerField::WorldUpZ, "world-up-z", "世界上方 Z", ""),
+    (ControllerField::LookSensitivity, "look-sensitivity", "观察灵敏度", "°/px"),
+    (ControllerField::SmoothingSeconds, "smoothing-seconds", "平滑时间", "s"),
 ];
 pub const fn name(kind: CameraControllerKind) -> &'static str {
     match kind {
@@ -166,26 +178,24 @@ pub fn apply_intent(kind: &mut SceneComponentKind, intent: ControllerIntent) -> 
     *kind = config.into_component();
     Ok(())
 }
-/// 相机控制器数值输入及其整行的挂载身份，供按类型显示和同步。
-struct NumberControl {
-    id: WidgetId,
-    row: WidgetId,
-}
 /// 保留控制器配置字段及可用性，生成参数/替换意图；完整候选由领域纯校验。
+/// 数值行经共享骨架 InspectorPanel 按类型挂载（Orbit 11 / Planar·Fly 9），
+/// 不再预建 18 行 Visibility。
 pub struct ControllerControls {
     root: WidgetId,
     enabled: WidgetId,
     inertia: WidgetId,
     inertia_row: WidgetId,
     replace: WidgetId,
-    numbers: BTreeMap<ControllerField, NumberControl>,
+    rows: InspectorPanel<ControllerField, TemplateInstance>,
+    numbers: BTreeMap<ControllerField, WidgetId>,
     kind: Option<CameraControllerKind>,
     editable: bool,
     can_replace: bool,
 }
 impl ControllerControls {
     pub fn owns_parameter_edit(&self, source: WidgetId) -> bool {
-        self.editable && self.numbers.values().any(|n| n.id == source)
+        self.editable && self.numbers.values().any(|id| *id == source)
     }
 
     pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
@@ -201,18 +211,8 @@ impl ControllerControls {
             inertia: id("scene-controller-inertia")?,
             inertia_row: id("scene-controller-inertia-row")?,
             replace: id("scene-controller-replace")?,
-            numbers: FIELDS
-                .into_iter()
-                .map(|(field, name)| {
-                    Ok((
-                        field,
-                        NumberControl {
-                            id: id(&format!("scene-controller-{name}"))?,
-                            row: id(&format!("scene-controller-{name}-row"))?,
-                        },
-                    ))
-                })
-                .collect::<Result<_, DeclarativeError>>()?,
+            rows: InspectorPanel::new(id("scene-controller-number-rows")?),
+            numbers: BTreeMap::new(),
             kind: None,
             editable: false,
             can_replace: false,
@@ -225,8 +225,8 @@ impl ControllerControls {
             "scene-controller-replace" => Some(self.replace),
             _ => FIELDS
                 .iter()
-                .find(|(_, key)| format!("scene-controller-{key}") == name)
-                .and_then(|(field, _)| self.numbers.get(field).map(|c| c.id)),
+                .find(|(_, key, _, _)| format!("scene-controller-{key}") == name)
+                .and_then(|(field, _, _, _)| self.numbers.get(field).copied()),
         }
     }
     pub fn action(
@@ -270,13 +270,20 @@ impl ControllerControls {
             return self
                 .numbers
                 .iter()
-                .find(|(_, control)| control.id == action.source)
+                .find(|(_, id)| **id == action.source)
                 .map(|(field, _)| {
                     ParameterIntent::Controller(ControllerIntent::Number(*field, value))
                 });
         }
         None
     }
+    pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        self.rows
+            .rows_mut()
+            .map(TemplateInstance::output_mut)
+            .collect()
+    }
+
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -284,23 +291,69 @@ impl ControllerControls {
         editable: bool,
         preserve_numbers: bool,
         can_replace: bool,
-    ) {
+    ) -> Result<(), DeclarativeError> {
         self.editable = editable;
         self.can_replace = can_replace;
         let config = CameraControllerConfig::from_component(kind);
         self.kind = config.as_ref().map(CameraControllerConfig::kind);
-        show(ui, self.root, config.is_some());
+        set_visible(ui.runtime_mut().scene_mut(), self.root, config.is_some());
+        let desired: Vec<ControllerField> = config
+            .as_ref()
+            .map(|config| {
+                FIELDS
+                    .iter()
+                    .map(|(field, _, _, _)| *field)
+                    .filter(|field| field_value(config, *field).is_some())
+                    .collect()
+            })
+            .unwrap_or_default();
+        // 卸载前退休消失字段的草稿/编辑会话，避免 reconcile 直接丢弃。
+        let retired: Vec<WidgetId> = self
+            .numbers
+            .iter()
+            .filter(|(field, _)| !desired.contains(field))
+            .map(|(_, id)| *id)
+            .collect();
+        if !retired.is_empty() {
+            cancel_number_drafts(ui.runtime_mut().scene_mut(), retired);
+        }
+        let theme = ui.theme();
+        self.rows.reconcile(ui.runtime_mut().scene_mut(), &desired, |_| {
+            let mut factories = eui::WidgetFactoryRegistry::new();
+            register_row_factory(&mut factories)?;
+            let mut template =
+                NUMBER_ROW_TEMPLATE.with(|parsed| parsed.instantiate(&factories, &theme))?;
+            Ok(InspectorRow::new(
+                template.take_root(),
+                Vec::new(),
+                template,
+            ))
+        })?;
+        self.numbers = desired
+            .iter()
+            .filter_map(|field| {
+                self.rows
+                    .row(field)
+                    .and_then(|row| row.id("scene-controller-value"))
+                    .map(|id| (*field, id))
+            })
+            .collect();
         let Some(config) = config else {
-            return;
+            return Ok(());
         };
-        set_checked(ui, self.enabled, config.enabled(), editable);
-        show(
-            ui,
+        set_checked(
+            ui.runtime_mut().scene_mut(),
+            self.enabled,
+            config.enabled(),
+            editable,
+        );
+        set_visible(
+            ui.runtime_mut().scene_mut(),
             self.inertia_row,
             matches!(config, CameraControllerConfig::Orbit(_)),
         );
         if let CameraControllerConfig::Orbit(v) = &config {
-            set_checked(ui, self.inertia, v.inertia_enabled, editable);
+            set_checked(ui.runtime_mut().scene_mut(), self.inertia, v.inertia_enabled, editable);
         }
         ui.runtime_mut()
             .scene_mut()
@@ -314,46 +367,46 @@ impl ControllerControls {
                     );
                 }
             });
-        for (field, control) in &self.numbers {
-            let value = field_value(&config, *field);
-            show(ui, control.row, value.is_some());
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(control.id, |widget| {
-                    let input = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::InputNumber>()
-                        .unwrap();
-                    input.set_enabled(editable && value.is_some());
-                    if !preserve_numbers
-                        && input.error().is_none()
-                        && let Some(value) = value
-                    {
-                        input.set_value(value);
-                    }
-                });
+        for (field, _, label, suffix) in FIELDS {
+            let Some(value) = field_value(&config, field) else {
+                continue;
+            };
+            let Some(row) = self.rows.row(&field) else {
+                continue;
+            };
+            let label_id = row.id("scene-controller-label");
+            let value_id = row.id("scene-controller-value");
+            if let Some(label_id) = label_id {
+                patch_widget::<eui::Label>(
+                    ui.runtime_mut().scene_mut(),
+                    label_id,
+                    |widget| widget.text() != label,
+                    |widget| widget.set_text(label),
+                );
+            }
+            if let Some(value_id) = value_id {
+                patch_widget::<eui::InputNumber>(
+                    ui.runtime_mut().scene_mut(),
+                    value_id,
+                    |input| input.suffix() != suffix,
+                    |input| input.set_suffix(suffix),
+                );
+                set_number(
+                    ui.runtime_mut().scene_mut(),
+                    value_id,
+                    Some(value),
+                    editable,
+                    preserve_numbers,
+                );
+            }
         }
+        Ok(())
     }
     pub fn cancel_author_drafts(&self, ui: &mut DeclarativeUi) {
-        for control in self.numbers.values() {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(control.id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::InputNumber>()
-                        .unwrap()
-                        .cancel_edit();
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::InputNumber>()
-                        .unwrap()
-                        .clear_error();
-                });
-            ui.runtime_mut()
-                .scene_mut()
-                .retire_widget_edit_session(control.id, true);
-        }
+        cancel_number_drafts(
+            ui.runtime_mut().scene_mut(),
+            self.numbers.values().copied(),
+        );
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.replace, |widget| {
@@ -365,41 +418,8 @@ impl ControllerControls {
             });
     }
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
-        self.numbers.values().any(|control| {
-            scene
-                .with_widget(control.id, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<eui::InputNumber>()
-                        .is_some_and(eui::InputNumber::has_unconfirmed_edit)
-                })
-                .unwrap_or(false)
-        })
+        has_unconfirmed_number_draft(scene, self.numbers.values().copied())
     }
-}
-fn show(ui: &mut DeclarativeUi, id: WidgetId, visible: bool) {
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(id, |widget| {
-            widget
-                .as_any_mut()
-                .downcast_mut::<eui::Visibility>()
-                .unwrap()
-                .set_visibility(if visible {
-                    WidgetVisibility::Visible
-                } else {
-                    WidgetVisibility::Collapsed
-                });
-        });
-}
-fn set_checked(ui: &mut DeclarativeUi, id: WidgetId, value: bool, enabled: bool) {
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(id, |widget| {
-            let checkbox = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
-            checkbox.set_checked(value);
-            checkbox.set_enabled(enabled);
-        });
 }
 fn field_value(config: &CameraControllerConfig, field: ControllerField) -> Option<f64> {
     match config {
@@ -464,17 +484,17 @@ mod tests {
             for kind in CameraControllerKind::ALL {
                 let config = kind.default_config();
                 let component = config.clone().into_component();
-                controls.sync(&mut ui, &component, true, false, true);
+                controls.sync(&mut ui, &component, true, false, true).unwrap();
                 ui.runtime_mut().update(viewport);
                 let mut collector = input::UiInputCollector::default();
-                for (field, control) in &controls.numbers {
+                for (field, control_id) in &controls.numbers {
                     let Some(expected) = field_value(&config, *field) else {
                         continue;
                     };
                     let bounds = ui
                         .runtime()
                         .scene()
-                        .with_widget(control.id, |widget| {
+                        .with_widget(*control_id, |widget| {
                             assert_eq!(
                                 widget
                                     .as_any()
@@ -496,7 +516,7 @@ mod tests {
                     let point = (bounds.min + bounds.max) * 0.5;
                     assert_eq!(
                         ui.runtime().scene().hit_test_widget(point),
-                        Some(control.id)
+                        Some(*control_id)
                     );
                     collector.pointer_moved(point);
                     collector.primary_pressed();
@@ -509,22 +529,22 @@ mod tests {
                         viewport,
                         &collector.next_frame_with_delta(Some(point), 0.),
                     );
-                    assert_eq!(ui.runtime().scene().focused_widget(), Some(control.id));
+                    assert_eq!(ui.runtime().scene().focused_widget(), Some(*control_id));
                 }
-                controls.sync(&mut ui, &component, false, false, false);
-                for (field, control) in &controls.numbers {
+                controls.sync(&mut ui, &component, false, false, false).unwrap();
+                for (field, control_id) in &controls.numbers {
                     if field_value(&config, *field).is_some() {
                         assert!(
                             !ui.runtime()
                                 .scene()
-                                .with_widget(control.id, |widget| widget
+                                .with_widget(*control_id, |widget| widget
                                     .as_any()
                                     .downcast_ref::<eui::InputNumber>()
                                     .unwrap()
                                     .is_enabled())
                                 .unwrap()
                         );
-                        let forged = UiAction::new(control.id, UiActionKind::ValueChanged)
+                        let forged = UiAction::new(*control_id, UiActionKind::ValueChanged)
                             .with_value(UiActionValue::Number(3.));
                         assert!(controls.action(&forged).is_none());
                     }

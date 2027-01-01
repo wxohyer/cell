@@ -74,6 +74,32 @@ impl InspectorHost {
 }
 
 impl super::CellEditor {
+    /// 折叠记忆变化时写入全局偏好（load-modify-save，不覆盖其他设置）。
+    pub(super) fn persist_inspector_collapse_memory(&mut self) {
+        let text = self.inspector_host.ui.collapse_memory_text();
+        if text == self.global_settings.preferences.inspector_collapse_memory {
+            return;
+        }
+        let result =
+            crate::global_preferences::GlobalPreferences::load().and_then(|mut preferences| {
+                preferences.inspector_collapse_memory = text.clone();
+                preferences.save()?;
+                Ok(preferences)
+            });
+        match result {
+            Ok(preferences) => {
+                self.global_settings.preferences.inspector_collapse_memory =
+                    preferences.inspector_collapse_memory;
+            }
+            Err(error) => {
+                // 失败只提示一次量级：保留内存态，下帧文本仍不同会重试；
+                // 为避免每帧刷状态栏，仅在状态栏为空时提示。
+                log::warn!("属性面板折叠偏好保存失败：{error}");
+                self.global_settings.preferences.inspector_collapse_memory = text;
+            }
+        }
+    }
+
     pub(super) fn blueprint_inspector_active(&self) -> bool {
         self.inspector_owner == InspectorOwner::Editor && self.author_surface_is_blueprint()
     }

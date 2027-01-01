@@ -58,7 +58,7 @@ pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [
             "text-color",
         ],
         "Modal" => &["mask-color", "padding"],
-        "Frame" => &[
+        "Frame" | "FrameContainer" => &[
             "padding",
             "outer-margin",
             "background",
@@ -814,7 +814,7 @@ pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [
             "selection-indicator-color",
         ],
         #[cfg(feature = "inspector")]
-        "Inspector" => &[
+        "Inspector" | "DetailsPanel" => &[
             "accent-color",
             "action-button-size",
             "background",

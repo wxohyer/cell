@@ -116,6 +116,7 @@ impl EuiApplication for CellEditor {
         } else {
             ready
         };
+        self.persist_inspector_collapse_memory();
         let ready = ready && self.flush_workbench_layout_on_close();
         if !ready {
             // A refused close is not a persistent pause. Original work continues,

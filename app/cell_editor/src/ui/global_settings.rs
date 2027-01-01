@@ -96,8 +96,7 @@ fn appearance_matches_query(query: &str) -> bool {
     query.split_whitespace().all(|part| contents.contains(part))
 }
 
-const MOTION_PRESET_SEARCH_TEXT: &str =
-    "外观 辅助功能 动效 手感 动效手感 动画 弹簧 跟随系统 利落工具 灵动弹簧 减弱动态 减弱动态效果 motion spring reduced tool expressive follow system macos accessibility";
+const MOTION_PRESET_SEARCH_TEXT: &str = "外观 辅助功能 动效 手感 动效手感 动画 弹簧 跟随系统 利落工具 灵动弹簧 减弱动态 减弱动态效果 motion spring reduced tool expressive follow system macos accessibility";
 
 fn motion_preset_matches_query(query: &str) -> bool {
     let contents = MOTION_PRESET_SEARCH_TEXT.to_lowercase();
@@ -767,7 +766,7 @@ fn mcp_client_config_json() -> String {
 
 #[derive(Default)]
 pub(super) struct GlobalSettingsState {
-    preferences: GlobalPreferences,
+    pub(super) preferences: GlobalPreferences,
     system_reduced_motion: bool,
     category: Category,
     modified_only: bool,
@@ -1180,6 +1179,9 @@ impl CellEditor {
     }
 
     pub(super) fn install_global_preferences(&mut self, preferences: GlobalPreferences) {
+        self.inspector_host
+            .ui
+            .restore_collapse_memory(&preferences.inspector_collapse_memory);
         let resolved = i18n::set_locale(&preferences.language);
         self.global_settings.preferences = preferences;
         self.global_settings.preferences.language = resolved;
@@ -2285,14 +2287,20 @@ mod tests {
         );
 
         // 跟随系统模式下，系统切换减弱动态效果时即时热切换主题预设并更新说明
-        assert_eq!(app.declarative.theme().motion.preset, eui::MotionPreset::Tool);
+        assert_eq!(
+            app.declarative.theme().motion.preset,
+            eui::MotionPreset::Tool
+        );
         assert!(app.sync_system_reduced_motion(true));
         assert_eq!(
             app.declarative.theme().motion.preset,
             eui::MotionPreset::Reduced
         );
         assert!(app.sync_system_reduced_motion(false));
-        assert_eq!(app.declarative.theme().motion.preset, eui::MotionPreset::Tool);
+        assert_eq!(
+            app.declarative.theme().motion.preset,
+            eui::MotionPreset::Tool
+        );
 
         // 显式选择「灵动弹簧」后立即热切换，且不受系统减弱动态开关覆盖
         let expressive_prefs = GlobalPreferences {

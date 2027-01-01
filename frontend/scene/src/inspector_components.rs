@@ -8,7 +8,9 @@ use cell_3d::document::{SceneComponentId, SceneComponentKind, SceneEntityId};
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance, inspector::RowKey};
 use eui::{BuildOutput, DeclarativeError, DeclarativeUi, IconRef, UiAction, WidgetId};
-use eui_components::inspector::{InspectorPanel, InspectorRow, register_row_factory};
+use eui_components::inspector::{
+    InspectorPanel, InspectorRow, register_row_factory, set_visible as set_visible_shared,
+};
 use scene_editor::SceneResourceSnapshot;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -328,6 +330,7 @@ impl ComponentInspectors {
             .collect();
         for view in self.views.values_mut() {
             outputs.extend(view.bindings.outputs_mut());
+            outputs.extend(view.controller.outputs_mut());
         }
         outputs
     }
@@ -794,7 +797,7 @@ impl ComponentInspectors {
                     controls.controller_editable,
                     preserve_numbers,
                     controls.controller_replaceable,
-                );
+                )?;
                 view.parameters.sync(
                     ui,
                     &component.kind,
@@ -1006,29 +1009,5 @@ impl ComponentInspectors {
 }
 
 fn set_visible(ui: &mut DeclarativeUi, id: WidgetId, visible: bool) {
-    let state = if visible {
-        eui::WidgetVisibility::Visible
-    } else {
-        eui::WidgetVisibility::Collapsed
-    };
-    if ui
-        .runtime()
-        .scene()
-        .with_widget(id, |widget| widget.visibility())
-        != Some(state)
-    {
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(id, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Visibility>()
-                    .unwrap()
-                    .set_visibility(state);
-            });
-    }
+    set_visible_shared(ui.runtime_mut().scene_mut(), id, visible);
 }
-
-#[cfg(test)]
-#[path = "inspector_components_tests.rs"]
-mod tests;

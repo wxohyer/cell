@@ -3,7 +3,11 @@ use cell_3d::{asset::AssetRef, audio::*, document::SceneComponentKind};
 use db::{AssetId, AssetRevisionId};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
-    UiSelectionKey, WidgetId, WidgetVisibility,
+    UiSelectionKey, WidgetId,
+};
+use eui_components::inspector::{
+    cancel_number_drafts, has_unconfirmed_number_draft, patch_widget, set_button_enabled,
+    set_checked, set_number, set_visible,
 };
 use std::collections::BTreeMap;
 
@@ -454,18 +458,13 @@ impl AudioControls {
                 AudioField::FadeIn => source.fade_in_seconds,
                 AudioField::FadeOut => source.fade_out_seconds,
             };
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(*id, |widget| {
-                    let input = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::InputNumber>()
-                        .unwrap();
-                    input.set_enabled(self.editable);
-                    if !preserve_numbers && input.error().is_none() {
-                        input.set_value(value);
-                    }
-                });
+            set_number(
+                ui.runtime_mut().scene_mut(),
+                *id,
+                Some(value),
+                self.editable,
+                preserve_numbers,
+            );
         }
         button(ui, self.preview, self.can_preview);
         button(ui, self.stop, preview_allowed);
@@ -489,21 +488,7 @@ impl AudioControls {
             });
     }
     pub fn cancel_author_drafts(&self, ui: &mut DeclarativeUi) {
-        for id in self.numbers.values() {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(*id, |widget| {
-                    let input = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::InputNumber>()
-                        .unwrap();
-                    input.cancel_edit();
-                    input.clear_error();
-                });
-            ui.runtime_mut()
-                .scene_mut()
-                .retire_widget_edit_session(*id, true);
-        }
+        cancel_number_drafts(ui.runtime_mut().scene_mut(), self.numbers.values().copied());
         for id in [
             self.clip,
             self.mode,
@@ -511,68 +496,36 @@ impl AudioControls {
             self.bus,
             self.overflow,
         ] {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Select>()
-                        .unwrap()
-                        .set_open(false);
-                });
+            patch_widget::<eui::Select>(
+                ui.runtime_mut().scene_mut(),
+                id,
+                |widget| widget.is_open(),
+                |widget| widget.set_open(false),
+            );
         }
     }
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
-        self.numbers.values().any(|id| {
-            scene
-                .with_widget(*id, |w| {
-                    w.as_any()
-                        .downcast_ref::<eui::InputNumber>()
-                        .is_some_and(eui::InputNumber::has_unconfirmed_edit)
-                })
-                .unwrap_or(false)
-        })
+        has_unconfirmed_number_draft(scene, self.numbers.values().copied())
     }
 }
+
 fn show(ui: &mut DeclarativeUi, id: WidgetId, visible: bool) {
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(id, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui::Visibility>()
-                .unwrap()
-                .set_visibility(if visible {
-                    WidgetVisibility::Visible
-                } else {
-                    WidgetVisibility::Collapsed
-                });
-        });
+    set_visible(ui.runtime_mut().scene_mut(), id, visible);
 }
 fn checked(ui: &mut DeclarativeUi, id: WidgetId, value: bool, enabled: bool) {
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(id, |w| {
-            let c = w.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
-            c.set_checked(value);
-            c.set_enabled(enabled);
-        });
+    set_checked(ui.runtime_mut().scene_mut(), id, value, enabled);
 }
 fn select(ui: &mut DeclarativeUi, id: WidgetId, value: Option<&str>, enabled: bool) {
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(id, |w| {
-            let s = w.as_any_mut().downcast_mut::<eui::Select>().unwrap();
-            s.set_value(value);
-            s.set_enabled(enabled);
-        });
+    patch_widget::<eui::Select>(
+        ui.runtime_mut().scene_mut(),
+        id,
+        |widget| widget.value() != value || widget.is_enabled() != enabled,
+        |widget| {
+            widget.set_value(value);
+            widget.set_enabled(enabled);
+        },
+    );
 }
 fn button(ui: &mut DeclarativeUi, id: WidgetId, enabled: bool) {
-    ui.runtime_mut()
-        .scene_mut()
-        .with_widget_mut_preserving_structure(id, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui::Button>()
-                .unwrap()
-                .set_enabled(enabled);
-        });
+    set_button_enabled(ui.runtime_mut().scene_mut(), id, enabled);
 }

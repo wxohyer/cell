@@ -4,7 +4,10 @@
 use cell_storage::{
     DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
 };
-use eui::{MotionPreset, SrgbColor, Theme, ThemeDefinition, ThemeDensity, ThemeMode, ThemePaletteDefinition};
+use eui::{
+    MotionPreset, SrgbColor, Theme, ThemeDefinition, ThemeDensity, ThemeMode,
+    ThemePaletteDefinition,
+};
 use serde::{Deserialize, Serialize};
 
 /// 编辑器界面外观主题选项。
@@ -263,6 +266,8 @@ pub(crate) struct GlobalPreferences {
     pub model_preview_ray_tracing: bool,
     pub mcp_enabled: bool,
     pub mcp_allow_write: bool,
+    /// UI 属性面板分组折叠记忆（CollapseMemory 文本编码，按控件类型）。
+    pub inspector_collapse_memory: String,
 }
 
 impl Default for GlobalPreferences {
@@ -283,6 +288,7 @@ impl Default for GlobalPreferences {
             model_preview_ray_tracing: true,
             mcp_enabled: true,
             mcp_allow_write: false,
+            inspector_collapse_memory: String::new(),
         }
     }
 }
@@ -436,6 +442,23 @@ mod tests {
         assert!(
             serde_json::from_str::<GlobalPreferences>(r#"{"render_quality":"invalid"}"#).is_err()
         );
+    }
+
+    #[test]
+    fn inspector_collapse_memory_round_trips_and_defaults_empty() {
+        let store = cell_storage::MemoryStorage::default();
+        assert!(
+            GlobalPreferences::read(&store)
+                .unwrap()
+                .inspector_collapse_memory
+                .is_empty()
+        );
+        let preferences = GlobalPreferences {
+            inspector_collapse_memory: "Button\tattributes\t0\nLabel\tslot\t1\n".into(),
+            ..GlobalPreferences::default()
+        };
+        preferences.write(&store).unwrap();
+        assert_eq!(GlobalPreferences::read(&store).unwrap(), preferences);
     }
 
     #[test]
@@ -719,7 +742,11 @@ mod tests {
         let ctx = OperationContext::default();
         // Legacy JSON missing `motion_preset`
         store
-            .write_atomic(&path, br#"{"appearance":"light","show_status_fps":true}"#, &ctx)
+            .write_atomic(
+                &path,
+                br#"{"appearance":"light","show_status_fps":true}"#,
+                &ctx,
+            )
             .unwrap();
         let loaded = GlobalPreferences::read(&store).unwrap();
         assert_eq!(loaded.motion_preset, MotionPreference::FollowSystem);

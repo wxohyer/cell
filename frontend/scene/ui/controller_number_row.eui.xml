@@ -1,0 +1,6 @@
+<VBox padding="0" spacing="0">
+  <InspectorRow slot-cross-align="stretch">
+    <Label id="scene-controller-label" class="inspector-label" text=""/>
+    <InputNumber id="scene-controller-value" class="inspector-number ce-scene-field-number" step="0.1" format="#.###" drag-to-adjust="true"/>
+  </InspectorRow>
+</VBox>

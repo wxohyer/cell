@@ -808,7 +808,7 @@ impl RuntimeUiHost {
                 let held = match button {
                     B::Primary => captured.0,
                     B::Secondary => captured.1,
-                    B::Middle => return None,
+                    B::Middle | B::Back | B::Forward => return None,
                 };
                 if !inside && (*pressed || !held) {
                     return None;
@@ -817,7 +817,7 @@ impl RuntimeUiHost {
                 match button {
                     B::Primary => state.0 = *pressed,
                     B::Secondary => state.1 = *pressed,
-                    B::Middle => return None,
+                    B::Middle | B::Back | B::Forward => return None,
                 }
                 if !state.0 && !state.1 {
                     self.canonical_region_capture.remove(&root);
@@ -926,7 +926,9 @@ pub(super) fn observer_events(raw: Option<&input::UiInputEvent>) -> Vec<UiEventK
             match button {
                 input::UiPointerButton::Primary => eui::PointerButton::Primary,
                 input::UiPointerButton::Secondary => eui::PointerButton::Secondary,
-                input::UiPointerButton::Middle => return events,
+                input::UiPointerButton::Middle
+                | input::UiPointerButton::Back
+                | input::UiPointerButton::Forward => return events,
             },
         )),
         _ => None,

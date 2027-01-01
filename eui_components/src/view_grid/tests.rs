@@ -1072,7 +1072,7 @@ use eui::{OverlayWidget, WidgetSurface};
         assert_eq!(grid.style().tabs.tab_min_width, 88.0);
         assert_eq!(
             grid.style().tabs.tab_corner_radii,
-            CornerRadii::new(8.0, 8.0, 0.0, 0.0)
+            CornerRadii::new(6.0, 6.0, 0.0, 0.0)
         );
         assert_eq!(
             grid.style().tabs.appearance,

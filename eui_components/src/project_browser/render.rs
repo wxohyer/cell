@@ -32,7 +32,7 @@ impl ProjectBrowser {
             } else {
                 None
             };
-            renderer.draw_rounded_rect(bounds, CornerRadii::same(4.0), fill, None);
+            renderer.draw_rounded_rect(bounds, CornerRadii::same(6.0), fill, None);
             let color = if self.toolbar_enabled(index) {
                 if active {
                     self.style.style.accent
@@ -90,7 +90,7 @@ impl ProjectBrowser {
         {
             renderer.draw_rounded_rect(
                 bounds,
-                CornerRadii::same(4.0),
+                CornerRadii::same(6.0),
                 None,
                 Some(StrokeStyle::new(self.style.style.accent, 1.0)),
             );
@@ -108,7 +108,7 @@ impl ProjectBrowser {
         };
         renderer.draw_rounded_rect(
             bounds,
-            CornerRadii::same(4.0),
+            CornerRadii::same(6.0),
             Some(self.style.style.elevated),
             Some(StrokeStyle::new(
                 if self.drag_has_target() {

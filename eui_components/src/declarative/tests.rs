@@ -536,7 +536,7 @@ fn workbench_css_patch_resolves_theme_tokens_without_freezing_other_roles() {
     assert_eq!(workbench.style().splitter_hover, light.palette.accent);
     assert_eq!(workbench.style().splitter_size, 3.0);
     assert_eq!(workbench.style().layout_control_width, 30.0);
-    assert_eq!(workbench.style().background, light.palette.canvas);
+    assert_eq!(workbench.style().background, light.palette.shell);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use eui::{CursorIcon, TabId, Theme};
+use eui::{CursorIcon, TabId, Theme, ThemePalette};
 use math::{Color32, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
@@ -201,17 +201,18 @@ impl WorkbenchStyle {
             splitter_size: 4.0,
             splitter_hit_extend: 2.0,
             splitter_collapse_threshold: 72.0,
-            splitter_style: WorkbenchSplitterStyle::Dots,
+            splitter_style: WorkbenchSplitterStyle::Line,
             region_border_width: 1.0,
-            region_corner_radius: 8.0,
-            background: theme.palette.canvas,
-            title_background: theme.palette.surface,
-            activity_background: theme.palette.surface,
+            region_corner_radius: 10.0,
+            background: theme.palette.shell,
+            title_background: theme.palette.shell,
+            activity_background: theme.palette.shell,
             side_bar_background: theme.palette.surface,
             editor_background: theme.palette.canvas,
             panel_background: theme.palette.surface,
-            status_background: theme.palette.surface,
-            border: theme.palette.border,
+            status_background: theme.palette.shell,
+            // 发丝线：边框向外壳底色回混，避免整圈描边发亮发脏。
+            border: ThemePalette::blend(theme.palette.border, theme.palette.shell, 0.35),
             splitter_hover: Color32::from_rgba_unmultiplied(
                 theme.palette.accent.r(),
                 theme.palette.accent.g(),

@@ -764,7 +764,7 @@ impl Widget for ProjectAssetView {
             let stroke = selected
                 .then_some(StrokeStyle::new(self.style.accent, 1.0))
                 .or_else(|| focused.then_some(StrokeStyle::new(self.style.border, 1.0)));
-            renderer.draw_rounded_rect(bounds, CornerRadii::same(4.0), fill, stroke);
+            renderer.draw_rounded_rect(bounds, CornerRadii::same(6.0), fill, stroke);
             match self.mode {
                 ProjectBrowserViewMode::List => {
                     if let Some(thumbnail) = self.thumbnail(item) {
@@ -817,7 +817,7 @@ impl Widget for ProjectAssetView {
                     let preview = self.preview_bounds(bounds);
                     renderer.draw_rounded_rect(
                         preview,
-                        CornerRadii::same(4.0),
+                        CornerRadii::same(6.0),
                         Some(if let Some(p) = self.dark_palette {
                             eui::ThemePalette::blend(
                                 p.surface,

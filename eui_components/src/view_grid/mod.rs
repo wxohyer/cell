@@ -48,7 +48,7 @@ impl WorkbenchViewGridStyle {
         tabs.container.background = Some(theme.palette.canvas);
         tabs.container.border_color = None;
         tabs.container.border_width = 0.0;
-        tabs.container.corner_radii = CornerRadii::same(8.0);
+        tabs.container.corner_radii = CornerRadii::same(6.0);
         tabs.appearance = eui::TabBarAppearance::ConnectedFolder;
         tabs.close_button_visibility = eui::TabCloseButtonVisibility::ActiveOrHover;
         tabs.outer_padding = Vec2::ZERO;
@@ -60,7 +60,7 @@ impl WorkbenchViewGridStyle {
         tabs.tab_min_width = 88.0;
         tabs.tab_bar_height = 34.0;
         tabs.tab_vertical_inset = 0.0;
-        tabs.tab_corner_radii = CornerRadii::new(8.0, 8.0, 0.0, 0.0);
+        tabs.tab_corner_radii = CornerRadii::new(6.0, 6.0, 0.0, 0.0);
         tabs.active_fillet_radius = 6.0;
         tabs.close_button_size = Vec2::new(18.0, 18.0);
         tabs.close_button_padding = 6.0;

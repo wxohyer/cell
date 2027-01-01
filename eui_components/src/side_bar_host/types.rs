@@ -247,7 +247,7 @@ pub(super) fn side_bar_tab_style(theme: &eui::Theme) -> TabStyle {
     style.tab_min_width = 0.0;
     style.tab_bar_height = 34.0;
     style.tab_vertical_inset = 0.0;
-    style.tab_corner_radii = CornerRadii::new(8.0, 8.0, 0.0, 0.0);
+    style.tab_corner_radii = CornerRadii::new(6.0, 6.0, 0.0, 0.0);
     style.active_fillet_radius = 6.0;
     style.bar_background = theme.palette.shell;
     style.bar_border_color = theme.palette.border;

@@ -1963,7 +1963,8 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         }
     }
 
-    // 默认 Dots 样式绘制三点手柄。
+    // 默认 Line 样式无常驻手柄；切到 Dots 时绘制三点手柄。
+    workbench.style.splitter_style = WorkbenchSplitterStyle::Dots;
     let handle_color = workbench.style().text;
     let expected_centers: Vec<_> = workbench
         .splitters
@@ -2147,10 +2148,10 @@ fn theme_managed_style_tracks_light_theme_without_dark_chrome_residue() {
     let mut workbench = workbench();
     workbench.apply_theme(&light);
 
-    assert_eq!(workbench.style().background, light.palette.canvas);
-    assert_eq!(workbench.style().title_background, light.palette.surface);
-    assert_eq!(workbench.style().activity_background, light.palette.surface);
-    assert_eq!(workbench.style().status_background, light.palette.surface);
+    assert_eq!(workbench.style().background, light.palette.shell);
+    assert_eq!(workbench.style().title_background, light.palette.shell);
+    assert_eq!(workbench.style().activity_background, light.palette.shell);
+    assert_eq!(workbench.style().status_background, light.palette.shell);
     assert_eq!(
         workbench.style().layout_control_hover_background,
         light.palette.elevated
@@ -2171,7 +2172,7 @@ fn style_patch_survives_theme_changes_while_unspecified_fields_inherit() {
 
     assert_eq!(workbench.style().title_background, custom_title);
     assert_eq!(workbench.style().splitter_size, 3.0);
-    assert_eq!(workbench.style().background, light.palette.canvas);
+    assert_eq!(workbench.style().background, light.palette.shell);
     assert_eq!(workbench.style().muted_text, light.palette.muted);
 }
 

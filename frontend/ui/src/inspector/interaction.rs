@@ -140,8 +140,10 @@ impl UiWidgetInspector {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
-        if !matches!(key.variant.as_str(), "text-v1" | "color-v1" | "number-v1" | "slider-v1")
-            || !self.current.contains(&key)
+        if !matches!(
+            key.variant.as_str(),
+            "text-v1" | "color-v1" | "number-v1" | "slider-v1"
+        ) || !self.current.contains(&key)
             || self.rows.row(&key).and_then(|row| row.id("ui-row-text")) != Some(source)
         {
             return false;
@@ -252,10 +254,11 @@ impl UiWidgetInspector {
 
     /// Enter 后焦点前进：向量行先走完四分量，其余按当前行序找下一可编辑行。
     fn focus_next_field(&mut self, ui: &mut DeclarativeUi, key: &Key, source: WidgetId) {
-        if key.variant == "vector-v1"
+        if matches!(key.variant.as_str(), "vector-v1" | "vector2-v1")
             && let Some(row) = self.rows.row(key)
         {
-            for index in 0..3 {
+            let components = if key.variant == "vector2-v1" { 2 } else { 4 };
+            for index in 0..components - 1 {
                 if row.id(&format!("ui-row-v{index}")) == Some(source)
                     && let Some(next) = row.id(&format!("ui-row-v{}", index + 1))
                 {
@@ -268,7 +271,10 @@ impl UiWidgetInspector {
             return;
         };
         for next_key in self.current[position + 1..].to_vec() {
-            if matches!(next_key.variant.as_str(), "label-v1" | "event-v1" | "toggle-v1") {
+            if matches!(
+                next_key.variant.as_str(),
+                "label-v1" | "event-v1" | "toggle-v1"
+            ) {
                 continue;
             }
             let Some(row) = self.rows.row(&next_key) else {
@@ -409,8 +415,7 @@ impl UiWidgetInspector {
                         .strip_prefix("bind:")
                         .and_then(|payload| payload.split_once(':'))
                         .filter(|(revision, _)| {
-                            revision.parse::<u64>().ok()
-                                == self.event_option_revision(&key)
+                            revision.parse::<u64>().ok() == self.event_option_revision(&key)
                         })
                         .and_then(|(_, index)| index.parse::<usize>().ok())
                         .and_then(|i| event.candidates.get(i))
@@ -477,7 +482,7 @@ impl UiWidgetInspector {
         };
         // 向量行：任一分量确认时组合四值（上 右 下 左）一次提交。
         let vector_confirmation;
-        let action = if key.variant == "vector-v1" {
+        let action = if matches!(key.variant.as_str(), "vector-v1" | "vector2-v1") {
             match (action.kind, &action.value) {
                 (UiActionKind::EditStarted, _) => {
                     let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
@@ -489,7 +494,8 @@ impl UiWidgetInspector {
                     return true;
                 }
                 (UiActionKind::EditConfirmed, UiActionValue::Number(confirmed)) => {
-                    let mut values = [0.0f64; 4];
+                    let components = if key.variant == "vector2-v1" { 2 } else { 4 };
+                    let mut values = vec![0.0f64; components];
                     for (index, slot) in values.iter_mut().enumerate() {
                         let id = self
                             .rows
@@ -527,9 +533,11 @@ impl UiWidgetInspector {
                 }
                 // 复制/粘贴/重置钮与其它行共用下方统一处理，不得在此吞掉。
                 (UiActionKind::Activated, _)
-                    if ["ui-row-copy", "ui-row-paste", "ui-row-reset"].iter().any(|name| {
-                        self.rows.row(&key).and_then(|row| row.id(name)) == Some(action.source)
-                    }) =>
+                    if ["ui-row-copy", "ui-row-paste", "ui-row-reset"]
+                        .iter()
+                        .any(|name| {
+                            self.rows.row(&key).and_then(|row| row.id(name)) == Some(action.source)
+                        }) =>
                 {
                     action
                 }
@@ -624,12 +632,11 @@ impl UiWidgetInspector {
                     let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
                     match views.submit_inspector_field(frozen, &spec.key, &value) {
                         Ok(true) => {}
-                        Ok(false) => views.set_error(Some(format!(
-                            "{}：粘贴值未被接受，原值未变",
-                            spec.label
-                        ))),
-                        Err(error) => views
-                            .set_error(Some(format!("{}：粘贴失败，{error}", spec.label))),
+                        Ok(false) => views
+                            .set_error(Some(format!("{}：粘贴值未被接受，原值未变", spec.label))),
+                        Err(error) => {
+                            views.set_error(Some(format!("{}：粘贴失败，{error}", spec.label)))
+                        }
                     }
                 }
                 None => views.set_error(Some("尚未复制任何字段值".into())),
@@ -660,13 +667,10 @@ impl UiWidgetInspector {
                     self.remove_row_submitted(&key);
                     self.take_draft_lease(&key);
                 }
-                Ok(false) => views.set_error(Some(format!(
-                    "{}：重置未被接受，原值未变",
-                    spec.label
-                ))),
-                Err(error) => {
-                    views.set_error(Some(format!("{}：重置失败，{error}", spec.label)))
+                Ok(false) => {
+                    views.set_error(Some(format!("{}：重置未被接受，原值未变", spec.label)))
                 }
+                Err(error) => views.set_error(Some(format!("{}：重置失败，{error}", spec.label))),
             }
             return true;
         }
@@ -674,7 +678,13 @@ impl UiWidgetInspector {
             (UiActionKind::Submitted, UiActionValue::Text(value))
                 if matches!(
                     key.variant.as_str(),
-                    "text-v1" | "color-v1" | "formula-v1" | "number-v1" | "slider-v1" | "vector-v1"
+                    "text-v1"
+                        | "color-v1"
+                        | "formula-v1"
+                        | "number-v1"
+                        | "slider-v1"
+                        | "vector-v1"
+                        | "vector2-v1"
                 ) =>
             {
                 value.clone()
@@ -712,18 +722,19 @@ impl UiWidgetInspector {
                 },
             ) if key.variant == "font-family-v1" => {
                 if value == font_catalog::INHERIT_THEME_VALUE {
-                    if spec.attribute.as_ref().is_some_and(|attribute| attribute.resettable) {
+                    if spec
+                        .attribute
+                        .as_ref()
+                        .is_some_and(|attribute| attribute.resettable)
+                    {
                         let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
                         match views.reset_inspector_attribute(frozen, &spec.key) {
                             Ok(true) => {}
-                            Ok(false) => views.set_error(Some(format!(
-                                "{}：重置未被接受，原值未变",
-                                spec.label
-                            ))),
-                            Err(error) => views.set_error(Some(format!(
-                                "{}：重置失败，{error}",
-                                spec.label
-                            ))),
+                            Ok(false) => views
+                                .set_error(Some(format!("{}：重置未被接受，原值未变", spec.label))),
+                            Err(error) => {
+                                views.set_error(Some(format!("{}：重置失败，{error}", spec.label)))
+                            }
                         }
                     }
                     return true;
@@ -738,10 +749,9 @@ impl UiWidgetInspector {
             {
                 value.clone()
             }
-            (
-                UiActionKind::SelectionChanged,
-                UiActionValue::Selection { index, .. },
-            ) if key.variant == "segmented-v1" => {
+            (UiActionKind::SelectionChanged, UiActionValue::Selection { index, .. })
+                if key.variant == "segmented-v1" =>
+            {
                 let Some(option) = choices(&spec).into_iter().nth(*index) else {
                     return true;
                 };
@@ -767,7 +777,8 @@ impl UiWidgetInspector {
                 return true;
             }
             if self.batch_submissions.get(&action.source) == Some(&value)
-                || self.row_submitted(&key)
+                || self
+                    .row_submitted(&key)
                     .and_then(|item| item.pending.as_ref())
                     .is_some_and(|pending| pending.value == value)
             {
@@ -805,7 +816,8 @@ impl UiWidgetInspector {
                 matches_field_value(&spec, &value) || value.trim() == spec.value.trim()
             };
             if unchanged
-                && self.row_submitted(&key)
+                && self
+                    .row_submitted(&key)
                     .is_none_or(|item| item.pending.is_none())
             {
                 self.take_draft_lease(&key);
@@ -816,7 +828,8 @@ impl UiWidgetInspector {
                 }
                 return true;
             }
-            if self.submitted_count() >= MAX_SUBMISSION_FIELDS && self.row_submitted(&key).is_none() {
+            if self.submitted_count() >= MAX_SUBMISSION_FIELDS && self.row_submitted(&key).is_none()
+            {
                 if matches!(key.variant.as_str(), "number-v1" | "slider-v1") {
                     views.clear_inspector_number_preview();
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
@@ -866,8 +879,7 @@ impl UiWidgetInspector {
                 } else {
                     "字段格式或目标无效；原值未变，请重新确认".to_owned()
                 };
-                self.row_submitted_or_default(&key).rejected =
-                    Some((value.clone(), error.clone()));
+                self.row_submitted_or_default(&key).rejected = Some((value.clone(), error.clone()));
                 if let Some(id) = self.rows.row(&key).and_then(|row| row.id("ui-row-text")) {
                     set_input_error(ui, id, Some(&error));
                     ui.runtime_mut().scene_mut().request_focus(id);
@@ -893,8 +905,7 @@ impl UiWidgetInspector {
                 } else {
                     "字段格式或目标无效；原值未变".to_owned()
                 };
-                self.row_submitted_or_default(&key).rejected =
-                    Some((value.clone(), error.clone()));
+                self.row_submitted_or_default(&key).rejected = Some((value.clone(), error.clone()));
                 self.repaint.insert(key.clone());
                 views.set_error(Some(format!("{}：{error}", spec.label)));
             }
@@ -1004,6 +1015,7 @@ pub(super) fn variant(field: &UiInspectorFieldSpec, single_selection: bool) -> &
         UiInspectorEditorKind::Segmented => "segmented-v1",
         UiInspectorEditorKind::Toggle => "toggle-v1",
         UiInspectorEditorKind::Vector4 => "vector-v1",
+        UiInspectorEditorKind::Vector2 => "vector2-v1",
         UiInspectorEditorKind::IconRef => "icon-v1",
         UiInspectorEditorKind::ReadOnly | UiInspectorEditorKind::Heading => "label-v1",
         UiInspectorEditorKind::Number

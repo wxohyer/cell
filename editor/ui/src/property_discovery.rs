@@ -43,7 +43,12 @@ fn contract(descriptor: &WidgetDescriptor, tag: &str, key: &str, style: bool) ->
     }
     if meta.kind == PropertyKind::Enum && !meta.choices.is_empty() {
         v["literal_type"] = json!("Enum");
-        v["allowed"] = json!(meta.choices.iter().map(|(value, _)| *value).collect::<Vec<_>>());
+        v["allowed"] = json!(
+            meta.choices
+                .iter()
+                .map(|(value, _)| *value)
+                .collect::<Vec<_>>()
+        );
     } else if meta.kind == PropertyKind::Boolean {
         v["literal_type"] = json!("Boolean");
         v["allowed"] = json!(["true", "false"]);
@@ -171,6 +176,47 @@ fn contract(descriptor: &WidgetDescriptor, tag: &str, key: &str, style: bool) ->
         v["example"] = json!("8");
         v["components"] =
             json!("scalar; owning widget may additionally accept a vector/radii literal");
+    } else if meta.kind == PropertyKind::Vector2 {
+        v["literal_type"] = json!("Vector2");
+        v["syntax"] = json!("two finite numbers separated by space or comma: x y");
+        if let Some(min) = meta.min {
+            v["minimum"] = json!(min);
+        }
+        if let Some(unit) = meta.unit {
+            v["unit"] = json!(unit);
+        }
+        v["example"] = json!("8 8");
+    } else if meta.kind == PropertyKind::Insets {
+        v["literal_type"] = json!("Insets");
+        v["syntax"] = json!("CSS insets order top right bottom left; 1, 2 or 4 finite numbers");
+        if let Some(min) = meta.min {
+            v["minimum"] = json!(min);
+        }
+        v["unit"] = json!("logical_pixels");
+        v["example"] = json!("8 12");
+    } else if matches!(
+        meta.kind,
+        PropertyKind::Number | PropertyKind::Integer | PropertyKind::Length
+    ) && (meta.min.is_some() || meta.max.is_some() || meta.step.is_some())
+        && !matches!(key, "value" | "min" | "max" | "step")
+    {
+        v["literal_type"] = json!(match meta.kind {
+            PropertyKind::Integer => "Integer",
+            PropertyKind::Length => "Length",
+            _ => "FiniteNumber",
+        });
+        if let Some(min) = meta.min {
+            v["minimum"] = json!(min);
+        }
+        if let Some(max) = meta.max {
+            v["maximum"] = json!(max);
+        }
+        if let Some(step) = meta.step {
+            v["step"] = json!(step);
+        }
+        if let Some(unit) = meta.unit {
+            v["unit"] = json!(unit);
+        }
     } else if matches!(key, "value" | "min" | "max" | "step") {
         v["literal_type"] = json!("WidgetDeclaredValue");
         v["unit"] = json!("widget_value");
@@ -219,6 +265,8 @@ pub fn allowed_property_specs(
             PropertyKind::Enum => "Enum",
             PropertyKind::Boolean => "Boolean",
             PropertyKind::Color => "Color",
+            PropertyKind::Vector2 => "Vector2",
+            PropertyKind::Insets => "Insets",
             _ => "Text",
         };
         let spec = AuthorPropertySpec {
@@ -227,13 +275,13 @@ pub fn allowed_property_specs(
             literal_type,
             choices,
             // 声明条目的 default 是 'static；推导条目无默认，布尔回退 false。
-            default: declared
-                .and_then(|item| item.default)
-                .unwrap_or(if meta.kind == PropertyKind::Boolean {
+            default: declared.and_then(|item| item.default).unwrap_or(
+                if meta.kind == PropertyKind::Boolean {
                     "false"
                 } else {
                     ""
-                }),
+                },
+            ),
             token_allowed: meta.token_allowed.unwrap_or(style && !meta.literal_text),
             literal_text: meta.literal_text,
             kind: meta.kind,
@@ -993,6 +1041,22 @@ mod meta_spec_tests {
             PropertyKind::ColorList
         );
         assert_eq!(spec(&progress, "stroke-colors").literal_type, "Text");
+        // 长尾声明：Switch 样式声明不再被影子表过滤、默认 true 布尔正确、
+        // Typography type 不再被通用条目污染、向量/内距分类正确。
+        assert_eq!(spec(&switch, "knob-size").kind, PropertyKind::Length);
+        let slider = allowed_property_specs(&registry, "Slider");
+        assert_eq!(spec(&slider, "included").default, "true");
+        assert_eq!(spec(&slider, "orientation").default, "horizontal");
+        let typography = allowed_property_specs(&registry, "Typography");
+        assert_eq!(spec(&typography, "type").default, "default");
+        assert!(spec(&typography, "type").choices.contains(&"danger"));
+        let frame = allowed_property_specs(&registry, "FrameContainer");
+        assert_eq!(spec(&frame, "shadow-offset").kind, PropertyKind::Vector2);
+        assert_eq!(spec(&frame, "padding").kind, PropertyKind::Insets);
+        assert_eq!(spec(&frame, "padding").literal_type, "Insets");
+        let alert = allowed_property_specs(&registry, "Alert");
+        assert_eq!(spec(&alert, "show-icon").default, "true");
+        assert_eq!(spec(&alert, "kind").default, "info");
     }
 
     #[test]

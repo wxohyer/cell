@@ -19,6 +19,7 @@ thread_local! {
     static ATTRIBUTE_SLIDER: ParsedTemplate = parsed("attribute-slider", include_str!("../../ui/inspector_attribute_slider_row.eui.xml"));
     static ATTRIBUTE_BOOLEAN: ParsedTemplate = parsed("attribute-boolean", include_str!("../../ui/inspector_attribute_boolean_row.eui.xml"));
     static ATTRIBUTE_VECTOR: ParsedTemplate = parsed("attribute-vector", include_str!("../../ui/inspector_attribute_vector_row.eui.xml"));
+    static ATTRIBUTE_VECTOR2: ParsedTemplate = parsed("attribute-vector2", include_str!("../../ui/inspector_attribute_vector2_row.eui.xml"));
     static ATTRIBUTE_ICON: ParsedTemplate = parsed("attribute-icon", include_str!("../../ui/inspector_attribute_icon_row.eui.xml"));
     static TEXT: ParsedTemplate = parsed("text", include_str!("../../ui/inspector_text_row.eui.xml"));
     static PADDING: ParsedTemplate = parsed("padding", include_str!("../../ui/inspector_padding_row.eui.xml"));
@@ -63,6 +64,7 @@ pub(super) fn build(
         }
         "slider-v1" => ATTRIBUTE_SLIDER.with(|row| row.instantiate(&factories, &theme)),
         "vector-v1" => ATTRIBUTE_VECTOR.with(|row| row.instantiate(&factories, &theme)),
+        "vector2-v1" => ATTRIBUTE_VECTOR2.with(|row| row.instantiate(&factories, &theme)),
         "icon-v1" => ATTRIBUTE_ICON.with(|row| row.instantiate(&factories, &theme)),
         "boolean-v1" if key.field.starts_with("attribute.") => {
             ATTRIBUTE_BOOLEAN.with(|row| row.instantiate(&factories, &theme))

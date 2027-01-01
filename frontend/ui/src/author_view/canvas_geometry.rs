@@ -967,7 +967,6 @@ pub(crate) fn author_widget_icon(tag: &str) -> IconRef {
         "Badge" | "BadgeRibbon" | "Tag" | "Message" => builtin::status::INFO,
         "Empty" => builtin::status::ABOUT,
         "Button" => builtin::widgets::BUTTON,
-        "BorderBeam" => builtin::widgets::BORDER_BEAM,
         "ColorPicker" => builtin::widgets::COLOR_PICKER,
         "ProgressBar" | "Spinner" => builtin::widgets::PROGRESS_BAR,
         "TextInput" => builtin::widgets::TEXT_INPUT,

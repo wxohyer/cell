@@ -1,12 +1,12 @@
 //! Scene 属性控件身份与仅用于展示的更新。
-use eui::WidgetExt;
 use cell_3d::document::SceneTransform;
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiScene,
-    UiValue, Widget, WidgetId,
+    UiValue, WidgetId,
 };
 
 use crate::{inspector_transform::TransformDraft, scene_document_view::SceneCanvasIds};
+use eui_components::inspector::{patch_widget, set_button_enabled, set_visible};
 
 #[path = "inspector_transform_rows.rs"]
 mod transform_rows;
@@ -234,47 +234,4 @@ impl SceneInspectorWidgets {
             ui.view_model_mut().insert("scene.status".into(), status);
         }
     }
-}
-
-/// 先在只读借用中比较，避免控件值未变时触发一帧绘制。
-fn patch_widget<W: Widget + 'static>(
-    scene: &mut UiScene,
-    id: WidgetId,
-    needed: impl FnOnce(&W) -> bool,
-    apply: impl FnOnce(&mut W),
-) -> Option<bool> {
-    if scene.with_widget(id, |widget| {
-        widget.as_any().downcast_ref::<W>().is_some_and(needed)
-    }) != Some(true)
-    {
-        return None;
-    }
-    scene.with_widget_mut_preserving_structure(id, |widget| {
-        let widget = widget.as_any_mut().downcast_mut::<W>().unwrap();
-        apply(widget);
-        widget.invalidation().needs_layout()
-    })
-}
-
-fn set_visible(scene: &mut UiScene, id: WidgetId, visible: bool) {
-    let visibility = if visible {
-        eui::WidgetVisibility::Visible
-    } else {
-        eui::WidgetVisibility::Collapsed
-    };
-    patch_widget::<eui::Visibility>(
-        scene,
-        id,
-        |widget| widget.visibility() != visibility,
-        |widget| widget.set_visibility(visibility),
-    );
-}
-
-fn set_button_enabled(scene: &mut UiScene, id: WidgetId, enabled: bool) {
-    patch_widget::<eui::Button>(
-        scene,
-        id,
-        |button| button.is_enabled() != enabled,
-        |button| button.set_enabled(enabled),
-    );
 }

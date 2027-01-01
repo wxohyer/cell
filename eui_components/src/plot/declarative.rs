@@ -62,8 +62,10 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         boolean("show-area-fill", "true"),
         {
             let mut meta = WidgetPropertyMeta::new("curve-width", PropertyKind::Number);
-            meta.min = Some(0.0);
+            meta.min = Some(0.5);
+            meta.max = Some(12.0);
             meta.step = Some(0.5);
+            meta.default = Some("2.5");
             meta
         },
         {
@@ -99,7 +101,13 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
 }
 
 impl eui::AuthoringLeaf for Plot {
-    type Configuration = (PlotConfiguration, PlotTickPlacement, bool, bool, Option<f32>);
+    type Configuration = (
+        PlotConfiguration,
+        PlotTickPlacement,
+        bool,
+        bool,
+        Option<f32>,
+    );
     fn parse(
         attributes: &std::collections::BTreeMap<String, String>,
         _: &str,
@@ -125,7 +133,9 @@ impl eui::AuthoringLeaf for Plot {
                     .parse::<f32>()
                     .map_err(|_| error("curve-width must be a finite number in 0.5..=12".into()))?;
                 if !w.is_finite() || !(0.5..=12.).contains(&w) {
-                    return Err(error("curve-width must be a finite number in 0.5..=12".into()));
+                    return Err(error(
+                        "curve-width must be a finite number in 0.5..=12".into(),
+                    ));
                 }
                 Some(w)
             }
@@ -445,9 +455,18 @@ mod tests {
             .unwrap();
         plot.set_series_style("k", None, PlotLineStyle::Dotted)
             .unwrap();
-        assert!(plot.set_series_style("k", Some(0.1), PlotLineStyle::Solid).is_err());
-        assert!(plot.set_series_style("k", Some(f32::NAN), PlotLineStyle::Solid).is_err());
-        assert!(plot.set_series_style("missing", Some(2.0), PlotLineStyle::Solid).is_err());
+        assert!(
+            plot.set_series_style("k", Some(0.1), PlotLineStyle::Solid)
+                .is_err()
+        );
+        assert!(
+            plot.set_series_style("k", Some(f32::NAN), PlotLineStyle::Solid)
+                .is_err()
+        );
+        assert!(
+            plot.set_series_style("missing", Some(2.0), PlotLineStyle::Solid)
+                .is_err()
+        );
     }
 
     #[test]

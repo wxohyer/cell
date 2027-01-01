@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::declarative::DeclarativeError;
 use crate::layout::{Align, LinearSlot};
-use crate::widgets::{UiScene, VBox};
-use crate::{WidgetId, WidgetRef};
+use crate::widgets::{SizeBox, UiScene, VBox};
+use crate::{Widget, WidgetId, WidgetRef};
 
 fn error(message: impl Into<String>) -> DeclarativeError {
     DeclarativeError::Build {
@@ -47,6 +47,10 @@ pub struct KeyedRowPanel<K, M> {
     order: Vec<K>,
     rows: BTreeMap<K, Mounted<M>>,
     owners: HashMap<WidgetId, K>,
+    /// 虚拟化上下占位（高度>0 时才挂载），与行同为容器子项并参与归属校验。
+    top_spacer: Option<WidgetId>,
+    bottom_spacer: Option<WidgetId>,
+    spacer_heights: (f32, f32),
 }
 
 impl<K: Ord + Clone, M> KeyedRowPanel<K, M> {
@@ -62,6 +66,9 @@ impl<K: Ord + Clone, M> KeyedRowPanel<K, M> {
             order: Vec::new(),
             rows: BTreeMap::new(),
             owners: HashMap::new(),
+            top_spacer: None,
+            bottom_spacer: None,
+            spacer_heights: (0.0, 0.0),
         }
     }
 
@@ -86,27 +93,53 @@ impl<K: Ord + Clone, M> KeyedRowPanel<K, M> {
         self.owners.get(&id)
     }
 
-    /// 先校验归属并构建缺失行，再修改场景。重排保留原控件和焦点，卸载时一并移除事件路由。
+    /// 当前虚拟化占位高度（上, 下）。
+    pub fn spacer_heights(&self) -> (f32, f32) {
+        self.spacer_heights
+    }
+
     pub fn reconcile(
         &mut self,
         scene: &mut UiScene,
         desired: &[K],
+        build: impl FnMut(&K) -> Result<KeyedRow<M>, DeclarativeError>,
+    ) -> Result<bool, DeclarativeError> {
+        self.reconcile_windowed(scene, desired, 0.0, 0.0, build)
+    }
+
+    /// 窗口化挂载：只挂载 `desired` 行，上下以占位高度撑起未挂载区间的
+    /// 滚动尺寸。占位与行同为容器子项，归属校验一并覆盖；高度变化只
+    /// 更新占位控件，不重建行。先校验归属并构建缺失行，再修改场景。
+    pub fn reconcile_windowed(
+        &mut self,
+        scene: &mut UiScene,
+        desired: &[K],
+        top_spacer: f32,
+        bottom_spacer: f32,
         mut build: impl FnMut(&K) -> Result<KeyedRow<M>, DeclarativeError>,
     ) -> Result<bool, DeclarativeError> {
-        if self.order == desired {
+        let top_spacer = if top_spacer.is_finite() { top_spacer.max(0.0) } else { 0.0 };
+        let bottom_spacer = if bottom_spacer.is_finite() { bottom_spacer.max(0.0) } else { 0.0 };
+        if self.order == desired && self.spacer_heights == (top_spacer, bottom_spacer) {
             return Ok(false);
         }
         let wanted: BTreeSet<_> = desired.iter().collect();
         if wanted.len() != desired.len() {
             return Err(error("duplicate row identity"));
         }
+        let expected_children: Vec<WidgetId> = self
+            .top_spacer
+            .into_iter()
+            .chain(self.order.iter().map(|key| self.rows[key].id))
+            .chain(self.bottom_spacer)
+            .collect();
         let owned = scene.with_widget(self.container, |widget| {
             widget.as_any().downcast_ref::<VBox>().is_some_and(|group| {
                 group
                     .children()
                     .iter()
                     .map(|child| child.id())
-                    .eq(self.order.iter().map(|key| self.rows[key].id))
+                    .eq(expected_children.iter().copied())
             })
         });
         if owned != Some(true) {
@@ -143,6 +176,35 @@ impl<K: Ord + Clone, M> KeyedRowPanel<K, M> {
             .filter(|key| !wanted.contains(key))
             .cloned()
             .collect();
+        // 占位控件：高度>0 且尚不存在时新建；高度归零时在下方移除。
+        let make_spacer = |height: f32| {
+            let mut spacer = SizeBox::new();
+            spacer.set_padding(math::Vec2::ZERO);
+            spacer.set_height(Some(height));
+            let id = spacer.id();
+            (id, Box::new(spacer) as WidgetRef)
+        };
+        let mut new_top = None;
+        let mut new_bottom = None;
+        if top_spacer > 0.0 && self.top_spacer.is_none() {
+            new_top = Some(make_spacer(top_spacer));
+        }
+        if bottom_spacer > 0.0 && self.bottom_spacer.is_none() {
+            new_bottom = Some(make_spacer(bottom_spacer));
+        }
+        let final_top = if top_spacer > 0.0 {
+            self.top_spacer.or_else(|| new_top.as_ref().map(|(id, _)| *id))
+        } else {
+            None
+        };
+        let final_bottom = if bottom_spacer > 0.0 {
+            self.bottom_spacer.or_else(|| new_bottom.as_ref().map(|(id, _)| *id))
+        } else {
+            None
+        };
+        let mut final_order: Vec<WidgetId> = final_top.into_iter().collect();
+        final_order.extend(order.iter().copied());
+        final_order.extend(final_bottom);
         // 新行和现有子项都已校验，可以同步替换控件及其路由。
         scene
             .with_widget_mut(self.container, |widget| {
@@ -186,12 +248,50 @@ impl<K: Ord + Clone, M> KeyedRowPanel<K, M> {
                         },
                     );
                 }
+                // 占位增删与高度更新（已存在的占位只改高度，不重建）。
+                if top_spacer <= 0.0
+                    && let Some(id) = self.top_spacer.take()
+                {
+                    group.remove_child(id).expect("validated top spacer");
+                }
+                if bottom_spacer <= 0.0
+                    && let Some(id) = self.bottom_spacer.take()
+                {
+                    group.remove_child(id).expect("validated bottom spacer");
+                }
+                if let Some((id, spacer)) = new_top {
+                    group.add_child(spacer);
+                    self.top_spacer = Some(id);
+                }
+                if let Some((id, spacer)) = new_bottom {
+                    group.add_child(spacer);
+                    self.bottom_spacer = Some(id);
+                }
+                for (id, height) in [
+                    (self.top_spacer, top_spacer),
+                    (self.bottom_spacer, bottom_spacer),
+                ] {
+                    if let Some(id) = id
+                        && height > 0.0
+                    {
+                        // 占位是容器直接子项，经 group 子项列表原地改高。
+                        for child in group.children_mut() {
+                            if child.id() == id
+                                && let Some(spacer) =
+                                    child.as_any_mut().downcast_mut::<SizeBox>()
+                            {
+                                spacer.set_height(Some(height));
+                            }
+                        }
+                    }
+                }
                 group
-                    .reorder_children(&order)
+                    .reorder_children(&final_order)
                     .expect("validated inspector order");
             })
             .ok_or_else(|| error("inspector group unavailable"))?;
         self.order = desired.to_vec();
+        self.spacer_heights = (top_spacer, bottom_spacer);
         Ok(true)
     }
 }

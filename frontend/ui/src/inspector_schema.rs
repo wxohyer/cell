@@ -29,6 +29,7 @@ pub enum UiInspectorEditorKind {
     Unit,
     Toggle,
     Vector4,
+    Vector2,
     IconRef,
     Heading,
     ReadOnly,
@@ -375,13 +376,11 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                     .values()
                     .filter(|candidate| {
                         !excluded.contains(&candidate.id)
-                            && self
-                                .registry
-                                .descriptor_ref(&candidate.tag)
-                                .is_some_and(|descriptor| {
-                                    descriptor.child_policy
-                                        != eui::WidgetChildPolicy::None
-                                })
+                            && self.registry.descriptor_ref(&candidate.tag).is_some_and(
+                                |descriptor| {
+                                    descriptor.child_policy != eui::WidgetChildPolicy::None
+                                },
+                            )
                     })
                     .map(|candidate| {
                         (
@@ -620,16 +619,6 @@ fn attribute_label<'a>(tag: &str, key: &'a str) -> &'a str {
         ("TimePicker", "disabled-minutes") => "禁用分钟",
         ("TimePicker", "disabled-seconds") => "禁用秒钟",
         ("TimePicker", "prefix") => "前缀文字",
-        ("BorderBeam", "enabled") => "启用流光",
-        ("BorderBeam", "hover-only") => "仅悬停显示",
-        ("BorderBeam", "count") => "流光数量",
-        ("BorderBeam", "duration") => "循环周期(秒)",
-        ("BorderBeam", "size") => "流光长度",
-        ("BorderBeam", "line-width") => "线条宽度",
-        ("BorderBeam", "outset") => "外扩距离",
-        ("BorderBeam", "border-radius") => "圆角半径",
-        ("BorderBeam", "color") => "流光颜色",
-        ("BorderBeam", "color-gradient") => "流光渐变",
         ("ProgressBar", "type") => "进度类型",
         ("ProgressBar", "status") => "进度状态",
         ("ProgressBar", "size") => "进度尺寸",
@@ -771,6 +760,10 @@ fn choice_label(tag: &str, key: &str, value: &str) -> String {
         ("Button", "type", "primary") => "主要",
         ("Button", "type", "secondary") => "次要",
         ("Button", "type", "text") => "文本",
+        ("Button", "type", "dashed") => "虚线",
+        ("Button", "type", "link") => "链接",
+        (_, "font-weight", "medium") => "中等",
+        (_, "font-weight", "bold") => "粗体",
         (_, "font-weight", "regular") => "常规",
         (_, "font-weight", "semibold") => "半粗",
         (_, "text-align", "left") => "左",
@@ -891,12 +884,15 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
         }
         // 编辑器种类由描述符元数据 kind 决定，不再按字段名猜测：
         // 布尔走开关、数值/长度走数值行（有界时滑杆）、颜色走取色器。
-        let editor = if spec.key == "padding"
+        let editor = if spec.kind == eui::PropertyKind::Insets
+            || spec.key == "padding"
             || spec.key.ends_with("-padding")
             || spec.key == "margin"
             || spec.key.ends_with("-margin")
         {
             Editor::Vector4
+        } else if spec.kind == eui::PropertyKind::Vector2 {
+            Editor::Vector2
         } else if spec.kind == eui::PropertyKind::IconRef {
             Editor::IconRef
         } else if spec.key == "font-family" {
@@ -951,7 +947,12 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             choices: spec
                 .choices
                 .iter()
-                .map(|&value| (value.to_owned(), choice_label(selected_tag, &spec.key, value)))
+                .map(|&value| {
+                    (
+                        value.to_owned(),
+                        choice_label(selected_tag, &spec.key, value),
+                    )
+                })
                 .collect(),
             literal_text: spec.literal_text,
         });
@@ -959,6 +960,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
     }
 }
 
+#[cfg(test)]
 pub(super) fn is_color_attribute(key: &str) -> bool {
     ui_editor::property_discovery::is_color_property(key)
 }
@@ -1262,7 +1264,7 @@ mod tests {
     #[test]
     fn inspector_schema_stays_in_sync_with_property_discovery_single_source() {
         let registry = ui_editor::layout_document::author_registry();
-        // font-weight uses canonical property_discovery values ("regular", "semibold")
+        // font-weight uses canonical property_discovery values (regular/medium/semibold/bold)
         let label_doc = LayoutDocument::new("Label", UiLayoutNode::new("Label"));
         let label_rows = project_inspector_fields(&label_doc, Some(label_doc.root), &[], true);
         let fw = label_rows
@@ -1277,7 +1279,7 @@ mod tests {
             .iter()
             .map(|(k, _)| k.as_str())
             .collect();
-        assert_eq!(fw_choices, vec!["regular", "semibold"]);
+        assert_eq!(fw_choices, vec!["regular", "medium", "semibold", "bold"]);
 
         // Newly registered / previously omitted widget attributes are projected automatically
         for (tag, key) in [
@@ -1301,7 +1303,13 @@ mod tests {
         }
 
         // Color classification delegates directly to property_discovery
-        for key in ["color", "background", "color-gradient", "stroke-colors", "font-size"] {
+        for key in [
+            "color",
+            "background",
+            "color-gradient",
+            "stroke-colors",
+            "font-size",
+        ] {
             assert_eq!(
                 is_color_attribute(key),
                 ui_editor::property_discovery::is_color_property(key),

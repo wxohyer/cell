@@ -85,19 +85,49 @@ mod property_meta_tests {
             (Some(0.0), Some(1.0), Some(0.01))
         );
         for name in [
-            "padding",
-            "margin",
             "border-width",
             "corner-radius",
             "width",
             "height",
             "gap",
             "item-gap",
-            "content-padding",
+            "knob-size",
+            "arrow-size",
         ] {
             let meta = WidgetPropertyMeta::derive(name);
             assert_eq!(meta.kind, PropertyKind::Length, "{name}");
             assert_eq!((meta.min, meta.unit), (Some(0.0), Some("px")), "{name}");
+        }
+        for name in ["padding", "margin", "content-padding", "outer-margin"] {
+            assert_eq!(
+                WidgetPropertyMeta::derive(name).kind,
+                PropertyKind::Insets,
+                "{name}"
+            );
+        }
+        for name in [
+            "shadow-offset",
+            "cell-size",
+            "segment-size",
+            "action-button-size",
+        ] {
+            assert_eq!(
+                WidgetPropertyMeta::derive(name).kind,
+                PropertyKind::Vector2,
+                "{name}"
+            );
+        }
+        for name in [
+            "checked-background",
+            "popup-background",
+            "error-border",
+            "image-tint",
+        ] {
+            assert_eq!(
+                WidgetPropertyMeta::derive(name).kind,
+                PropertyKind::Color,
+                "{name}"
+            );
         }
         assert_eq!(
             WidgetPropertyMeta::derive("icon-ref").kind,
@@ -105,8 +135,11 @@ mod property_meta_tests {
         );
         assert_eq!(
             WidgetPropertyMeta::derive("line-height").kind,
-            PropertyKind::Text
+            PropertyKind::Number
         );
+        let margin_top = WidgetPropertyMeta::derive("margin-top");
+        assert_eq!(margin_top.kind, PropertyKind::Length);
+        assert_eq!(margin_top.min, None);
         assert_eq!(WidgetPropertyMeta::derive("size").kind, PropertyKind::Text);
         let unknown = WidgetPropertyMeta::derive("frobnicate");
         assert_eq!(unknown.kind, PropertyKind::Text);
@@ -440,6 +473,10 @@ pub enum PropertyKind {
     ColorList,
     Gradient,
     IntegerList,
+    /// 二维向量（`x y` / `x,y`），如 shadow-offset、cell-size、segment-size。
+    Vector2,
+    /// 四边内距（CSS 顺序 上 右 下 左，1/2/4 值），如 padding/margin。
+    Insets,
 }
 
 /// 单个作者属性的稀疏结构化元数据：只登记与默认推导不同或需要补充说明的
@@ -501,7 +538,29 @@ impl<'a> WidgetPropertyMeta<'a> {
             "icon-ref" | "prefix-icon" | "suffix-icon" | "checked-icon" | "unchecked-icon" => {
                 meta.kind = PropertyKind::IconRef;
             }
+            _ if is_insets_property_name(name) => {
+                meta.kind = PropertyKind::Insets;
+                meta.min = Some(0.0);
+                meta.step = Some(1.0);
+                meta.unit = Some("px");
+            }
+            _ if is_vector2_property_name(name) => {
+                meta.kind = PropertyKind::Vector2;
+                meta.step = Some(1.0);
+                meta.unit = Some("px");
+            }
             _ if is_boolean_property_name(name) => meta.kind = PropertyKind::Boolean,
+            _ if name == "line-height" => {
+                meta.kind = PropertyKind::Number;
+                meta.min = Some(0.0);
+                meta.step = Some(0.1);
+            }
+            _ if matches!(name, "margin-top" | "margin-bottom") => {
+                // 可为负，不设下界，避免编辑器收紧解析器语义。
+                meta.kind = PropertyKind::Length;
+                meta.step = Some(1.0);
+                meta.unit = Some("px");
+            }
             _ if name == "font-size" || name.ends_with("-font-size") => {
                 meta.kind = PropertyKind::Number;
                 meta.min = Some(6.0);
@@ -519,6 +578,7 @@ impl<'a> WidgetPropertyMeta<'a> {
             _ if is_length_property_name(name) => {
                 meta.kind = PropertyKind::Length;
                 meta.min = Some(0.0);
+                meta.step = Some(1.0);
                 meta.unit = Some("px");
             }
             _ => {}
@@ -527,8 +587,8 @@ impl<'a> WidgetPropertyMeta<'a> {
     }
 }
 
-/// 已知布尔属性名；原编辑器侧的标签相关三键（ProgressBar 的
-/// `show-info`/`show-value`/`animate`）在此统一为全局布尔名。
+/// 已知布尔属性名。默认值不由推导给出（发现层回退 false），默认 true 的
+/// 属性必须在 `property_meta_decls` 显式声明，否则面板会显示错误默认。
 fn is_boolean_property_name(name: &str) -> bool {
     matches!(
         name,
@@ -543,6 +603,7 @@ fn is_boolean_property_name(name: &str) -> bool {
             | "password-reveal"
             | "password-visible"
             | "checked"
+            | "indeterminate"
             | "loading"
             | "autoplay"
             | "loop"
@@ -558,44 +619,117 @@ fn is_boolean_property_name(name: &str) -> bool {
             | "show-info"
             | "show-value"
             | "animate"
+            | "closable"
+            | "clickable"
+            | "bordered"
+            | "ghost"
+            | "block"
+            | "danger"
+            | "accordion"
+            | "compact"
+            | "lazy"
+            | "range"
+            | "dots"
+            | "vertical"
+            | "reverse"
+            | "included"
+            | "draggable-track"
+            | "drag-to-adjust"
+            | "horizontal-scroll"
+            | "vertical-scroll"
+            | "clip-content"
+            | "show-icon"
+            | "spinning"
+            | "mark"
+            | "code"
+            | "keyboard"
+            | "underline"
+            | "delete"
+            | "strong"
+            | "italic"
+            | "copyable"
+            | "editable"
+            | "editing"
+            | "ellipsis"
+            | "expandable"
+            | "collapsible"
+            | "expanded"
+            | "colon"
+            | "arrow"
+            | "arrow-point-at-center"
+            | "auto-adjust-overflow"
+            | "show-today"
+            | "select-on-enter"
+            | "mask"
+            | "mask-closable"
+            | "dismiss-on-background"
+            | "dismiss-on-escape"
+            | "maximizable"
+            | "selectable"
+            | "shadow"
+            | "disabled-alpha"
+            | "disabled-format"
+            | "inline-palette"
+            | "show-text"
+            | "show-advanced"
+            | "locked"
+            | "resizable"
     )
 }
 
-/// 颜色属性名：含 `color` 子串或已知背景/状态色类名。梯度与颜色列表三键
-/// 已在 `derive` 中先行分类，不会落到这里。
+/// 四边内距属性名：`padding`/`margin` 及其 `-padding`/`-margin` 后缀族。
+/// 解析器按 1/2/4 值向量读取，绝不能按标量长度编辑。
+fn is_insets_property_name(name: &str) -> bool {
+    name == "padding" || name == "margin" || name.ends_with("-padding") || name.ends_with("-margin")
+}
+
+/// 二维向量属性名（名称本身无歧义者）。`gap`/`spacing` 在不同容器上
+/// 有标量与向量两种解析，只在具体标签声明中登记 Vector2，不在此推导。
+fn is_vector2_property_name(name: &str) -> bool {
+    matches!(
+        name,
+        "shadow-offset"
+            | "inner-shadow-offset"
+            | "content-size"
+            | "view-origin"
+            | "cell-size"
+            | "segment-size"
+            | "action-button-size"
+            | "view-box"
+    )
+}
+
+/// 颜色属性名：含 `color` 子串、`-background`/`background-` 族或已知
+/// 状态色类名。梯度与颜色列表三键已在 `derive` 中先行分类。
 fn is_color_property_name(name: &str) -> bool {
     name.contains("color")
+        || name.ends_with("-background")
+        || name.starts_with("background-")
         || matches!(
             name,
             "background"
-                | "hover-background"
-                | "focus-background"
-                | "pressed-background"
-                | "background-hover"
-                | "background-focus"
-                | "background-disabled"
-                | "background-read-only"
-                | "background-filled"
-                | "background-filled-hover"
+                | "foreground"
                 | "focus-ring-error"
                 | "focus-ring-warning"
                 | "border-disabled"
                 | "text-disabled"
                 | "text-read-only"
+                | "error-border"
+                | "image-tint"
+                | "sdf-fill"
         )
 }
 
-/// 长度类属性名：精确集合加常见长度后缀。`line-height` 可能是无单位倍数，
-/// 不按 `-height` 后缀归类；裸 `size` 多为枚举档位，也不归类。
+/// 长度类属性名：精确集合加常见长度后缀。`line-height` 是无单位倍数、
+/// `padding`/`margin` 族是 Insets、裸 `size` 多为枚举档位，均不归类；
+/// `-size` 族多为逻辑像素长度（Icon 的 icon-size 枚举由声明覆盖）。
 fn is_length_property_name(name: &str) -> bool {
-    if name == "line-height" {
+    if name == "line-height" || is_insets_property_name(name) || is_vector2_property_name(name) {
         return false;
     }
     matches!(
         name,
-        "padding"
-            | "margin"
-            | "border-width"
+        "border-width"
             | "corner-radius"
             | "width"
             | "height"
@@ -614,9 +748,9 @@ fn is_length_property_name(name: &str) -> bool {
             | "indent"
             | "inline-indent"
             | "focus-ring-offset"
-            | "inner-shadow-offset"
+            | "inset"
     ) || [
-        "-padding", "-margin", "-width", "-height", "-radius", "-gap", "-spacing",
+        "-width", "-height", "-radius", "-gap", "-spacing", "-size", "-inset",
     ]
     .iter()
     .any(|suffix| name.ends_with(suffix))

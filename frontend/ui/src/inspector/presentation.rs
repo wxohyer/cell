@@ -1,5 +1,5 @@
-use eui::WidgetExt;
 use super::*;
+use eui::WidgetExt;
 
 #[derive(Default)]
 pub(super) struct Updates {
@@ -33,7 +33,9 @@ impl Updates {
             return;
         }
         scene.with_widget_mut_preserving_structure(id, |widget| {
-            let Some(widget) = widget.as_any_mut().downcast_mut::<W>() else { return; };
+            let Some(widget) = widget.as_any_mut().downcast_mut::<W>() else {
+                return;
+            };
             let layout_before = widget.invalidation().needs_layout();
             apply(widget);
             self.layouts += usize::from(!layout_before && widget.invalidation().needs_layout());
@@ -104,8 +106,18 @@ impl UiWidgetInspector {
             selection.map_or("请选择控件", |(title, _)| title.as_str()),
         );
         let icon = selection.and_then(|(_, icon)| icon.as_ref());
-        updates.visibility(ui, self.chrome.type_icon_visible, "selection", icon.is_some());
-        updates.visibility(ui, self.chrome.search_visible, "selection", selection.is_some());
+        updates.visibility(
+            ui,
+            self.chrome.type_icon_visible,
+            "selection",
+            icon.is_some(),
+        );
+        updates.visibility(
+            ui,
+            self.chrome.search_visible,
+            "selection",
+            selection.is_some(),
+        );
         updates.patch::<eui::Icon>(
             ui,
             self.chrome.type_icon,
@@ -200,7 +212,11 @@ impl UiWidgetInspector {
                         && field_matches_query(f, query)
                 }),
             ),
-            (self.chrome.padding_visible, "padding.section", padding_visible),
+            (
+                self.chrome.padding_visible,
+                "padding.section",
+                padding_visible,
+            ),
             (
                 self.chrome.coordinate_visible,
                 "coordinates.section",
@@ -226,11 +242,7 @@ impl UiWidgetInspector {
                     ui,
                     group,
                     "search.expand",
-                    |collapse| {
-                        collapse
-                            .item(key)
-                            .is_some_and(|item| !item.is_expanded())
-                    },
+                    |collapse| collapse.item(key).is_some_and(|item| !item.is_expanded()),
                     |collapse| {
                         collapse.set_expanded(key, true);
                     },
@@ -248,7 +260,9 @@ impl UiWidgetInspector {
                         .is_some_and(|item| item.label() != heading.label)
                 },
                 |group| {
-                    if let Some(item) = group.item_mut("slot") { item.set_label(&heading.label); }
+                    if let Some(item) = group.item_mut("slot") {
+                        item.set_label(&heading.label);
+                    }
                 },
             );
         }
@@ -407,6 +421,8 @@ impl UiWidgetInspector {
             };
             let source_text = if key.variant == "vector-v1" {
                 format!("上 · 右 · 下 · 左 · {label}")
+            } else if key.variant == "vector2-v1" {
+                format!("横 · 纵 · {label}")
             } else if key.variant == "font-family-v1" {
                 font_catalog::font_family_source_and_placeholder(label, spec).0
             } else {
@@ -444,17 +460,16 @@ impl UiWidgetInspector {
         } else if let Some(reset_id) = row.id("ui-row-reset") {
             // 非 attribute 字段：有默认值且当前值不同（或多选混合）时可重置。
             let enabled = editing
-                && spec.default_value.as_ref().is_some_and(|default| {
-                    spec.mixed || !matches_field_value(spec, default)
-                });
+                && spec
+                    .default_value
+                    .as_ref()
+                    .is_some_and(|default| spec.mixed || !matches_field_value(spec, default));
             const RESET_ICON_SIZE: f32 = 13.;
             updates.patch::<eui::Button>(
                 ui,
                 reset_id,
                 &key.field,
-                |button| {
-                    button.is_enabled() != enabled || button.icon_size() != RESET_ICON_SIZE
-                },
+                |button| button.is_enabled() != enabled || button.icon_size() != RESET_ICON_SIZE,
                 |button| {
                     button.set_icon_size(RESET_ICON_SIZE);
                     button.set_enabled(enabled);
@@ -468,32 +483,44 @@ impl UiWidgetInspector {
                     updates.patch::<eui::Checkbox>(
                         ui,
                         bool_id,
-                    &key.field,
-                    |widget| {
-                        widget.is_checked() != checked
-                            || widget.is_indeterminate() != spec.mixed
-                            || widget.is_enabled() != editing
-                    },
-                    |widget| {
-                        widget.set_checked(checked);
-                        widget.set_indeterminate(spec.mixed);
-                        widget.set_enabled(editing);
-                    },
-                );
+                        &key.field,
+                        |widget| {
+                            widget.is_checked() != checked
+                                || widget.is_indeterminate() != spec.mixed
+                                || widget.is_enabled() != editing
+                        },
+                        |widget| {
+                            widget.set_checked(checked);
+                            widget.set_indeterminate(spec.mixed);
+                            widget.set_enabled(editing);
+                        },
+                    );
                 }
             }
-            "vector-v1" => {
-                // CSS insets 顺序：上 右 下 左；1 值全同、2 值纵/横。
+            "vector-v1" | "vector2-v1" => {
+                // Insets：CSS 顺序 上 右 下 左（1 值全同、2 值纵/横）；
+                // Vector2：横 纵（1 值全同，逗号分隔亦可）。
                 let parsed: Vec<f64> = spec
                     .value
-                    .split_whitespace()
+                    .split(|ch: char| ch.is_whitespace() || ch == ',')
+                    .filter(|part| !part.is_empty())
                     .filter_map(|part| part.trim_end_matches("px").parse().ok())
                     .collect();
-                let values = match parsed.as_slice() {
-                    [all] => [*all; 4],
-                    [vertical, horizontal] => [*vertical, *horizontal, *vertical, *horizontal],
-                    [top, right, bottom, left] => [*top, *right, *bottom, *left],
-                    _ => [0.0; 4],
+                let values: Vec<f64> = if key.variant == "vector2-v1" {
+                    match parsed.as_slice() {
+                        [all] => vec![*all; 2],
+                        [x, y, ..] => vec![*x, *y],
+                        _ => vec![0.0; 2],
+                    }
+                } else {
+                    match parsed.as_slice() {
+                        [all] => vec![*all; 4],
+                        [vertical, horizontal] => {
+                            vec![*vertical, *horizontal, *vertical, *horizontal]
+                        }
+                        [top, right, bottom, left] => vec![*top, *right, *bottom, *left],
+                        _ => vec![0.0; 4],
+                    }
                 };
                 for (index, value) in values.into_iter().enumerate() {
                     if let Some(id) = row.id(&format!("ui-row-v{index}")) {
@@ -691,18 +718,18 @@ impl UiWidgetInspector {
                     updates.patch::<AlignmentStripWidget>(
                         ui,
                         align_id,
-                    &key.field,
-                    |widget| {
-                        widget.selected() != AlignmentChoice::parse(&spec.value)
-                            || widget.is_enabled() != editing
-                            || widget.axis() != axis
-                    },
-                    |widget| {
-                        widget.set_axis(axis);
-                        widget.set_selected(AlignmentChoice::parse(&spec.value));
-                        widget.set_enabled(editing);
-                    },
-                );
+                        &key.field,
+                        |widget| {
+                            widget.selected() != AlignmentChoice::parse(&spec.value)
+                                || widget.is_enabled() != editing
+                                || widget.axis() != axis
+                        },
+                        |widget| {
+                            widget.set_axis(axis);
+                            widget.set_selected(AlignmentChoice::parse(&spec.value));
+                            widget.set_enabled(editing);
+                        },
+                    );
                 }
             }
             "anchor-v1" => {
@@ -710,13 +737,13 @@ impl UiWidgetInspector {
                     updates.patch::<AnchorPresetPickerWidget>(
                         ui,
                         anchor_id,
-                    &key.field,
-                    |picker| picker.value() != spec.value || picker.is_enabled() != editing,
-                    |picker| {
-                        picker.set_value(&spec.value);
-                        picker.set_enabled(editing);
-                    },
-                );
+                        &key.field,
+                        |picker| picker.value() != spec.value || picker.is_enabled() != editing,
+                        |picker| {
+                            picker.set_value(&spec.value);
+                            picker.set_enabled(editing);
+                        },
+                    );
                 }
             }
             "toggle-v1" => {
@@ -725,18 +752,20 @@ impl UiWidgetInspector {
                     updates.patch::<eui::Button>(
                         ui,
                         toggle_id,
-                    &key.field,
-                    |button| button.label() != label || button.is_enabled() != editing,
-                    |button| {
-                        button.set_label(&label);
-                        button.set_enabled(editing);
-                    },
-                );
+                        &key.field,
+                        |button| button.label() != label || button.is_enabled() != editing,
+                        |button| {
+                            button.set_label(&label);
+                            button.set_enabled(editing);
+                        },
+                    );
                 }
             }
             "label-v1" => {}
             _ => {
-                let Some(id) = row.id("ui-row-text") else { return; };
+                let Some(id) = row.id("ui-row-text") else {
+                    return;
+                };
                 self.present_text(ui, id, key, spec, frame, editing, updates);
                 if key.variant == "color-v1" {
                     self.sync_color_row(ui, key, spec, editing, updates);
@@ -829,9 +858,7 @@ impl UiWidgetInspector {
                 submission
                     .and_then(|item| item.pending.as_ref().map(|pending| pending.value.as_str()))
             })
-            .or_else(|| {
-                ((!focused && !self.has_draft_lease(key)) || accepted).then_some(display)
-            });
+            .or_else(|| ((!focused && !self.has_draft_lease(key)) || accepted).then_some(display));
         if matches!(key.variant.as_str(), "number-v1" | "slider-v1") {
             let value = value.and_then(|value| value.parse::<f64>().ok());
             // bounds/step 来自描述符元数据，随 spec 走，不再按字段名查表。

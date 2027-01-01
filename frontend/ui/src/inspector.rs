@@ -10,7 +10,7 @@ use editor_ui_shared::{
     ParsedTemplate, TemplateInstance,
     inspector::{
         CollapseMemory, InspectorChange, InspectorController, InspectorDomain, RowKey, RowSpec,
-        RowState,
+        RowState, row_window,
     },
 };
 use eui::{
@@ -114,6 +114,7 @@ impl InspectorDomain for Fields {
 /// 检查器静态框架控件句柄，初始化时一次性绑定。
 struct InspectorChromeIds {
     container: WidgetId,
+    scroll: WidgetId,
     title: WidgetId,
     type_icon: WidgetId,
     type_icon_visible: WidgetId,
@@ -141,6 +142,7 @@ impl InspectorChromeIds {
     fn new(id: &impl Fn(&str) -> Result<WidgetId, DeclarativeError>) -> Result<Self, DeclarativeError> {
         Ok(Self {
             container: id("ui-inspector-basic-rows")?,
+            scroll: id("ui-inspector-scroll")?,
             title: id("ui-inspector")?,
             type_icon: id("ui-inspector-type-icon")?,
             type_icon_visible: id("ui-inspector-type-icon-visible")?,
@@ -190,6 +192,10 @@ pub struct UiWidgetInspector {
     event_order: Vec<String>,
     row_state: BTreeMap<Key, RowRecord>,
     current: Vec<Key>,
+    /// 真正挂载的行（虚拟化时为窗口子集，其余等于 current）。
+    mounted_current: Vec<Key>,
+    /// 虚拟化窗口桶（滚动偏移/视口按行高量化），变化才重挂窗口。
+    window_bucket: Option<(i32, i32)>,
     repaint: BTreeSet<Key>,
     focused: Option<WidgetId>,
     theme: Option<eui::Theme>,
@@ -235,6 +241,8 @@ impl UiWidgetInspector {
             event_order: Vec::new(),
             row_state: BTreeMap::new(),
             current: Vec::new(),
+            mounted_current: Vec::new(),
+            window_bucket: None,
             repaint: BTreeSet::new(),
             focused: None,
             theme: None,
@@ -482,41 +490,137 @@ impl UiWidgetInspector {
             .collect()
     }
 
+    /// 属性行估算高度（属性行模板固定 46px）。
+    const ATTRIBUTE_ROW_HEIGHT: f32 = 46.0;
+    /// 属性行数超过此阈值才启用窗口化挂载。
+    const VIRTUALIZE_ATTRIBUTE_ROWS: usize = 72;
+
+    fn scroll_metrics(&self, ui: &DeclarativeUi) -> Option<(f32, f32)> {
+        ui.runtime().scene().with_widget(self.chrome.scroll, |widget| {
+            widget.as_any().downcast_ref::<eui::widgets::ScrollView>().map(|scroll| {
+                (scroll.scroll_offset().y, scroll.viewport_rect().size().y)
+            })
+        }).flatten()
+    }
+
+    /// 宿主帧管线用：滚动窗口桶变化且虚拟化生效时需要一次 sync 重挂窗口。
+    pub fn needs_virtual_sync(&self, ui: &DeclarativeUi) -> bool {
+        if self.window_bucket.is_none() {
+            return false;
+        }
+        self.scroll_metrics(ui).is_some_and(|(offset, viewport)| {
+            Some((
+                (offset / Self::ATTRIBUTE_ROW_HEIGHT).floor() as i32,
+                (viewport / Self::ATTRIBUTE_ROW_HEIGHT).floor() as i32,
+            )) != self.window_bucket
+        })
+    }
+
     fn mount(
         &mut self,
         ui: &mut DeclarativeUi,
         desired: Vec<Key>,
         updates: &mut Updates,
     ) -> Result<Vec<String>, DeclarativeError> {
-        if desired == self.current {
+        let has_core = self
+            .schema
+            .iter()
+            .any(|spec| groups::is_core_typography_attribute(&spec.key));
+        let attribute_keys: Vec<Key> = desired
+            .iter()
+            .filter(|key| {
+                key.field.starts_with("attribute.")
+                    && !groups::is_typography_attribute(&key.field, has_core)
+            })
+            .cloned()
+            .collect();
+        // 窗口化：仅搜索为空、属性行足够多且视口已知时启用。焦点/草稿/
+        // 已提交待回执行钉住不卸载，避免滚动丢失编辑状态。
+        let mut window = None;
+        let mut bucket = None;
+        if self.search_query.is_empty()
+            && attribute_keys.len() > Self::VIRTUALIZE_ATTRIBUTE_ROWS
+            && let Some((offset, viewport)) = self.scroll_metrics(ui)
+            && viewport > 0.0
+        {
+            bucket = Some((
+                (offset / Self::ATTRIBUTE_ROW_HEIGHT).floor() as i32,
+                (viewport / Self::ATTRIBUTE_ROW_HEIGHT).floor() as i32,
+            ));
+            let heights = vec![Self::ATTRIBUTE_ROW_HEIGHT; attribute_keys.len()];
+            // 属性组在滚动内容中的大致起点：其上方分组行数估算。偏移先扣
+            // 掉上方估算高度，窗口计算只针对属性组自身坐标。
+            let above = desired.len().saturating_sub(attribute_keys.len()) as f32
+                * Self::ATTRIBUTE_ROW_HEIGHT
+                * 0.5;
+            let win = row_window(&heights, (offset - above).max(0.0), viewport, 12);
+            let mut mounted: BTreeSet<Key> =
+                attribute_keys[win.range.clone()].iter().cloned().collect();
+            if let Some(focused) = self.focused.and_then(|id| self.rows.owner_for_widget(id)) {
+                mounted.insert(focused.clone());
+            }
+            for (key, record) in &self.row_state {
+                if record.draft_lease.is_some()
+                    || record.submitted.as_ref().is_some_and(|item| item.pending.is_some())
+                {
+                    mounted.insert(key.clone());
+                }
+            }
+            window = Some(groups::AttributeWindow {
+                mounted,
+                top_spacer: win.top_spacer,
+                bottom_spacer: win.bottom_spacer,
+            });
+        }
+        if desired == self.current && bucket == self.window_bucket {
             return Ok(Vec::new());
         }
-        let old: BTreeSet<_> = self.current.iter().collect();
-        let mounted: Vec<_> = desired
+        let mounted_desired: Vec<Key> = match &window {
+            Some(window) => desired
+                .iter()
+                .filter(|key| {
+                    !attribute_keys.contains(key) || window.mounted.contains(key)
+                })
+                .cloned()
+                .collect(),
+            None => desired.clone(),
+        };
+        let old: BTreeSet<_> = self.mounted_current.iter().collect();
+        let mounted: Vec<_> = mounted_desired
             .iter()
             .filter(|key| !old.contains(key))
             .map(|key| key.field.clone())
             .collect();
         let active: BTreeSet<_> = desired.iter().collect();
         let theme = ui.theme();
-        updates.layouts += self
-            .rows
-            .reconcile(ui.runtime_mut().scene_mut(), &desired, self.schema.iter().any(|spec| groups::is_core_typography_attribute(&spec.key)), &theme)?;
+        updates.layouts += self.rows.reconcile_windowed(
+            ui.runtime_mut().scene_mut(),
+            &desired,
+            has_core,
+            &theme,
+            window.as_ref(),
+        )?;
         updates.mounted = mounted.len();
-        updates.removed = old.difference(&active).count();
-        self.controller.set_rows(
-            &desired
-                .iter()
-                .map(|key| RowSpec {
-                    key: key.clone(),
-                    dependencies: vec![key.field.clone()],
-                })
-                .collect::<Vec<_>>(),
-        );
-        self.row_state.retain(|key, _| active.contains(key));
+        updates.removed = old
+            .difference(&mounted_desired.iter().collect::<BTreeSet<_>>())
+            .count();
+        if desired != self.current {
+            self.controller.set_rows(
+                &desired
+                    .iter()
+                    .map(|key| RowSpec {
+                        key: key.clone(),
+                        dependencies: vec![key.field.clone()],
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            self.row_state.retain(|key, _| active.contains(key));
+        }
         self.event_leases
             .retain(|id, _| self.rows.owner_for_widget(*id).is_some());
         self.current = desired;
+        self.mounted_current = mounted_desired;
+        self.window_bucket = bucket;
         Ok(mounted)
     }
 
@@ -619,6 +723,11 @@ impl UiWidgetInspector {
         };
         if structure {
             affected.extend(self.mount(ui, self.find_rows(frame.as_ref(), owner), &mut updates)?);
+        } else if self.needs_virtual_sync(ui) {
+            // 纯滚动跨过窗口桶：只重挂窗口行，值投影由 row_state 保留，
+            // 新挂载行经 affected 走常规 present。
+            let desired = self.current.clone();
+            affected.extend(self.mount(ui, desired, &mut updates)?);
         }
 
         let mut paint = std::mem::take(&mut self.repaint);
@@ -709,6 +818,9 @@ impl UiWidgetInspector {
         self.source = cursor;
         if let Some(frame) = self.frame.clone() {
             for key in paint {
+                if !self.rows.is_mounted(&key) {
+                    continue;
+                }
                 if let Some(value) = self.row_state.get(&key).and_then(|r| r.value.clone()) {
                     match value {
                         InspectorValue::Field(spec) => {

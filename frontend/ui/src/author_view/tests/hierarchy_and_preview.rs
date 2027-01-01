@@ -55,7 +55,6 @@ fn layout_icons_are_specific_and_aliases_keep_their_semantics() {
         author_widget_icon("HorizontalBox")
     );
     for (tag, icon) in [
-        ("BorderBeam", builtin::widgets::BORDER_BEAM),
         ("ColorPicker", builtin::widgets::COLOR_PICKER),
         ("ProgressBar", builtin::widgets::PROGRESS_BAR),
     ] {

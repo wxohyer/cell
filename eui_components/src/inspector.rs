@@ -1,8 +1,8 @@
 //! 编辑器共用的双列属性行、属性页外壳和动态行挂载容器。
 
 use eui::{
-    DeclarativeError, HBox, SizeBox, VBox, WidgetChildPolicy, WidgetDescriptor,
-    WidgetFactoryRegistry, WidgetRef,
+    DeclarativeError, HBox, SizeBox, UiScene, VBox, Widget, WidgetChildPolicy, WidgetDescriptor,
+    WidgetExt, WidgetFactoryRegistry, WidgetId, WidgetRef, WidgetVisibility,
     layout::{Align, LinearSlot},
 };
 use math::Vec2;
@@ -335,6 +335,120 @@ pub fn inspector_row(caption_text: &str, editor: WidgetRef) -> WidgetRef {
     row.set_height(Some(INSPECTOR_ROW_HEIGHT));
     row.set_padding(Vec2::ZERO);
     Box::new(row)
+}
+
+/// 共享补丁助手：先只读比较，值未变不写，避免无谓重绘。各领域检查器
+/// （场景/粒子/UI）共用，不再各复制一份 show/checked/select。
+pub fn patch_widget<W: Widget + 'static>(
+    scene: &mut UiScene,
+    id: WidgetId,
+    needed: impl FnOnce(&W) -> bool,
+    apply: impl FnOnce(&mut W),
+) -> Option<bool> {
+    if scene.with_widget(id, |widget| {
+        widget.as_any().downcast_ref::<W>().is_some_and(needed)
+    }) != Some(true)
+    {
+        return None;
+    }
+    scene.with_widget_mut_preserving_structure(id, |widget| {
+        let widget = widget.as_any_mut().downcast_mut::<W>().unwrap();
+        apply(widget);
+        widget.invalidation().needs_layout()
+    })
+}
+
+pub fn set_visible(scene: &mut UiScene, id: WidgetId, visible: bool) {
+    let visibility = if visible {
+        WidgetVisibility::Visible
+    } else {
+        WidgetVisibility::Collapsed
+    };
+    patch_widget::<eui::Visibility>(
+        scene,
+        id,
+        |widget| widget.visibility() != visibility,
+        |widget| widget.set_visibility(visibility),
+    );
+}
+
+pub fn set_button_enabled(scene: &mut UiScene, id: WidgetId, enabled: bool) {
+    patch_widget::<eui::Button>(
+        scene,
+        id,
+        |button| button.is_enabled() != enabled,
+        |button| button.set_enabled(enabled),
+    );
+}
+
+pub fn set_checked(scene: &mut UiScene, id: WidgetId, value: bool, enabled: bool) {
+    patch_widget::<eui::Checkbox>(
+        scene,
+        id,
+        |checkbox| checkbox.is_checked() != value || checkbox.is_enabled() != enabled,
+        |checkbox| {
+            checkbox.set_checked(value);
+            checkbox.set_enabled(enabled);
+        },
+    );
+}
+
+/// 数值行同步：启用态与值（保留草稿/有错误时不覆盖）一次补丁。
+pub fn set_number(
+    scene: &mut UiScene,
+    id: WidgetId,
+    value: Option<f64>,
+    enabled: bool,
+    preserve_draft: bool,
+) {
+    patch_widget::<eui::InputNumber>(
+        scene,
+        id,
+        |input| {
+            input.is_enabled() != enabled
+                || (!preserve_draft
+                    && input.error().is_none()
+                    && value.is_some_and(|value| input.value() != value))
+        },
+        |input| {
+            input.set_enabled(enabled);
+            if !preserve_draft
+                && input.error().is_none()
+                && let Some(value) = value
+            {
+                input.set_value(value);
+            }
+        },
+    );
+}
+
+/// 取消一组数值控件的未确认草稿并退休编辑会话。
+pub fn cancel_number_drafts(scene: &mut UiScene, ids: impl IntoIterator<Item = WidgetId>) {
+    for id in ids {
+        patch_widget::<eui::InputNumber>(
+            scene,
+            id,
+            |input| input.has_unconfirmed_edit() || input.error().is_some(),
+            |input| {
+                input.cancel_edit();
+                input.clear_error();
+            },
+        );
+        scene.retire_widget_edit_session(id, true);
+    }
+}
+
+pub fn has_unconfirmed_number_draft(scene: &UiScene, ids: impl IntoIterator<Item = WidgetId>) -> bool {
+    ids.into_iter().any(|id| {
+        scene
+            .with_widget(id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .is_some_and(eui::InputNumber::has_unconfirmed_edit)
+            })
+            .unwrap_or(false)
+    })
 }
 
 #[cfg(test)]

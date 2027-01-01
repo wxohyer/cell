@@ -3,6 +3,8 @@ use editor_ui_shared::TemplateInstance;
 use eui::{BuildOutput, DeclarativeError, UiScene, WidgetId};
 use eui_components::inspector::InspectorPanel;
 
+use std::collections::BTreeSet;
+
 use super::{Key, is_coordinate, templates};
 
 const CONTAINERS: [&str; 9] = [
@@ -84,12 +86,15 @@ impl InspectorRowGroups {
             .collect()
     }
 
-    pub fn reconcile(
+    /// 属性组窗口化挂载：`attribute` 为 Some 时属性组只挂载窗口内（及
+    /// 钉住）的行，上下占位撑起滚动尺寸；其余分组全量挂载。
+    pub fn reconcile_windowed(
         &mut self,
         scene: &mut UiScene,
         desired: &[Key],
         has_core_typography: bool,
         theme: &eui::Theme,
+        attribute: Option<&AttributeWindow>,
     ) -> Result<usize, DeclarativeError> {
         self.has_core_typography = has_core_typography;
         let mut groups: [Vec<Key>; CONTAINERS.len()] = Default::default();
@@ -97,10 +102,42 @@ impl InspectorRowGroups {
             groups[group(&key.field, has_core_typography)].push(key.clone());
         }
         let mut layouts = 0;
-        for (panel, keys) in self.panels.iter_mut().zip(groups) {
-            layouts +=
-                usize::from(panel.reconcile(scene, &keys, |key| templates::build(key, theme))?);
+        for (index, (panel, keys)) in self.panels.iter_mut().zip(groups).enumerate() {
+            if index == 4
+                && let Some(window) = attribute
+            {
+                let mounted: Vec<Key> = keys
+                    .into_iter()
+                    .filter(|key| window.mounted.contains(key))
+                    .collect();
+                layouts += usize::from(panel.reconcile_windowed(
+                    scene,
+                    &mounted,
+                    window.top_spacer,
+                    window.bottom_spacer,
+                    |key| templates::build(key, theme),
+                )?);
+            } else {
+                layouts += usize::from(
+                    panel.reconcile(scene, &keys, |key| templates::build(key, theme))?,
+                );
+            }
         }
         Ok(layouts)
     }
+
+    /// 某行当前是否真正挂载（虚拟化窗口外为 false）。
+    pub fn is_mounted(&self, key: &Key) -> bool {
+        self.panels[group(&key.field, self.has_core_typography)]
+            .order()
+            .contains(key)
+    }
+}
+
+
+/// 属性组虚拟化窗口：挂载集合（含钉住行）与上下占位高度。
+pub(super) struct AttributeWindow {
+    pub mounted: BTreeSet<Key>,
+    pub top_spacer: f32,
+    pub bottom_spacer: f32,
 }

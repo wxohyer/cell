@@ -1158,24 +1158,44 @@ impl UiScene {
             .pointer
             .map(|pointer| pointer.position)
             .or(self.pointer_router.last_position);
+        let blocking_overlay_owner = position
+            .and_then(|pos| self.overlays.topmost_blocking(pos).map(|entry| entry.owner));
         let pointer_path = if input.scroll_started
             || input.scroll_ended
             || input.scroll_delta.length_squared() > f32::EPSILON
         {
             position.map(|pos| {
-                if scratch.blocking_overlay_path.is_empty() {
-                    pointer_event_path(self.root(), pos)
-                } else {
+                if !scratch.blocking_overlay_path.is_empty() {
                     scratch.blocking_overlay_path.clone()
+                } else if let Some(overlay_path) = blocking_overlay_path_from_manager(
+                    self.root(),
+                    &self.widget_index,
+                    &self.overlays,
+                    pos,
+                ) {
+                    overlay_path
+                } else {
+                    pointer_event_path(self.root(), pos)
                 }
             })
         } else {
             None
         };
+        // 当存在阻断式浮层（Select/Dropdown/Modal/Drawer/Window 等）时，
+        // 滚动与手势周期仅限浮层自身及其内部后代，禁止穿透到背后的祖先 ScrollView/Panel。
+        let scroll_path: Option<&[WidgetId]> = pointer_path.as_deref().map(|path| {
+            if let Some(owner) = blocking_overlay_owner
+                && let Some(idx) = path.iter().rposition(|&id| id == owner)
+            {
+                &path[idx..]
+            } else {
+                path
+            }
+        });
 
         if input.scroll_started {
             let mut targets: Vec<WidgetId> = self.active_widgets.iter().copied().collect();
-            if let Some(path) = &pointer_path {
+            if let Some(path) = scroll_path {
                 for &id in path {
                     if !targets.contains(&id) {
                         targets.push(id);
@@ -1200,11 +1220,14 @@ impl UiScene {
         }
 
         if input.scroll_delta.length_squared() > f32::EPSILON {
-            if let (Some(position), Some(path)) = (position, pointer_path.as_ref()) {
+            if let (Some(position), Some(path), Some(bounded_scroll_path)) =
+                (position, pointer_path.as_ref(), scroll_path)
+            {
                 if let Some(&target) = path.last() {
                     let prev_index_dirty = self.widget_index_dirty;
                     let prev_paths_dirty = self.widget_paths_dirty;
                     let prev_dirty = self.dirty;
+                    scratch.wheel_bubble_barrier = blocking_overlay_owner;
                     let touchpad_consumed = input.touchpad_scroll
                         && dispatch_event_along_path(
                             self.root.as_mut(),
@@ -1221,6 +1244,7 @@ impl UiScene {
                             scratch,
                         );
                     if touchpad_consumed {
+                        scratch.wheel_bubble_barrier = None;
                         self.notify_widget_state_change();
                         frame.wheel_consumed = true;
                     } else {
@@ -1247,12 +1271,13 @@ impl UiScene {
                             frame,
                             scratch,
                         );
+                        scratch.wheel_bubble_barrier = None;
                         let scroll_result = if stopped {
                             ScrollDispatchResult::Unconsumed
                         } else {
                             scroll_along_path(
                                 self.root.as_mut(),
-                                path,
+                                bounded_scroll_path,
                                 wheel_delta,
                                 input.scroll_touch_active,
                                 input.scroll_momentum,
@@ -1260,8 +1285,9 @@ impl UiScene {
                             )
                         };
                         let scrolled = scroll_result != ScrollDispatchResult::Unconsumed;
-                        frame.wheel_consumed |=
-                            stopped || scroll_result == ScrollDispatchResult::Scrolled;
+                        frame.wheel_consumed |= stopped
+                            || scroll_result == ScrollDispatchResult::Scrolled
+                            || blocking_overlay_owner.is_some();
                         let pure_scroll = !stopped
                             && scrolled
                             && self.overlays.entries().is_empty()
@@ -1282,11 +1308,18 @@ impl UiScene {
                         }
                     }
                 }
+            } else if self
+                .overlays
+                .entries()
+                .iter()
+                .any(|entry| entry.pointer_policy == crate::OverlayPointerPolicy::BlockAll)
+            {
+                frame.wheel_consumed = true;
             }
         }
         if input.scroll_ended || input.window_focused == Some(false) {
             let mut targets: Vec<WidgetId> = self.active_widgets.iter().copied().collect();
-            if let Some(path) = &pointer_path {
+            if let Some(path) = scroll_path {
                 for &id in path {
                     if !targets.contains(&id) {
                         targets.push(id);
@@ -1413,12 +1446,24 @@ impl UiScene {
         if let Some(events) = &transaction.semantic {
             for kind in events {
                 if let UiEventKind::Zoom { position, .. } = kind {
-                    let path = if scratch.blocking_overlay_path.is_empty() {
-                        pointer_event_path(self.root(), *position)
-                    } else {
+                    let blocking_overlay_owner = self
+                        .overlays
+                        .topmost_blocking(*position)
+                        .map(|entry| entry.owner);
+                    let path = if !scratch.blocking_overlay_path.is_empty() {
                         scratch.blocking_overlay_path.clone()
+                    } else if let Some(overlay_path) = blocking_overlay_path_from_manager(
+                        self.root(),
+                        &self.widget_index,
+                        &self.overlays,
+                        *position,
+                    ) {
+                        overlay_path
+                    } else {
+                        pointer_event_path(self.root(), *position)
                     };
                     if let Some(&target) = path.last() {
+                        scratch.wheel_bubble_barrier = blocking_overlay_owner;
                         let stopped = dispatch_event_along_path(
                             self.root_mut_for_input(),
                             &path,
@@ -1429,7 +1474,8 @@ impl UiScene {
                             frame,
                             scratch,
                         );
-                        frame.wheel_consumed |= stopped;
+                        scratch.wheel_bubble_barrier = None;
+                        frame.wheel_consumed |= stopped || blocking_overlay_owner.is_some();
                     }
                     continue;
                 }

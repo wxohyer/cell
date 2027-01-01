@@ -48,9 +48,11 @@ impl Widget for Select {
     ) {
         if ctx.phase() == super::super::widget::UiEventPhase::Target
             && let super::super::widget::UiEventKind::Wheel(wheel) = &event.kind
-            && self.scroll_popup(wheel.position, wheel.delta.y)
+            && self.open
         {
-            ctx.request_paint();
+            if self.scroll_popup(wheel.position, wheel.delta.y) {
+                ctx.request_paint();
+            }
             ctx.stop_propagation();
             return;
         }
@@ -340,6 +342,14 @@ impl crate::widgets::widget::WidgetSurface for Select {
                 collector.request(icon, group_icon_rect(&self.style, bounds));
             }
         }
+    }
+
+    fn accepts_wheel_input_at(&self, position: Vec2) -> bool {
+        self.open
+            && self.enabled
+            && self
+                .popup_bounds()
+                .is_some_and(|bounds| rect_contains(bounds, position))
     }
 }
 

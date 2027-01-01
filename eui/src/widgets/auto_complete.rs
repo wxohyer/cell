@@ -476,6 +476,44 @@ impl AutoComplete {
             .find_map(|(index, bounds)| rect_contains(*bounds, position).then_some(*index))
     }
 
+    fn is_popup_scrollable(&self) -> bool {
+        let visible = self.style.max_visible_options.max(1);
+        self.options.len() > visible
+    }
+
+    fn scroll_popup(&mut self, position: Vec2, delta_y: f32) -> bool {
+        if !self.open
+            || !self.is_popup_scrollable()
+            || !delta_y.is_finite()
+            || delta_y == 0.0
+            || !rect_contains(self.popup_bounds, position)
+        {
+            return false;
+        }
+        let visible = self.style.max_visible_options.max(1);
+        let max_start = self.options.len().saturating_sub(visible);
+        let step = (delta_y.abs() / self.style.option_height.max(1.0)).ceil() as usize;
+        let next = if delta_y > 0.0 {
+            self.visible_start.saturating_add(step).min(max_start)
+        } else {
+            self.visible_start.saturating_sub(step)
+        };
+        if next == self.visible_start {
+            return false;
+        }
+        self.visible_start = next;
+        self.refresh_option_geometry();
+        self.hovered = self.hit_option(position);
+        if self
+            .hovered
+            .is_some_and(|index| !self.options[index].disabled)
+        {
+            self.highlighted = self.hovered;
+        }
+        self.dirty = true;
+        true
+    }
+
     fn sync_text_action(&mut self, ctx: &mut EventContext<'_>) {
         if self.last_text == self.input.text() {
             return;
@@ -729,6 +767,12 @@ impl Widget for AutoComplete {
                     ctx.request_paint();
                 }
             }
+            UiEventKind::Wheel(wheel) if self.open => {
+                if self.scroll_popup(wheel.position, wheel.delta.y) {
+                    ctx.request_paint();
+                }
+                ctx.stop_propagation();
+            }
             UiEventKind::FocusNavigation(_)
             | UiEventKind::Wheel(_)
             | UiEventKind::Frame { .. } => {}
@@ -859,6 +903,9 @@ impl crate::widgets::widget::WidgetSurface for AutoComplete {
         self.input.arrange_in_slot(rect);
         self.update_popup_bounds();
         self.layout_dirty = false;
+    }
+    fn accepts_wheel_input_at(&self, position: Vec2) -> bool {
+        self.open && self.input.is_enabled() && rect_contains(self.popup_bounds, position)
     }
 }
 

@@ -270,12 +270,12 @@ impl Widget for TimePicker {
                 ctx.apply_widget_update(out);
                 ctx.request_paint();
             }
-            UiEventKind::Wheel(wheel) if target || bubble => {
+            UiEventKind::Wheel(wheel) if (target || bubble) && self.open => {
                 if let Some(out) = self.scroll_at(wheel.position, wheel.delta) {
                     ctx.apply_widget_update(out);
-                    ctx.stop_propagation();
                     ctx.request_paint();
                 }
+                ctx.stop_propagation();
             }
             _ => {}
         }

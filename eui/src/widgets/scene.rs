@@ -433,6 +433,8 @@ pub(super) struct FrameRoutingScratch {
     bounded_semantics_edges: Option<Vec<(WidgetId, WidgetId, usize)>>,
     /// 指针命中的最高浮层路径。路径之外的控件不会收到本帧指针，避免事件穿透。
     blocking_overlay_path: Vec<WidgetId>,
+    /// 滚轮/触控板/缩放事件不得穿透的阻断浮层拥有者（Capture/Bubble 不越过该节点向上分发）。
+    wheel_bubble_barrier: Option<WidgetId>,
     clipboard_intents: Vec<crate::ClipboardIntent>,
     motion_delta_seconds: f32,
     motion_theme: MotionTheme,

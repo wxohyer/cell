@@ -3361,3 +3361,392 @@ fn window_blur_cancels_active_pointer_capture() {
         "pointer capture must be cancelled on window blur"
     );
 }
+
+#[test]
+fn select_popup_wheel_never_scrolls_ancestor_scroll_view_even_at_bounds_or_without_pointer() {
+    use crate::widgets::widget::BoundedSemanticsWidget;
+
+    let options: Vec<String> = (1..=20).map(|i| format!("Option {i}")).collect();
+    let mut select = Select::new(options);
+    select.set_popup_row_limit(Some(5));
+    select.set_open(true);
+    let select_id = select.id();
+
+    let mut tall_spacer = SizeBox::new().with_child(Label::new("Spacer"));
+    tall_spacer.set_height(Some(800.0));
+    let mut content = VBox::new();
+    content.push(select);
+    content.push(tall_spacer);
+
+    let scroll = ScrollView::with_content(Box::new(content));
+    let scroll_id = scroll.id();
+    let mut scene = UiScene::new(scroll);
+    let size = Vec2::new(360.0, 260.0);
+    scene.update(size, UiInput::default());
+
+    let outer_range = scene
+        .widget(scroll_id)
+        .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+        .unwrap()
+        .vertical_scroll_range();
+    assert!(outer_range > 0.0, "outer ScrollView should be scrollable");
+
+    let popup = scene
+        .widget(select_id)
+        .and_then(|w| w.as_any().downcast_ref::<Select>())
+        .and_then(Select::popup_bounds)
+        .expect("select popup should be open");
+    let popup_center = (popup.min + popup.max) * 0.5;
+
+    let first_option_label = |scene: &UiScene| {
+        scene
+            .widget(select_id)
+            .and_then(|w| w.as_any().downcast_ref::<Select>())
+            .and_then(|s| s.semantics_children().into_iter().next())
+            .and_then(|child| child.semantics.label)
+    };
+    assert_eq!(first_option_label(&scene).as_deref(), Some("Option 1"));
+
+    // Scroll popup down mid-list (Select::scroll_popup scrolls down when delta.y < 0).
+    let mid = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: popup_center,
+                ..Default::default()
+            }),
+            scroll_delta: Vec2::new(0.0, -40.0),
+            ..Default::default()
+        },
+    );
+    assert!(mid.wheel_consumed);
+    assert_ne!(
+        first_option_label(&scene).as_deref(),
+        Some("Option 1"),
+        "popup should have scrolled down"
+    );
+    assert_eq!(
+        scene
+            .widget(scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .scroll_offset()
+            .y,
+        0.0,
+        "outer ScrollView must not move while scrolling Select popup"
+    );
+
+    // Scroll far past the bottom and far past the top of the popup.
+    for delta_y in [-400.0, -400.0, 400.0, 400.0] {
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: popup_center,
+                    ..Default::default()
+                }),
+                scroll_delta: Vec2::new(0.0, delta_y),
+                ..Default::default()
+            },
+        );
+        assert!(frame.wheel_consumed);
+        assert_eq!(
+            scene
+                .widget(scroll_id)
+                .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+                .unwrap()
+                .scroll_offset()
+                .y,
+            0.0,
+            "outer ScrollView must not scroll when Select popup hits bounds (delta_y={delta_y})"
+        );
+    }
+
+    // Wheel event arriving with pointer: None (falling back to last_position inside popup).
+    let no_pointer = scene.update(
+        size,
+        UiInput {
+            pointer: None,
+            scroll_delta: Vec2::new(0.0, 120.0),
+            ..Default::default()
+        },
+    );
+    assert!(no_pointer.wheel_consumed);
+    assert_eq!(
+        scene
+            .widget(scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .scroll_offset()
+            .y,
+        0.0,
+        "outer ScrollView must not scroll on wheel with pointer=None while Select popup is open"
+    );
+
+    // Once Select closes, wheel at the same position scrolls the outer ScrollView normally.
+    scene
+        .with_widget_mut_as::<Select, _>(select_id, |s| s.set_open(false))
+        .unwrap();
+    scene.update(size, UiInput::default());
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: popup_center,
+                ..Default::default()
+            }),
+            scroll_delta: Vec2::new(0.0, 80.0),
+            ..Default::default()
+        },
+    );
+    assert!(
+        scene
+            .widget(scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .scroll_offset()
+            .y
+            > 0.0,
+        "outer ScrollView should scroll normally after Select closes"
+    );
+}
+
+#[test]
+fn blocking_overlays_block_ancestor_scroll_view_and_allow_inner_scroll_view() {
+    // 1. Open Popover inside a ScrollView must block wheel events from reaching the ScrollView.
+    let mut popover = Popover::new("Floating details");
+    popover.set_visible(true);
+    let mut tall_bg = SizeBox::new().with_child(Label::new("Background content"));
+    tall_bg.set_height(Some(900.0));
+    let mut pop_content = VBox::new();
+    pop_content.push(popover);
+    pop_content.push(tall_bg);
+    let outer_pop_scroll = ScrollView::with_content(Box::new(pop_content));
+    let outer_pop_scroll_id = outer_pop_scroll.id();
+
+    let mut pop_scene = UiScene::new(outer_pop_scroll);
+    let size = Vec2::new(480.0, 360.0);
+    pop_scene.update(size, UiInput::default());
+    assert!(
+        pop_scene
+            .widget(outer_pop_scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .vertical_scroll_range()
+            > 0.0,
+        "outer ScrollView behind Popover should be scrollable"
+    );
+    let pop_frame = pop_scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(120.0, 120.0),
+                ..Default::default()
+            }),
+            scroll_delta: Vec2::new(0.0, 80.0),
+            ..Default::default()
+        },
+    );
+    assert!(pop_frame.wheel_consumed);
+    assert_eq!(
+        pop_scene
+            .widget(outer_pop_scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .scroll_offset()
+            .y,
+        0.0,
+        "open Popover must block wheel from scrolling ancestor ScrollView"
+    );
+
+    // 2. Modal with an inner ScrollView inside an outer ScrollView:
+    //    inner ScrollView scrolls normally, and hitting its bottom never leaks to outer ScrollView.
+    let mut inner_tall = SizeBox::new().with_child(Label::new("Modal tall body"));
+    inner_tall.set_height(Some(600.0));
+    let inner_scroll = ScrollView::with_content(Box::new(inner_tall));
+    let inner_scroll_id = inner_scroll.id();
+    let mut inner_box = SizeBox::new().with_child(inner_scroll);
+    inner_box.set_width(Some(240.0));
+    inner_box.set_height(Some(120.0));
+    let mut modal = Modal::new(Box::new(inner_box));
+    modal.set_visible(true);
+
+    let mut outer_tall = SizeBox::new().with_child(Label::new("Outer tall body"));
+    outer_tall.set_height(Some(900.0));
+    let mut outer_content = VBox::new();
+    outer_content.push(modal);
+    outer_content.push(outer_tall);
+    let outer_scroll = ScrollView::with_content(Box::new(outer_content));
+    let outer_scroll_id = outer_scroll.id();
+
+    let mut scene = UiScene::new(outer_scroll);
+    scene.update(size, UiInput::default());
+    assert!(
+        scene
+            .widget(outer_scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .vertical_scroll_range()
+            > 0.0,
+        "outer ScrollView behind Modal should be scrollable"
+    );
+
+    let inner_bounds = scene.widget(inner_scroll_id).unwrap().bounds();
+    let inner_center = (inner_bounds.min + inner_bounds.max) * 0.5;
+
+    let first = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: inner_center,
+                ..Default::default()
+            }),
+            scroll_delta: Vec2::new(0.0, 60.0),
+            ..Default::default()
+        },
+    );
+    assert!(first.wheel_consumed);
+    assert!(
+        scene
+            .widget(inner_scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .scroll_offset()
+            .y
+            > 0.0,
+        "ScrollView inside Modal should scroll"
+    );
+    assert_eq!(
+        scene
+            .widget(outer_scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .scroll_offset()
+            .y,
+        0.0,
+        "outer ScrollView behind Modal must not scroll"
+    );
+
+    // Push inner ScrollView past its bottom bound; outer ScrollView must still stay at 0.
+    for _ in 0..3 {
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: inner_center,
+                    ..Default::default()
+                }),
+                scroll_delta: Vec2::new(0.0, 2000.0),
+                ..Default::default()
+            },
+        );
+        assert!(frame.wheel_consumed);
+        assert_eq!(
+            scene
+                .widget(outer_scroll_id)
+                .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+                .unwrap()
+                .scroll_offset()
+                .y,
+            0.0,
+            "outer ScrollView behind Modal must not scroll even when inner ScrollView hits bottom"
+        );
+    }
+}
+
+#[test]
+fn auto_complete_popup_wheel_scrolls_options_without_leaking_to_ancestor_scroll_view() {
+    use crate::widgets::{AutoComplete, AutoCompleteOption};
+
+    let mut ac = AutoComplete::new();
+    let options: Vec<AutoCompleteOption> = (0..15)
+        .map(|i| AutoCompleteOption::from_value(format!("item-{i}")))
+        .collect();
+    ac.set_options(options);
+    ac.set_open(true);
+    let ac_id = ac.id();
+
+    let mut tall_spacer = SizeBox::new().with_child(Label::new("Spacer"));
+    tall_spacer.set_height(Some(800.0));
+    let mut content = VBox::new();
+    content.push(ac);
+    content.push(tall_spacer);
+
+    let scroll = ScrollView::with_content(Box::new(content));
+    let scroll_id = scroll.id();
+
+    let mut scene = UiScene::new(scroll);
+    let size = Vec2::new(360.0, 320.0);
+    scene.update(size, UiInput::default());
+    assert!(
+        scene
+            .widget(scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .vertical_scroll_range()
+            > 0.0,
+        "outer ScrollView behind AutoComplete should be scrollable"
+    );
+
+    let popup = scene
+        .overlay_manager()
+        .entries()
+        .iter()
+        .find(|entry| entry.owner == ac_id)
+        .map(|entry| entry.bounds)
+        .expect("AutoComplete popup should have overlay bounds");
+    let popup_center = (popup.min + popup.max) * 0.5;
+
+    let scrolled = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: popup_center,
+                ..Default::default()
+            }),
+            scroll_delta: Vec2::new(0.0, 60.0),
+            ..Default::default()
+        },
+    );
+    assert!(scrolled.wheel_consumed);
+    assert!(
+        scrolled.mesh_changed,
+        "scrolling AutoComplete popup should repaint with shifted visible options"
+    );
+    assert_eq!(
+        scene
+            .widget(scroll_id)
+            .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+            .unwrap()
+            .scroll_offset()
+            .y,
+        0.0,
+        "outer ScrollView must not move while scrolling AutoComplete popup"
+    );
+
+    // Scroll far past bottom and top bounds; outer ScrollView must never move.
+    for delta_y in [2000.0, 2000.0, -2000.0, -2000.0] {
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: popup_center,
+                    ..Default::default()
+                }),
+                scroll_delta: Vec2::new(0.0, delta_y),
+                ..Default::default()
+            },
+        );
+        assert!(frame.wheel_consumed);
+        assert_eq!(
+            scene
+                .widget(scroll_id)
+                .and_then(|w| w.as_any().downcast_ref::<ScrollView>())
+                .unwrap()
+                .scroll_offset()
+                .y,
+            0.0,
+            "outer ScrollView must not scroll when AutoComplete hits bounds (delta_y={delta_y})"
+        );
+    }
+}

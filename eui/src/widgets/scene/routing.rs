@@ -478,14 +478,18 @@ pub(super) fn dispatch_event_along_path(
     if path.is_empty() {
         return false;
     }
+    let min_depth = scratch
+        .wheel_bubble_barrier
+        .and_then(|barrier| path.iter().rposition(|&id| id == barrier))
+        .unwrap_or(0);
     // 事件顺序固定为 Capture -> Target -> Bubble，与 Web UI 的传播模型一致。
-    if dispatch_capture_phase(root, path, 0, event, frame, scratch, Vec2::ZERO) {
+    if dispatch_capture_phase(root, path, 0, min_depth, event, frame, scratch, Vec2::ZERO) {
         return true;
     }
     if dispatch_target_phase(root, path, 0, event, frame, scratch, Vec2::ZERO) {
         return true;
     }
-    dispatch_bubble_phase(root, path, 0, event, frame, scratch, Vec2::ZERO)
+    dispatch_bubble_phase(root, path, 0, min_depth, event, frame, scratch, Vec2::ZERO)
 }
 
 pub(super) fn accepts_routed_event(widget: &dyn Widget, event: &UiEvent) -> bool {
@@ -494,10 +498,12 @@ pub(super) fn accepts_routed_event(widget: &dyn Widget, event: &UiEvent) -> bool
         || matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_capture_phase(
     widget: &mut dyn Widget,
     path: &[WidgetId],
     depth: usize,
+    min_depth: usize,
     event: &UiEvent,
     frame: &mut UiFrame,
     scratch: &mut FrameRoutingScratch,
@@ -512,41 +518,43 @@ pub(super) fn dispatch_capture_phase(
     }
     let translation = overlay_owner_translation(widget, translation);
 
-    if !accepts_routed_event(widget, event) {
-        return true;
-    }
-    let local_event = event_with_translation(event, translation);
-    let mut ctx = EventContext::new_for_scene(
-        UiEventPhase::Capture,
-        event.target,
-        widget.id(),
-        path,
-        scratch.focused_widget,
-        scratch.focus_visible,
-        scratch.motion_theme,
-    );
-    ctx.set_scene_translation(translation);
-    ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
-    ctx.focus_invalidated = scratch.focus_invalidated;
-    ctx.set_semantic_activation_target(scratch.semantic_activation_target);
-    let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
-    ctx.set_activation_context(
-        widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
-            && (matches!(local_event.kind, UiEventKind::Pointer(_)) || semantic_activation),
-        semantic_activation,
-    );
-    ctx.set_overlay_keyboard_target(scratch.overlay_keyboard_target == Some(widget.id()));
-    widget.handle_event(&mut ctx, &local_event);
-    let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, scratch, output, widget.id(), event);
-    frame.ui_events.push(UiEventRecord {
-        widget: widget.id(),
-        phase: UiEventPhase::Capture,
-        event: local_event,
-        propagation_stopped,
-    });
-    if propagation_stopped {
-        return true;
+    if depth >= min_depth {
+        if !accepts_routed_event(widget, event) {
+            return true;
+        }
+        let local_event = event_with_translation(event, translation);
+        let mut ctx = EventContext::new_for_scene(
+            UiEventPhase::Capture,
+            event.target,
+            widget.id(),
+            path,
+            scratch.focused_widget,
+            scratch.focus_visible,
+            scratch.motion_theme,
+        );
+        ctx.set_scene_translation(translation);
+        ctx.set_window_focused(scratch.window_focused.unwrap_or(true));
+        ctx.focus_invalidated = scratch.focus_invalidated;
+        ctx.set_semantic_activation_target(scratch.semantic_activation_target);
+        let semantic_activation = scratch.semantic_activation_target == Some(widget.id());
+        ctx.set_activation_context(
+            widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
+                && (matches!(local_event.kind, UiEventKind::Pointer(_)) || semantic_activation),
+            semantic_activation,
+        );
+        ctx.set_overlay_keyboard_target(scratch.overlay_keyboard_target == Some(widget.id()));
+        widget.handle_event(&mut ctx, &local_event);
+        let (propagation_stopped, output) = ctx.finish();
+        merge_event_output(frame, scratch, output, widget.id(), event);
+        frame.ui_events.push(UiEventRecord {
+            widget: widget.id(),
+            phase: UiEventPhase::Capture,
+            event: local_event,
+            propagation_stopped,
+        });
+        if propagation_stopped {
+            return true;
+        }
     }
 
     let child_translation = translation + widget.children_translation();
@@ -560,6 +568,7 @@ pub(super) fn dispatch_capture_phase(
                 child,
                 path,
                 depth + 1,
+                min_depth,
                 event,
                 frame,
                 scratch,
@@ -648,10 +657,12 @@ pub(super) fn dispatch_target_phase(
     propagation_stopped
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_bubble_phase(
     widget: &mut dyn Widget,
     path: &[WidgetId],
     depth: usize,
+    min_depth: usize,
     event: &UiEvent,
     frame: &mut UiFrame,
     scratch: &mut FrameRoutingScratch,
@@ -675,6 +686,7 @@ pub(super) fn dispatch_bubble_phase(
                     child,
                     path,
                     depth + 1,
+                    min_depth,
                     event,
                     frame,
                     scratch,
@@ -685,7 +697,7 @@ pub(super) fn dispatch_bubble_phase(
         .unwrap_or(false);
     }
 
-    if halted || depth + 1 == path.len() {
+    if halted || depth + 1 == path.len() || depth < min_depth {
         return halted;
     }
 

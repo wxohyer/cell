@@ -19,6 +19,12 @@ impl Widget for Menu {
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
+        if let UiEventKind::Wheel(_) = &event.kind {
+            if self.horizontal_popup.is_some() {
+                ctx.stop_propagation();
+            }
+            return;
+        }
         if let UiEventKind::Pointer(pointer) = &event.kind {
             match pointer.kind {
                 super::super::widget::PointerEventKind::Down => ctx.capture_pointer(),

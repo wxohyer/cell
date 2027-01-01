@@ -441,7 +441,7 @@ struct McpInfoIds {
 
 #[derive(Clone, Copy)]
 pub(super) struct GlobalSettingsIds {
-    modal: WidgetId,
+    pub(super) modal: WidgetId,
     title: WidgetId,
     search: WidgetId,
     filter: WidgetId,

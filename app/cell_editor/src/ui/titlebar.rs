@@ -9,6 +9,22 @@ use eui::Widget;
 use ui_editor_frontend::author_view::{UiAuthorMode, UiAuthorSurface, UiAuthorToolbarAction};
 
 impl CellEditor {
+    fn any_modal_visible(&self) -> bool {
+        let modals = [
+            Some(self.ids.project_modal),
+            Some(self.ids.effect_binding_modal),
+            Some(self.ids.project_settings_modal),
+            Some(self.ids.effect_alias_modal),
+            Some(self.ids.project_switch_modal),
+            Some(self.ids.global_settings.modal),
+            self.declarative.output().id("shared-event-modal"),
+        ];
+        modals.into_iter().flatten().any(|id| {
+            self.with_widget_as(id, eui::Modal::is_visible)
+                .unwrap_or(false)
+        })
+    }
+
     fn editor_titlebar_model(&self) -> Option<ToolbarModel> {
         let overlay_blocked = self
             .declarative
@@ -18,25 +34,7 @@ impl CellEditor {
             .focus_scopes()
             .any(|owner| owner != self.ids.ui_test_layer);
         // Visibility can change earlier in this same action batch, before overlays are rebuilt.
-        let modal_blocked = [
-            self.declarative.output().id("shared-event-modal").unwrap(),
-            self.ids.project_modal,
-            self.ids.effect_binding_modal,
-            self.ids.project_settings_modal,
-        ]
-        .into_iter()
-        .any(|id| {
-            self.declarative
-                .runtime()
-                .scene()
-                .with_widget(id, |w| {
-                    w.as_any()
-                        .downcast_ref::<eui::Modal>()
-                        .is_some_and(eui::Modal::is_visible)
-                })
-                .unwrap_or(false)
-        });
-        let blocked = overlay_blocked || modal_blocked;
+        let blocked = overlay_blocked || self.any_modal_visible();
         let action = |action, label: &str, icon, enabled, selected| ActionPresentation {
             action,
             label: label.into(),
@@ -257,18 +255,77 @@ impl CellEditor {
             return None;
         }
         let visible = self.editor_area_visible();
+        let blueprint_editing_actions = |save_label: &str, writable: bool| {
+            let blueprint_dirty = self
+                .project_controller
+                .blueprint_snapshot()
+                .is_some_and(|s| s.dirty);
+            [
+                (
+                    PrimaryAction::BlueprintSave,
+                    save_label,
+                    "cell/actions/save",
+                    writable && blueprint_dirty,
+                    ToolbarGroup::History,
+                ),
+                (
+                    PrimaryAction::BlueprintUndo,
+                    "撤销",
+                    "cell/actions/undo",
+                    writable && self.project_controller.can_undo(),
+                    ToolbarGroup::History,
+                ),
+                (
+                    PrimaryAction::BlueprintRedo,
+                    "重做",
+                    "cell/actions/redo",
+                    writable && self.project_controller.can_redo(),
+                    ToolbarGroup::History,
+                ),
+                (
+                    PrimaryAction::BlueprintZoomOut,
+                    "缩小",
+                    "cell/navigation/zoom-out",
+                    visible,
+                    ToolbarGroup::View,
+                ),
+                (
+                    PrimaryAction::BlueprintZoomIn,
+                    "放大",
+                    "cell/navigation/zoom-in",
+                    visible,
+                    ToolbarGroup::View,
+                ),
+                (
+                    PrimaryAction::BlueprintFit,
+                    "适应视图",
+                    "cell/navigation/fit-view",
+                    visible,
+                    ToolbarGroup::View,
+                ),
+                (
+                    PrimaryAction::BlueprintMaximize,
+                    "蓝图全屏 / 恢复",
+                    "cell/navigation/fullscreen",
+                    visible,
+                    ToolbarGroup::View,
+                ),
+            ]
+            .into_iter()
+            .map(|(id, label, icon, enabled, group)| {
+                let mut item = action(id, label, icon, enabled, false);
+                item.icon_only = true;
+                item.group = group;
+                item
+            })
+            .collect::<Vec<_>>()
+        };
         let (icon, mut status, mut actions) = match kind {
             EditorKind::Blueprint => {
                 let ready = visible
                     && self.project_controller.blueprint_snapshot().is_some()
                     && !self.project_controller.has_pending_operation();
                 let writable = ready && self.project_controller.can_modify_project();
-                let item = |kind, label: &str, icon, enabled, group| {
-                    let mut a = action(kind, label, icon, enabled, false);
-                    a.icon_only = true;
-                    a.group = group;
-                    a
-                };
                 (
                     "cell/resources/blueprint-scene",
                     if self.current_graph_trial().is_some() {
@@ -276,61 +333,7 @@ impl CellEditor {
                     } else {
                         "当前图".into()
                     },
-                    vec![
-                        item(
-                            PrimaryAction::BlueprintSave,
-                            "保存蓝图",
-                            "cell/actions/save",
-                            writable
-                                && self
-                                    .project_controller
-                                    .blueprint_snapshot()
-                                    .is_some_and(|s| s.dirty),
-                            ToolbarGroup::History,
-                        ),
-                        item(
-                            PrimaryAction::BlueprintUndo,
-                            "撤销",
-                            "cell/actions/undo",
-                            writable && self.project_controller.can_undo(),
-                            ToolbarGroup::History,
-                        ),
-                        item(
-                            PrimaryAction::BlueprintRedo,
-                            "重做",
-                            "cell/actions/redo",
-                            writable && self.project_controller.can_redo(),
-                            ToolbarGroup::History,
-                        ),
-                        item(
-                            PrimaryAction::BlueprintZoomOut,
-                            "缩小",
-                            "cell/navigation/zoom-out",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        item(
-                            PrimaryAction::BlueprintZoomIn,
-                            "放大",
-                            "cell/navigation/zoom-in",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        item(
-                            PrimaryAction::BlueprintFit,
-                            "适应视图",
-                            "cell/navigation/fit-view",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        item(
-                            PrimaryAction::BlueprintMaximize,
-                            "蓝图全屏 / 恢复",
-                            "cell/navigation/fullscreen",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                    ],
+                    blueprint_editing_actions("保存蓝图", writable),
                 )
             }
             EditorKind::Ui => {
@@ -513,66 +516,7 @@ impl CellEditor {
                         writable,
                         false,
                     ));
-                    for (id, label, icon, enabled, group) in [
-                        (
-                            PrimaryAction::BlueprintSave,
-                            "保存所属资源",
-                            "cell/actions/save",
-                            writable
-                                && self
-                                    .project_controller
-                                    .blueprint_snapshot()
-                                    .is_some_and(|s| s.dirty),
-                            ToolbarGroup::History,
-                        ),
-                        (
-                            PrimaryAction::BlueprintUndo,
-                            "撤销",
-                            "cell/actions/undo",
-                            writable && self.project_controller.can_undo(),
-                            ToolbarGroup::History,
-                        ),
-                        (
-                            PrimaryAction::BlueprintRedo,
-                            "重做",
-                            "cell/actions/redo",
-                            writable && self.project_controller.can_redo(),
-                            ToolbarGroup::History,
-                        ),
-                        (
-                            PrimaryAction::BlueprintZoomOut,
-                            "缩小",
-                            "cell/navigation/zoom-out",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        (
-                            PrimaryAction::BlueprintZoomIn,
-                            "放大",
-                            "cell/navigation/zoom-in",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        (
-                            PrimaryAction::BlueprintFit,
-                            "适应视图",
-                            "cell/navigation/fit-view",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        (
-                            PrimaryAction::BlueprintMaximize,
-                            "蓝图全屏 / 恢复",
-                            "cell/navigation/fullscreen",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                    ] {
-                        let mut item = action(id, label, icon, enabled, false);
-                        item.icon_only = true;
-                        item.group = group;
-                        actions.push(item);
-                    }
+                    actions.extend(blueprint_editing_actions("保存所属资源", writable));
                 } else if kind == EditorKind::Scene {
                     actions.extend([
                         action(
@@ -649,66 +593,7 @@ impl CellEditor {
                         writable && self.project_controller.blueprint_edit_context().is_some(),
                         false,
                     ));
-                    for (id, label, icon, enabled, group) in [
-                        (
-                            PrimaryAction::BlueprintSave,
-                            "保存所属资源",
-                            "cell/actions/save",
-                            writable
-                                && self
-                                    .project_controller
-                                    .blueprint_snapshot()
-                                    .is_some_and(|s| s.dirty),
-                            ToolbarGroup::History,
-                        ),
-                        (
-                            PrimaryAction::BlueprintUndo,
-                            "撤销",
-                            "cell/actions/undo",
-                            writable && self.project_controller.can_undo(),
-                            ToolbarGroup::History,
-                        ),
-                        (
-                            PrimaryAction::BlueprintRedo,
-                            "重做",
-                            "cell/actions/redo",
-                            writable && self.project_controller.can_redo(),
-                            ToolbarGroup::History,
-                        ),
-                        (
-                            PrimaryAction::BlueprintZoomOut,
-                            "缩小",
-                            "cell/navigation/zoom-out",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        (
-                            PrimaryAction::BlueprintZoomIn,
-                            "放大",
-                            "cell/navigation/zoom-in",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        (
-                            PrimaryAction::BlueprintFit,
-                            "适应视图",
-                            "cell/navigation/fit-view",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                        (
-                            PrimaryAction::BlueprintMaximize,
-                            "蓝图全屏 / 恢复",
-                            "cell/navigation/fullscreen",
-                            visible,
-                            ToolbarGroup::View,
-                        ),
-                    ] {
-                        let mut item = action(id, label, icon, enabled, false);
-                        item.icon_only = true;
-                        item.group = group;
-                        actions.push(item);
-                    }
+                    actions.extend(blueprint_editing_actions("保存所属资源", writable));
                     (icon, self.project_controller.blueprint_status(), actions)
                 } else if let Some(effect) = self
                     .editor_documents
@@ -985,25 +870,15 @@ impl CellEditor {
             .is_some()
             .then(|| [self.run_output_visible(), self.runtime_debugger_visible()]);
         let controls_changed = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(self.ids.workbench, |widget| {
-                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            .with_widget_as(self.ids.workbench, |workbench: &Workbench| {
                 workbench.exclusive_layout_controls() != controls
             })
             .unwrap_or(false);
         if controls_changed {
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(self.ids.workbench, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<Workbench>()
-                        .unwrap()
-                        .set_exclusive_layout_controls(controls);
-                });
+            self.with_widget_as_mut_preserving_structure(
+                self.ids.workbench,
+                |workbench: &mut Workbench| workbench.set_exclusive_layout_controls(controls),
+            );
         }
         if let Some(document) = self.editor_documents.active_model_mut() {
             let owner = document.image();
@@ -1025,26 +900,15 @@ impl CellEditor {
         if let (Some(model), Some((id, owner))) = (&model, &self.editor_titlebar)
             && &model.owner == owner
         {
-            let update = self
-                .declarative
-                .runtime()
-                .scene()
-                .with_widget(*id, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<TitlebarToolbar>()
-                        .unwrap()
-                        .update_for(model)
-                });
+            let id = *id;
+            let update = self.with_widget_as(id, |toolbar: &TitlebarToolbar| {
+                toolbar.update_for(model)
+            });
             match update {
                 Some(ToolbarUpdate::Unchanged) => return controls_changed,
                 Some(ToolbarUpdate::Refresh) => {
                     let changed = self
-                        .declarative
-                        .runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(*id, |w| {
-                            let toolbar = w.as_any_mut().downcast_mut::<TitlebarToolbar>().unwrap();
+                        .with_widget_as_mut_preserving_structure(id, |toolbar: &mut TitlebarToolbar| {
                             toolbar.sync(model.clone())
                         })
                         .unwrap_or(false);
@@ -1106,17 +970,13 @@ impl CellEditor {
         let Some((id, _)) = &self.editor_titlebar else {
             return false;
         };
-        let mapped = self
-            .declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(*id, |w| {
-                let toolbar = w.as_any_mut().downcast_mut::<TitlebarToolbar>().unwrap();
-                (
-                    toolbar.contains_action(action.source),
-                    toolbar.action(action),
-                )
-            });
+        let id = *id;
+        let mapped = self.with_widget_as_mut_preserving_structure(id, |toolbar: &mut TitlebarToolbar| {
+            (
+                toolbar.contains_action(action.source),
+                toolbar.action(action),
+            )
+        });
         let Some((true, command)) = mapped else {
             return false;
         };

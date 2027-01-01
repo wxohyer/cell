@@ -129,15 +129,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn service_host_work(&mut self) -> bool {
-        #[cfg(feature = "pathtrace")]
-        let trace_changed = self.editor_documents.retire_recipe_trace_receipts();
-        #[cfg(feature = "pathtrace")]
-        let trace_changed = self
-            .editor_documents
-            .sync_trace_cpu_budget(&mut self.project_controller)
-            || trace_changed;
-        #[cfg(not(feature = "pathtrace"))]
-        let trace_changed = false;
+        let trace_changed = self.retire_gpu_receipts();
         let project_changed = self.pump_automation();
         let publication_changed = self.service_export_files();
         let model_environment_changed = self.poll_model_environment();
@@ -422,18 +414,11 @@ impl EuiApplication for CellEditor {
         if self.automation_editor_ui.needs_frame() || self.automation_screenshot.needs_frame() {
             return true;
         }
-        if self.package_picker.is_pending()
-            || self.function_package_picker.is_pending()
-            || self.function_libraries.is_pending()
-        {
+        if self.has_pending_import_picker() || self.has_active_viewport_inertia() {
             return true;
         }
-        #[cfg(target_arch = "wasm32")]
-        if self.project_import_picker.is_pending() {
-            return true;
-        }
-
-        self.audio_preview.needs_frame(&self.audio_device)
+        self.function_libraries.is_pending()
+            || self.audio_preview.needs_frame(&self.audio_device)
             || self.audio_inspector.needs_frame()
             || self.effect_audio.needs_frame()
             || self.particle_workbench.logic.tasks.is_pending()
@@ -454,22 +439,6 @@ impl EuiApplication for CellEditor {
             || self.editor_documents.scene_animation_playing()
             || (self.editor_area_visible() && self.editor_documents.scene_fire_needs_redraw())
             || self.basic_edits.needs_frame()
-            || self.author_views.pan_inertia_active()
-            || self.blueprint_views.pan_inertia_active()
-            || self
-                .application_run_ui
-                .graph_trial_canvas
-                .as_ref()
-                .is_some_and(|trial| {
-                    self.application_run_ui.graph_trial_canvas_visible()
-                        && trial.views.pan_inertia_active()
-                })
-            || self
-                .shared_event_navigation
-                .views
-                .as_ref()
-                .is_some_and(|views| views.pan_inertia_active())
-            || self.editor_documents.scene_camera_inertia_active()
             || self.editor_documents.material_feedback_pending()
             || (self.material_overlay.inspector_pending
                 && self
@@ -480,11 +449,6 @@ impl EuiApplication for CellEditor {
             || self.project_controller.needs_background_poll()
             || self.pending_settings_navigation.is_some()
             || self.pending_preview_status.is_some()
-            || self.scene_gltf_picker.is_pending()
-            || self.image_picker.is_pending()
-            || self.hdr_texture_picker.is_pending()
-            || self.audio_picker.is_pending()
-            || self.gaussian_picker.is_pending()
     }
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
@@ -712,19 +676,16 @@ impl EuiApplication for CellEditor {
                 .saved_open_preview()
                 .map(|source| source.generation),
         );
-        if let Some(views) = &self.shared_event_navigation.views {
-            let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
-                context: frame.context,
-                encoder: frame.encoder,
-                pins: frame.pins,
-                images: frame.images,
-                resources: frame.resources,
-                scale_factor: frame.scale_factor,
-            };
-            let _ = views.encode_grid(self.declarative.runtime().scene(), &mut bp_frame);
-        }
-        if self.application_run_ui.graph_trial_canvas_visible()
-            && let Some(canvas) = &self.application_run_ui.graph_trial_canvas
+        let scene = self.declarative.runtime().scene();
+        let trial_views = self
+            .application_run_ui
+            .graph_trial_canvas_visible()
+            .then_some(self.application_run_ui.graph_trial_canvas.as_ref())
+            .flatten()
+            .map(|canvas| &canvas.views);
+        for views in [self.shared_event_navigation.views.as_ref(), trial_views]
+            .into_iter()
+            .flatten()
         {
             let mut bp_frame = blueprint_editor_frontend::blueprint_paint::BlueprintGpuFrame {
                 context: frame.context,
@@ -734,9 +695,7 @@ impl EuiApplication for CellEditor {
                 resources: frame.resources,
                 scale_factor: frame.scale_factor,
             };
-            let _ = canvas
-                .views
-                .encode_grid(self.declarative.runtime().scene(), &mut bp_frame);
+            let _ = views.encode_grid(scene, &mut bp_frame);
         }
 
         self.asset_thumbnail_host
@@ -763,5 +722,40 @@ impl EuiApplication for CellEditor {
         } else {
             self.asset_thumbnail_host.suspend_background_work();
         }
+    }
+}
+
+impl CellEditor {
+    fn has_pending_import_picker(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if self.project_import_picker.is_pending() {
+            return true;
+        }
+        self.package_picker.is_pending()
+            || self.function_package_picker.is_pending()
+            || self.scene_gltf_picker.is_pending()
+            || self.image_picker.is_pending()
+            || self.hdr_texture_picker.is_pending()
+            || self.audio_picker.is_pending()
+            || self.gaussian_picker.is_pending()
+    }
+
+    fn has_active_viewport_inertia(&self) -> bool {
+        self.author_views.pan_inertia_active()
+            || self.blueprint_views.pan_inertia_active()
+            || self
+                .application_run_ui
+                .graph_trial_canvas
+                .as_ref()
+                .is_some_and(|trial| {
+                    self.application_run_ui.graph_trial_canvas_visible()
+                        && trial.views.pan_inertia_active()
+                })
+            || self
+                .shared_event_navigation
+                .views
+                .as_ref()
+                .is_some_and(|views| views.pan_inertia_active())
+            || self.editor_documents.scene_camera_inertia_active()
     }
 }

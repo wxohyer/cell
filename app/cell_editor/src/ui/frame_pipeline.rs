@@ -297,43 +297,7 @@ impl CellEditor {
         if self.material_overlay.inspector_pending {
             self.sync_material_author();
         }
-        if let Some(result) = self.asset_thumbnail_host.poll() {
-            self.completed_asset_thumbnail = Some(result);
-        }
-        if !self.project_controller.has_pending_operation()
-            && let Some(result) = self.completed_asset_thumbnail.take()
-            && self
-                .project_controller
-                .accept_asset_thumbnail_result(result)
-        {
-            self.sync_project_browser_thumbnails();
-        }
-        if self.thumbnail_activity.allows_background_work()
-            && !self.project_controller.has_pending_operation()
-            && self.asset_thumbnail_host.allows_background_work()
-            && !self.editor_documents.scene_camera_inertia_active()
-        {
-            self.project_controller
-                .request_asset_thumbnail_cache_lookup();
-        }
-        if self.thumbnail_activity.allows_background_work()
-            && !self.project_controller.has_pending_operation()
-            && self.asset_thumbnail_host.allows_background_work()
-            && !self.editor_documents.scene_camera_inertia_active()
-        {
-            self.project_controller.request_idle_asset_thumbnail();
-            if let Some((key, snapshot)) = self.project_controller.take_ready_asset_thumbnail()
-                && let Err(message) = self.asset_thumbnail_host.start(key.clone(), snapshot)
-            {
-                self.project_controller.accept_asset_thumbnail_result(
-                    crate::asset_thumbnail::ThumbnailResult {
-                        key,
-                        result: Err(message),
-                    },
-                );
-                self.refresh_scene_ui();
-            }
-        }
+        self.poll_asset_thumbnails();
         #[cfg(feature = "scene-demo")]
         if self.scene_demo_request.is_some()
             && self.project_controller.project_service_ready()
@@ -346,79 +310,7 @@ impl CellEditor {
             let outcome = self.project_controller.create_scene_demo(request);
             self.apply_project_outcome(outcome);
         }
-        if let Some(result) = self.hdr_texture_picker.poll() {
-            let outcome = match result {
-                Ok(Some(selected)) => self
-                    .project_controller
-                    .import_selected_hdr_texture(selected),
-                Ok(None) => crate::scene_ui::status("已取消导入HDR纹理"),
-                Err(error) => crate::scene_ui::status(error),
-            };
-            self.apply_project_outcome(outcome);
-        }
-        if let Some(result) = self.image_picker.poll() {
-            let outcome = match result {
-                Ok(Some(selected)) => self.project_controller.import_selected_images(selected),
-                Ok(None) => crate::scene_ui::status("已取消导入图片"),
-                Err(error) => crate::scene_ui::status(error),
-            };
-            self.apply_project_outcome(outcome);
-        }
-        if let Some(result) = self.audio_picker.poll() {
-            let origin = self.audio_import_generation.take();
-            let outcome = match result {
-                Ok(Some(selected))
-                    if origin == Some(self.project_controller.application_session_generation())
-                        && !self.project_switch_pending() =>
-                {
-                    self.project_controller.import_selected_audio(selected)
-                }
-                Ok(Some(_)) => crate::scene_ui::warning("项目会话已切换，未导入声音"),
-                Ok(None) => crate::scene_ui::status("已取消导入声音"),
-                Err(error) => crate::scene_ui::warning(error),
-            };
-            self.apply_project_outcome(outcome);
-        }
-        if let Some(result) = self.function_package_picker.poll() {
-            let outcome = match result {
-                Ok(Some(selected)) => self.project_controller.import_function_package(selected),
-                Ok(None) => crate::scene_ui::status("已取消导入函数包"),
-                Err(error) => crate::scene_ui::status(error),
-            };
-            self.apply_project_outcome(outcome);
-        }
-        self.poll_package_file_result();
-        if let Some(result) = self.gaussian_picker.poll() {
-            let outcome = match result {
-                Ok(Some(mut selected)) => {
-                    let file = selected.files.remove(0);
-                    self.project_controller.import_gaussian_file(
-                        selected.project,
-                        selected.destination,
-                        file.name,
-                        file.bytes,
-                    )
-                }
-                Ok(None) => crate::scene_ui::status("已取消导入高斯模型"),
-                Err(error) => crate::scene_ui::status(error),
-            };
-            self.apply_project_outcome(outcome);
-        }
-        if let Some(result) = self.scene_gltf_picker.poll() {
-            let outcome = match result {
-                Ok(Some(file))
-                    if self.project_controller.current_project_id() == Some(file.project) =>
-                {
-                    self.project_controller
-                        .scene_import_source_into(file.source, file.destination)
-                }
-                Ok(Some(_)) => crate::scene_ui::status("项目已改变，未导入此前选择的文件"),
-                Ok(None) => crate::scene_ui::status("已取消导入"),
-                Err(error) => crate::scene_ui::status(error),
-            };
-            self.show_model_import_result(&outcome);
-            self.apply_project_outcome(outcome);
-        }
+        self.poll_import_pickers();
         if input.cancel_requested() || input.window_focused() == Some(false) {
             self.refresh_scene_ui();
         }
@@ -467,18 +359,11 @@ impl CellEditor {
                 .blueprint
                 .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
             let cancelled_rename = self
-                .declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(self.ids.project_browser, |widget| {
-                    let browser = widget
-                        .as_any_mut()
-                        .downcast_mut::<ProjectBrowser>()
-                        .expect("project-browser id must reference ProjectBrowser");
-                    let cancelled_rename = browser.rename_target().is_some();
+                .with_widget_as_mut::<ProjectBrowser, _>(self.ids.project_browser, |browser| {
+                    let cancelled = browser.rename_target().is_some();
                     browser.cancel_rename();
                     browser.cancel_drag();
-                    cancelled_rename
+                    cancelled
                 })
                 .unwrap_or(false);
             if cancelled_rename {
@@ -664,15 +549,13 @@ impl CellEditor {
             .update_scene_hover(&self.declarative, hover);
         self.finish_application_input_batch();
         self.merge_application_platform(&mut frame);
-        if let Some(text) = self.run_output.take_clipboard_text() {
-            let request = self
-                .declarative
-                .runtime_mut()
-                .scene_mut()
-                .request_clipboard_copy(text);
-            frame.clipboard_requests.push(request);
-        }
-        if let Some(text) = self.global_settings.take_clipboard_text() {
+        for text in [
+            self.run_output.take_clipboard_text(),
+            self.global_settings.take_clipboard_text(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             let request = self
                 .declarative
                 .runtime_mut()
@@ -750,66 +633,7 @@ impl CellEditor {
             changed = true;
         }
         changed |= self.sync_blueprint_timeline();
-        for drop in self.blueprint_palette.take_drops() {
-            let current = self.blueprint_views.canvas_geometry();
-            if !self.editor_area_visible()
-                || current != Some(drop.geometry)
-                || self.project_controller.blueprint_edit_context() != Some(drop.context)
-            {
-                self.show_blueprint_warning(
-                    self.project_controller.blueprint_edit_context(),
-                    "画布已变化，未添加节点；请在当前画布重新操作。",
-                );
-                self.set_status_left("画布已变化，未添加节点；请重新操作".into());
-                changed = true;
-                continue;
-            }
-            if self.editor_area_visible()
-                && current == Some(drop.geometry)
-                && self.project_controller.blueprint_edit_context() == Some(drop.context)
-            {
-                let point = drop
-                    .point
-                    .unwrap_or_else(|| (drop.geometry.bounds.min + drop.geometry.bounds.max) * 0.5);
-                if !self
-                    .editor_documents
-                    .canvas_point_available(&self.declarative, point)
-                {
-                    self.show_blueprint_warning(
-                        Some(drop.context),
-                        "此位置不能放置节点，请选择可见的空白画布。",
-                    );
-                    self.set_status_left("此位置不能放置节点，请选择空白画布".into());
-                    changed = true;
-                    continue;
-                }
-                if let Some(position) = drop.geometry.screen_to_document(point) {
-                    self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
-                        context: drop.context,
-                        kind: match drop.library {
-                            Some(entry) => {
-                                crate::blueprint_actions::BlueprintEditKind::CreateLibraryCall {
-                                    entry,
-                                    position,
-                                }
-                            }
-                            None => crate::blueprint_actions::BlueprintEditKind::Create {
-                                template: drop.template,
-                                position,
-                            },
-                        },
-                    });
-                    changed = true;
-                } else {
-                    self.show_blueprint_warning(
-                        Some(drop.context),
-                        "画布位置已失效，请重新选择放置位置。",
-                    );
-                    self.set_status_left("画布位置已失效，请重新操作".into());
-                    changed = true;
-                }
-            }
-        }
+        changed |= self.process_blueprint_palette_drops();
         for node in self.blueprint_views.take_actions() {
             self.select_blueprint_nodes_from_ui(node.into_iter().collect(), node);
             changed = true;
@@ -855,39 +679,7 @@ impl CellEditor {
                 changed = true;
                 continue;
             }
-            if self.run_output.handle_action(action) {
-                if let Some((run, generation)) = self.run_output.take_library_diagnostics_revoke() {
-                    let status = self
-                        .revoke_application_library_diagnostics(run, generation)
-                        .map_or_else(|error| error, |_| "此运行的日志与进度权限已撤销".to_owned());
-                    self.set_status_left(status);
-                }
-                if let Some((run, generation)) = self.run_output.take_library_ui_revoke() {
-                    let status = self
-                        .revoke_application_ui_value(run, generation)
-                        .map_or_else(
-                            |error| error,
-                            |_| "此运行的控件函数读写权限已撤销".to_owned(),
-                        );
-                    self.set_status_left(status);
-                }
-                while let Some((run, generation, access)) =
-                    self.run_output.take_library_animator_revoke()
-                {
-                    let status = self
-                        .revoke_application_scene_animator(run, generation, access)
-                        .map_or_else(|error| error, |_| "此运行的动画函数权限已撤销".to_owned());
-                    self.set_status_left(status);
-                }
-                while let Some((run, generation, access)) =
-                    self.run_output.take_library_public_number_revoke()
-                {
-                    let status = self
-                        .revoke_application_public_number(run, generation, access)
-                        .map_or_else(|error| error, |_| "此运行的公开属性函数权限已撤销".into());
-                    self.set_status_left(status);
-                }
-                self.sync_run_output();
+            if self.handle_run_output_action(action) {
                 changed = true;
                 continue;
             }
@@ -901,30 +693,28 @@ impl CellEditor {
             if self.handle_runtime_debugger_tab_action(action) {
                 changed = true;
             }
-            if matches!(action.source, source if source == self.ids.activity_bar || source == self.ids.primary_side_bar)
-                && matches!(
-                    action.kind,
-                    UiActionKind::SelectionChanged | UiActionKind::Expanded
-                )
-                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "behavior-reuse")
-            {
-                if let Err(error) = self.open_behavior_reuse() {
-                    self.set_status_left(error);
-                }
-                changed = true;
-            }
             if (action.source == self.ids.activity_bar
                 || action.source == self.ids.primary_side_bar)
                 && matches!(
                     action.kind,
                     UiActionKind::SelectionChanged | UiActionKind::Expanded
                 )
-                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "ui-resource-author")
+                && let UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(key)),
+                    ..
+                } = &action.value
             {
-                if let Err(error) = self.open_ui_resource_author() {
-                    self.set_status_left(error);
+                let result = match key.as_str() {
+                    "behavior-reuse" => Some(self.open_behavior_reuse()),
+                    "ui-resource-author" => Some(self.open_ui_resource_author()),
+                    _ => None,
+                };
+                if let Some(outcome) = result {
+                    if let Err(error) = outcome {
+                        self.set_status_left(error);
+                    }
+                    changed = true;
                 }
-                changed = true;
             }
             if self.handle_ui_resource_author_action(action) {
                 changed = true;
@@ -1374,59 +1164,7 @@ impl CellEditor {
                 self.handle_browser_action(browser_action);
                 changed = true;
             }
-            if action.source == self.ids.activity_bar
-                && let UiActionValue::Selection {
-                    key: Some(UiSelectionKey::Text(value)),
-                    ..
-                } = &action.value
-            {
-                if matches!(
-                    action.kind,
-                    UiActionKind::SelectionChanged | UiActionKind::Expanded
-                ) {
-                    if value == "blueprint-variables" {
-                        self.show_blueprint_sidebar_view(value);
-                        changed = true;
-                    }
-                    self.structure_editor = match value.as_str() {
-                        "scene-hierarchy-view" => Some(crate::editor_registry::EditorKind::Scene),
-                        "model-hierarchy-view" => Some(EditorKind::Model),
-                        "ui-hierarchy-view" => Some(crate::editor_registry::EditorKind::Ui),
-                        "blueprint-hierarchy-view" => {
-                            Some(crate::editor_registry::EditorKind::Blueprint)
-                        }
-                        _ => self.structure_editor,
-                    };
-                }
-                if value == "project"
-                    && matches!(
-                        action.kind,
-                        UiActionKind::SelectionChanged
-                            | UiActionKind::Expanded
-                            | UiActionKind::Collapsed
-                    )
-                {
-                    let handled = self.handle_project_activity_action(action.kind);
-                    if self
-                        .tool_view_owner("project")
-                        .is_some_and(|(region, _, _)| region == WorkbenchRegion::Panel)
-                    {
-                        self.set_project_panel_collapsed(
-                            action.kind == UiActionKind::Collapsed && !handled,
-                        );
-                    }
-                    self.sync_command_states();
-                    changed = true;
-                } else if action.kind == UiActionKind::SelectionChanged
-                    && (value == "user" || value == "settings")
-                {
-                    changed |= self.reset_global_activity();
-                    if value == "settings" {
-                        self.open_global_settings();
-                        changed = true;
-                    }
-                }
-            }
+            changed |= self.handle_activity_bar_action(action);
         }
         if ui_inspector_changed {
             changed |= self.process_author_actions();
@@ -1519,5 +1257,268 @@ impl CellEditor {
         self.persist_workbench_layout(false);
         self.application_run_ui.library_advance.end_frame();
         FrameOutput::with_overlay(mesh, overlay_mesh, mesh_changed)
+    }
+
+    fn poll_asset_thumbnails(&mut self) {
+        if let Some(result) = self.asset_thumbnail_host.poll() {
+            self.completed_asset_thumbnail = Some(result);
+        }
+        if !self.project_controller.has_pending_operation()
+            && let Some(result) = self.completed_asset_thumbnail.take()
+            && self
+                .project_controller
+                .accept_asset_thumbnail_result(result)
+        {
+            self.sync_project_browser_thumbnails();
+        }
+        if self.thumbnail_activity.allows_background_work()
+            && !self.project_controller.has_pending_operation()
+            && self.asset_thumbnail_host.allows_background_work()
+            && !self.editor_documents.scene_camera_inertia_active()
+        {
+            self.project_controller
+                .request_asset_thumbnail_cache_lookup();
+            self.project_controller.request_idle_asset_thumbnail();
+            if let Some((key, snapshot)) = self.project_controller.take_ready_asset_thumbnail()
+                && let Err(message) = self.asset_thumbnail_host.start(key.clone(), snapshot)
+            {
+                self.project_controller.accept_asset_thumbnail_result(
+                    crate::asset_thumbnail::ThumbnailResult {
+                        key,
+                        result: Err(message),
+                    },
+                );
+                self.refresh_scene_ui();
+            }
+        }
+    }
+
+    fn poll_import_pickers(&mut self) {
+        if let Some(result) = self.hdr_texture_picker.poll() {
+            let outcome = match result {
+                Ok(Some(selected)) => self
+                    .project_controller
+                    .import_selected_hdr_texture(selected),
+                Ok(None) => crate::scene_ui::status("已取消导入HDR纹理"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.image_picker.poll() {
+            let outcome = match result {
+                Ok(Some(selected)) => self.project_controller.import_selected_images(selected),
+                Ok(None) => crate::scene_ui::status("已取消导入图片"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.audio_picker.poll() {
+            let origin = self.audio_import_generation.take();
+            let outcome = match result {
+                Ok(Some(selected))
+                    if origin == Some(self.project_controller.application_session_generation())
+                        && !self.project_switch_pending() =>
+                {
+                    self.project_controller.import_selected_audio(selected)
+                }
+                Ok(Some(_)) => crate::scene_ui::warning("项目会话已切换，未导入声音"),
+                Ok(None) => crate::scene_ui::status("已取消导入声音"),
+                Err(error) => crate::scene_ui::warning(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.function_package_picker.poll() {
+            let outcome = match result {
+                Ok(Some(selected)) => self.project_controller.import_function_package(selected),
+                Ok(None) => crate::scene_ui::status("已取消导入函数包"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        self.poll_package_file_result();
+        if let Some(result) = self.gaussian_picker.poll() {
+            let outcome = match result {
+                Ok(Some(mut selected)) => {
+                    let file = selected.files.remove(0);
+                    self.project_controller.import_gaussian_file(
+                        selected.project,
+                        selected.destination,
+                        file.name,
+                        file.bytes,
+                    )
+                }
+                Ok(None) => crate::scene_ui::status("已取消导入高斯模型"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.scene_gltf_picker.poll() {
+            let outcome = match result {
+                Ok(Some(file))
+                    if self.project_controller.current_project_id() == Some(file.project) =>
+                {
+                    self.project_controller
+                        .scene_import_source_into(file.source, file.destination)
+                }
+                Ok(Some(_)) => crate::scene_ui::status("项目已改变，未导入此前选择的文件"),
+                Ok(None) => crate::scene_ui::status("已取消导入"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.show_model_import_result(&outcome);
+            self.apply_project_outcome(outcome);
+        }
+    }
+
+    fn process_blueprint_palette_drops(&mut self) -> bool {
+        let mut changed = false;
+        for drop in self.blueprint_palette.take_drops() {
+            changed = true;
+            let current = self.blueprint_views.canvas_geometry();
+            if !self.editor_area_visible()
+                || current != Some(drop.geometry)
+                || self.project_controller.blueprint_edit_context() != Some(drop.context)
+            {
+                self.show_blueprint_warning(
+                    self.project_controller.blueprint_edit_context(),
+                    "画布已变化，未添加节点；请在当前画布重新操作。",
+                );
+                self.set_status_left("画布已变化，未添加节点；请重新操作".into());
+                continue;
+            }
+            let point = drop
+                .point
+                .unwrap_or_else(|| (drop.geometry.bounds.min + drop.geometry.bounds.max) * 0.5);
+            if !self
+                .editor_documents
+                .canvas_point_available(&self.declarative, point)
+            {
+                self.show_blueprint_warning(
+                    Some(drop.context),
+                    "此位置不能放置节点，请选择可见的空白画布。",
+                );
+                self.set_status_left("此位置不能放置节点，请选择空白画布".into());
+                continue;
+            }
+            if let Some(position) = drop.geometry.screen_to_document(point) {
+                self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
+                    context: drop.context,
+                    kind: match drop.library {
+                        Some(entry) => {
+                            crate::blueprint_actions::BlueprintEditKind::CreateLibraryCall {
+                                entry,
+                                position,
+                            }
+                        }
+                        None => crate::blueprint_actions::BlueprintEditKind::Create {
+                            template: drop.template,
+                            position,
+                        },
+                    },
+                });
+            } else {
+                self.show_blueprint_warning(
+                    Some(drop.context),
+                    "画布位置已失效，请重新选择放置位置。",
+                );
+                self.set_status_left("画布位置已失效，请重新操作".into());
+            }
+        }
+        changed
+    }
+
+    fn handle_run_output_action(&mut self, action: &eui::UiAction) -> bool {
+        if !self.run_output.handle_action(action) {
+            return false;
+        }
+        if let Some((run, generation)) = self.run_output.take_library_diagnostics_revoke() {
+            let status = self
+                .revoke_application_library_diagnostics(run, generation)
+                .map_or_else(|error| error, |_| "此运行的日志与进度权限已撤销".to_owned());
+            self.set_status_left(status);
+        }
+        if let Some((run, generation)) = self.run_output.take_library_ui_revoke() {
+            let status = self
+                .revoke_application_ui_value(run, generation)
+                .map_or_else(
+                    |error| error,
+                    |_| "此运行的控件函数读写权限已撤销".to_owned(),
+                );
+            self.set_status_left(status);
+        }
+        while let Some((run, generation, access)) = self.run_output.take_library_animator_revoke() {
+            let status = self
+                .revoke_application_scene_animator(run, generation, access)
+                .map_or_else(|error| error, |_| "此运行的动画函数权限已撤销".to_owned());
+            self.set_status_left(status);
+        }
+        while let Some((run, generation, access)) =
+            self.run_output.take_library_public_number_revoke()
+        {
+            let status = self
+                .revoke_application_public_number(run, generation, access)
+                .map_or_else(|error| error, |_| "此运行的公开属性函数权限已撤销".into());
+            self.set_status_left(status);
+        }
+        self.sync_run_output();
+        true
+    }
+
+    fn handle_activity_bar_action(&mut self, action: &eui::UiAction) -> bool {
+        if action.source != self.ids.activity_bar {
+            return false;
+        }
+        let UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(value)),
+            ..
+        } = &action.value
+        else {
+            return false;
+        };
+        let mut changed = false;
+        if matches!(
+            action.kind,
+            UiActionKind::SelectionChanged | UiActionKind::Expanded
+        ) {
+            if value == "blueprint-variables" {
+                self.show_blueprint_sidebar_view(value.as_str());
+                changed = true;
+            }
+            self.structure_editor = match value.as_str() {
+                "scene-hierarchy-view" => Some(crate::editor_registry::EditorKind::Scene),
+                "model-hierarchy-view" => Some(EditorKind::Model),
+                "ui-hierarchy-view" => Some(crate::editor_registry::EditorKind::Ui),
+                "blueprint-hierarchy-view" => Some(crate::editor_registry::EditorKind::Blueprint),
+                _ => self.structure_editor,
+            };
+        }
+        if value == "project"
+            && matches!(
+                action.kind,
+                UiActionKind::SelectionChanged
+                    | UiActionKind::Expanded
+                    | UiActionKind::Collapsed
+            )
+        {
+            let handled = self.handle_project_activity_action(action.kind);
+            if self
+                .tool_view_owner("project")
+                .is_some_and(|(region, _, _)| region == WorkbenchRegion::Panel)
+            {
+                self.set_project_panel_collapsed(
+                    action.kind == UiActionKind::Collapsed && !handled,
+                );
+            }
+            self.sync_command_states();
+            changed = true;
+        } else if action.kind == UiActionKind::SelectionChanged
+            && (value == "user" || value == "settings")
+        {
+            changed |= self.reset_global_activity();
+            if value == "settings" {
+                self.open_global_settings();
+                changed = true;
+            }
+        }
+        changed
     }
 }

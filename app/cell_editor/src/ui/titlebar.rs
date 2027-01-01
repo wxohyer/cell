@@ -1338,7 +1338,7 @@ impl CellEditor {
                     return match self.preview_current_resource() {
                         Ok(()) => true,
                         Err(error) => {
-                            self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                            self.set_status_left(error);
                             true
                         }
                     };
@@ -1441,7 +1441,7 @@ impl CellEditor {
                         ..
                     }
             ) {
-                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.set_status_left(error);
             } else {
                 self.set_scene_preview_error(Some(error))
             }

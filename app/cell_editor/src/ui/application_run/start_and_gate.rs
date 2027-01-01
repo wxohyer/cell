@@ -41,7 +41,7 @@ impl CellEditor {
                 })
                 == Some(true);
         if update_status {
-            self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+            self.set_status_left(status);
         }
         let mut surface_changed = false;
         if let Some(id) = self.application_run_ui.view

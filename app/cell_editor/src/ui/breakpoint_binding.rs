@@ -67,9 +67,7 @@ impl CellEditor {
                 .installed(key.0, generation, bindings),
             Err(error) => {
                 self.breakpoint_binding.error = Some(error.clone());
-                self.with_workbench_mut(|workbench| {
-                    workbench.chrome_mut().status_left = format!("断点运行绑定失败：{error}");
-                });
+                self.set_status_left(format!("断点运行绑定失败：{error}"));
             }
         }
         true

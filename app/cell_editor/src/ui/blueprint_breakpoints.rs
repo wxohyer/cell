@@ -326,9 +326,7 @@ impl CellEditor {
         let mut changed = !requests.is_empty();
         for request in requests {
             if let Err(error) = self.apply_blueprint_breakpoint_request(request) {
-                self.with_workbench_mut(|workbench| {
-                    workbench.chrome_mut().status_left = error;
-                });
+                self.set_status_left(error);
             }
         }
         // Applying configuration does not tick a VM. Runtime policies and receipts

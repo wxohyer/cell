@@ -114,20 +114,11 @@ impl CellEditor {
                         .tool_view_owner("project")
                         .is_some_and(|(region, _, _)| region != WorkbenchRegion::Panel)
                 {
-                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                    self.with_widget_as_mut(
                         self.ids.project_browser,
-                        |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<ProjectBrowser>()
-                                .unwrap()
-                                .set_maximized(false);
-                        },
+                        |browser: &mut ProjectBrowser| browser.set_maximized(false),
                     );
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left =
-                            "将项目浏览器停靠到底部后可最大化".into();
-                    });
+                    self.set_status_left("将项目浏览器停靠到底部后可最大化".into());
                     return;
                 }
                 let mut applied = maximized;
@@ -177,7 +168,7 @@ impl CellEditor {
             self.capture_function_rebind_target();
             self.function_libraries.show();
             if let Err(error) = self.refresh_function_catalog() {
-                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.set_status_left(error);
             }
             return;
         }
@@ -517,29 +508,25 @@ impl CellEditor {
             "editor-blueprint-button",
         ] {
             if let Some(id) = self.declarative.output().id(name) {
-                self.declarative
-                    .runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |widget| {
-                        let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-                        let background = if name == active_button {
-                            palette.accent
-                        } else {
-                            palette.field
-                        };
-                        let foreground = if name == active_button {
-                            palette.canvas
-                        } else {
-                            palette.text
-                        };
-                        if button.style().normal.background != background
-                            || button.style().normal.text_color != foreground
-                        {
-                            let style = button.style_mut();
-                            style.normal.background = background;
-                            style.normal.text_color = foreground;
-                        }
-                    });
+                self.with_widget_as_mut_preserving_structure(id, |button: &mut eui::Button| {
+                    let background = if name == active_button {
+                        palette.accent
+                    } else {
+                        palette.field
+                    };
+                    let foreground = if name == active_button {
+                        palette.canvas
+                    } else {
+                        palette.text
+                    };
+                    if button.style().normal.background != background
+                        || button.style().normal.text_color != foreground
+                    {
+                        let style = button.style_mut();
+                        style.normal.background = background;
+                        style.normal.text_color = foreground;
+                    }
+                });
             }
         }
 
@@ -555,16 +542,9 @@ impl CellEditor {
             ("ui-author-refresh", refresh_enabled),
         ] {
             if let Some(id) = self.declarative.output().id(name) {
-                self.declarative
-                    .runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::Button>()
-                            .unwrap()
-                            .set_enabled(enabled);
-                    });
+                self.with_widget_as_mut_preserving_structure(id, |button: &mut eui::Button| {
+                    button.set_enabled(enabled);
+                });
             }
         }
         self.author_views.set_selections(
@@ -868,13 +848,8 @@ impl CellEditor {
         let Some((region, host_id, container)) = self.tool_view_owner(key) else {
             return false;
         };
-        let scene = self.declarative.runtime().scene();
-        let region_visible = scene
-            .with_widget(self.ids.workbench, |widget| {
-                let workbench = widget
-                    .as_any()
-                    .downcast_ref::<eui_components::Workbench>()
-                    .unwrap();
+        let region_visible = self
+            .with_widget_as(self.ids.workbench, |workbench: &Workbench| {
                 if workbench.has_exclusive_body() {
                     return workbench.exclusive_region_visible(region);
                 }
@@ -894,12 +869,8 @@ impl CellEditor {
             })
             .unwrap_or(false);
         region_visible
-            && scene
-                .with_widget(host_id, |widget| {
-                    let host = widget
-                        .as_any()
-                        .downcast_ref::<eui_components::SideBarHost>()
-                        .unwrap();
+            && self
+                .with_widget_as(host_id, |host: &eui_components::SideBarHost| {
                     host.active_key() == Some(container.as_str())
                         && (host.view_count(&container) == Some(1)
                             || host.view_expanded(&container, key) == Some(true))
@@ -926,26 +897,12 @@ impl CellEditor {
     pub(super) fn show_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
         if kind == EditorKind::RenderRecipe {
             self.structure_editor = Some(kind);
-            self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                self.ids.activity_bar,
-                |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<ActivityBar>()
-                        .unwrap()
-                        .set_active_key(Some("project"))
-                },
-            );
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(self.ids.panel, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui_components::SideBarHost>()
-                        .unwrap()
-                        .set_active_key("project")
-                });
+            self.with_widget_as_mut(self.ids.activity_bar, |bar: &mut ActivityBar| {
+                bar.set_active_key(Some("project"))
+            });
+            self.with_widget_as_mut(self.ids.panel, |host: &mut eui_components::SideBarHost| {
+                host.set_active_key("project")
+            });
             self.with_workbench_mut(|workbench| {
                 workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
                 workbench.set_region_visible(WorkbenchRegion::Panel, true);
@@ -961,17 +918,10 @@ impl CellEditor {
             if kind == EditorKind::Material
                 && let Some((region, host_id, container)) = self.tool_view_owner("project")
             {
-                self.declarative
-                    .runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut(host_id, |widget| {
-                        let host = widget
-                            .as_any_mut()
-                            .downcast_mut::<eui_components::SideBarHost>()
-                            .unwrap();
-                        host.set_active_key(&container);
-                        host.set_view_expanded(&container, "project", true);
-                    });
+                self.with_widget_as_mut(host_id, |host: &mut eui_components::SideBarHost| {
+                    host.set_active_key(&container);
+                    host.set_view_expanded(&container, "project", true);
+                });
                 self.with_workbench_mut(|workbench| {
                     if region != WorkbenchRegion::PrimarySideBar {
                         workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
@@ -984,27 +934,13 @@ impl CellEditor {
         self.structure_editor = Some(kind);
         let key = Self::hierarchy_key(kind);
         if let Some((region, host_id, container)) = self.tool_view_owner(key) {
-            self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                self.ids.activity_bar,
-                |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<ActivityBar>()
-                        .unwrap()
-                        .set_active_key(Some(&container));
-                },
-            );
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(host_id, |widget| {
-                    let host = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui_components::SideBarHost>()
-                        .unwrap();
-                    host.set_active_key(&container);
-                    host.set_view_expanded(&container, key, true);
-                });
+            self.with_widget_as_mut(self.ids.activity_bar, |bar: &mut ActivityBar| {
+                bar.set_active_key(Some(&container));
+            });
+            self.with_widget_as_mut(host_id, |host: &mut eui_components::SideBarHost| {
+                host.set_active_key(&container);
+                host.set_view_expanded(&container, key, true);
+            });
             self.with_workbench_mut(|workbench| workbench.set_region_visible(region, true));
         }
     }

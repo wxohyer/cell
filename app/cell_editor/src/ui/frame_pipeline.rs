@@ -108,7 +108,7 @@ impl CellEditor {
         #[cfg(target_arch = "wasm32")]
         {
             if let Some(progress) = self.project_import_picker.take_progress() {
-                self.with_workbench_mut(|w| w.chrome_mut().status_left = progress);
+                self.set_status_left(progress);
             }
             if let Some(result) = self.project_import_picker.poll() {
                 match result {
@@ -482,9 +482,7 @@ impl CellEditor {
                 })
                 .unwrap_or(false);
             if cancelled_rename {
-                self.with_workbench_mut(|workbench| {
-                    workbench.chrome_mut().status_left = "已取消重命名".into();
-                });
+                self.set_status_left("已取消重命名".into());
             }
         }
         let point = input.pointer_position().filter(|p| {
@@ -862,9 +860,7 @@ impl CellEditor {
                     let status = self
                         .revoke_application_library_diagnostics(run, generation)
                         .map_or_else(|error| error, |_| "此运行的日志与进度权限已撤销".to_owned());
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left = status
-                    });
+                    self.set_status_left(status);
                 }
                 if let Some((run, generation)) = self.run_output.take_library_ui_revoke() {
                     let status = self
@@ -873,9 +869,7 @@ impl CellEditor {
                             |error| error,
                             |_| "此运行的控件函数读写权限已撤销".to_owned(),
                         );
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left = status
-                    });
+                    self.set_status_left(status);
                 }
                 while let Some((run, generation, access)) =
                     self.run_output.take_library_animator_revoke()
@@ -883,9 +877,7 @@ impl CellEditor {
                     let status = self
                         .revoke_application_scene_animator(run, generation, access)
                         .map_or_else(|error| error, |_| "此运行的动画函数权限已撤销".to_owned());
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left = status
-                    });
+                    self.set_status_left(status);
                 }
                 while let Some((run, generation, access)) =
                     self.run_output.take_library_public_number_revoke()
@@ -893,9 +885,7 @@ impl CellEditor {
                     let status = self
                         .revoke_application_public_number(run, generation, access)
                         .map_or_else(|error| error, |_| "此运行的公开属性函数权限已撤销".into());
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left = status
-                    });
+                    self.set_status_left(status);
                 }
                 self.sync_run_output();
                 changed = true;
@@ -919,7 +909,7 @@ impl CellEditor {
                 && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "behavior-reuse")
             {
                 if let Err(error) = self.open_behavior_reuse() {
-                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                    self.set_status_left(error);
                 }
                 changed = true;
             }
@@ -932,7 +922,7 @@ impl CellEditor {
                 && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "ui-resource-author")
             {
                 if let Err(error) = self.open_ui_resource_author() {
-                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                    self.set_status_left(error);
                 }
                 changed = true;
             }

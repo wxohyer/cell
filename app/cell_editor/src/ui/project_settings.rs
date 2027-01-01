@@ -253,9 +253,7 @@ impl CellEditor {
         self.activate_settings_tab();
         self.project_settings.status = "项目设置尚未保存，请保存或放弃更改后再退出".into();
         self.sync_project_settings_form();
-        self.with_workbench_mut(|w| {
-            w.chrome_mut().status_left = "项目设置尚未保存，请先保存或放弃更改".into()
-        });
+        self.set_status_left("项目设置尚未保存，请先保存或放弃更改".into());
     }
     fn settings_lease_current(&self, lease: Lease) -> bool {
         self.project_controller.current_project_id() == Some(lease.project)

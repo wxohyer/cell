@@ -94,7 +94,7 @@ impl CellEditor {
                 .map_err(|error| error.to_string())
                 .and_then(|proof| self.apply_verified_function_package_execution(proof))
                 .unwrap_or_else(|error| error);
-            self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+            self.set_status_left(status);
         }
         // This is a new read-only projection request at a new baseline, never
         // a retry or rebase of an author Command with an unknown outcome.
@@ -135,7 +135,7 @@ impl CellEditor {
         };
         let result = self.apply_function_library_intent(intent);
         let status = result.unwrap_or_else(|error| error);
-        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+        self.set_status_left(status);
         true
     }
     fn apply_function_library_intent(

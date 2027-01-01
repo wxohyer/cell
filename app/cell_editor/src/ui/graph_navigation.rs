@@ -151,9 +151,7 @@ impl CellEditor {
                     })
             });
         let Some(target) = target else {
-            self.with_workbench_mut(|workbench| {
-                workbench.chrome_mut().status_left = "图目录目标已变化，请重新选择".into()
-            });
+            self.set_status_left("图目录目标已变化，请重新选择".into());
             return true;
         };
         self.inspector_host

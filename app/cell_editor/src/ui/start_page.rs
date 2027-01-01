@@ -1080,9 +1080,7 @@ impl CellEditor {
             return;
         }
         let Some(path) = path.to_str() else {
-            self.with_workbench_mut(|w| {
-                w.chrome_mut().status_left = "项目路径无法表示为有效文本".into()
-            });
+            self.set_status_left("项目路径无法表示为有效文本".into());
             return;
         };
         self.open_selected_project(ProjectSelection::NativePath(path.into()));

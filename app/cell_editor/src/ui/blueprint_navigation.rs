@@ -952,9 +952,7 @@ impl CellEditor {
         let GraphTarget::Definition { definition, graph } = level.graph;
         if def.id != definition || !def.graphs.iter().any(|g| g.id == graph) {
             self.blueprint_navigation.selecting = None;
-            self.with_workbench_mut(|w| {
-                w.chrome_mut().status_left = "导航实现图已变化，请重新打开引用".into()
-            });
+            self.set_status_left("导航实现图已变化，请重新打开引用".into());
             return;
         }
         self.blueprint_navigation.selecting = None;
@@ -1063,7 +1061,7 @@ impl CellEditor {
         }
         if action.source == open {
             if let Err(error) = self.open_selected_blueprint_reference() {
-                self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                self.set_status_left(error);
             }
         } else if let eui::UiActionValue::Selection {
             key: Some(eui::UiSelectionKey::Text(request)),
@@ -1298,7 +1296,7 @@ impl CellEditor {
                     self.show_pinned_blueprint_reference(loaded);
                 }
                 Err(error) => {
-                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                    self.set_status_left(error);
                 }
             }
         }

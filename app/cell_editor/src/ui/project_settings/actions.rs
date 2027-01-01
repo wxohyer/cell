@@ -66,9 +66,7 @@ impl CellEditor {
                 },
             );
         }
-        self.with_workbench_mut(|w| {
-            w.chrome_mut().status_left = "请先确认当前编辑并等待操作完成".into()
-        });
+        self.set_status_left("请先确认当前编辑并等待操作完成".into());
     }
     pub(in crate::ui) fn handle_settings_command(&mut self, command: CellEditorCommand) -> bool {
         if !self.project_settings.opened {

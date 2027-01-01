@@ -226,7 +226,7 @@ impl CellEditor {
                         self.shared_event_navigation.focus = Some(loaded.entry);
                     }
                     Err(error) => {
-                        self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                        self.set_status_left(error);
                     }
                 }
             }

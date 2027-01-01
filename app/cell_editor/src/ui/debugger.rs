@@ -94,7 +94,7 @@ impl DebuggerUi {
 impl CellEditor {
     pub(super) fn report_breakpoint_error(&mut self, error: String) {
         self.debugger_ui.status = error.clone();
-        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+        self.set_status_left(error);
         self.sync_runtime_debugger();
     }
 
@@ -460,7 +460,7 @@ impl CellEditor {
             return false;
         }
         if let Err(error) = self.open_runtime_debugger() {
-            self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+            self.set_status_left(error);
         }
         true
     }

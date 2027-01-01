@@ -471,14 +471,9 @@ impl CellEditor {
             #[cfg(target_arch = "wasm32")]
             web_project_items: Vec::new(),
         };
-        app.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(app.ids.title_menu, |widget| {
-                if let Some(menu) = widget.as_any_mut().downcast_mut::<eui::Menu>() {
-                    menu.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-                }
-            });
+        app.with_widget_as_mut_preserving_structure(app.ids.title_menu, |menu: &mut eui::Menu| {
+            menu.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+        });
         app.with_workbench_mut(|workbench| {
             let chrome = workbench.chrome_mut();
             chrome.application_name = APPLICATION_NAME.into();
@@ -499,13 +494,9 @@ impl CellEditor {
         app.global_settings.record_startup_preferences(&preferences);
         app.install_global_preferences(preferences);
         app.restore_project_panel(restored_browser_state.as_ref());
-        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+        app.with_widget_as_mut(
             app.ids.primary_side_bar,
-            |widget| {
-                let host = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui_components::SideBarHost>()
-                    .unwrap();
+            |host: &mut eui_components::SideBarHost| {
                 if let Some(palette) = host.take_page("ui-palette-view") {
                     host.merge_page_into(
                         "ui-hierarchy-view",
@@ -513,15 +504,6 @@ impl CellEditor {
                         eui_components::SideBarViewPlacement::Bottom,
                     );
                 }
-            },
-        );
-        app.declarative.runtime_mut().scene_mut().with_widget_mut(
-            app.ids.primary_side_bar,
-            |widget| {
-                let host = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui_components::SideBarHost>()
-                    .unwrap();
                 if let Some(library) = host.take_page("blueprint-library-view") {
                     host.merge_page_into(
                         "blueprint-hierarchy-view",
@@ -531,28 +513,25 @@ impl CellEditor {
                 }
             },
         );
-        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+        if let Some(detached) = app.with_widget_as_mut(
             app.ids.secondary_side_bar,
-            |widget| {
-                let host = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui_components::SideBarHost>()
-                    .unwrap();
-                let functions = host
-                    .take_page("blueprint-functions")
-                    .expect("functions view");
-                host.merge_page_into(
-                    "blueprint-variables",
-                    functions,
-                    eui_components::SideBarViewPlacement::Bottom,
-                );
-                // Declaration editors are only mounted by explicit View commands.
-                for key in ["variable-declarations", "function-declarations"] {
-                    app.detached_declarations
-                        .push(host.remove_page(key).expect("declaration page"));
+            |host: &mut eui_components::SideBarHost| {
+                if let Some(functions) = host.take_page("blueprint-functions") {
+                    host.merge_page_into(
+                        "blueprint-variables",
+                        functions,
+                        eui_components::SideBarViewPlacement::Bottom,
+                    );
                 }
+                // Declaration editors are only mounted by explicit View commands.
+                ["variable-declarations", "function-declarations"]
+                    .into_iter()
+                    .filter_map(|key| host.remove_page(key))
+                    .collect::<Vec<_>>()
             },
-        );
+        ) {
+            app.detached_declarations.extend(detached);
+        }
         app.scene_ui.hierarchy = app
             .hierarchy_views
             .tree_id(crate::hierarchy_views::HierarchyKind::Scene)
@@ -566,41 +545,63 @@ impl CellEditor {
         app
     }
 
-    pub(super) fn with_workbench_mut(&mut self, apply: impl FnOnce(&mut Workbench)) -> bool {
+    pub(super) fn with_widget_as<T: 'static, R>(
+        &self,
+        id: WidgetId,
+        read: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| widget.as_any().downcast_ref::<T>().map(read))
+            .flatten()
+    }
+
+    pub(super) fn with_widget_as_mut<T: 'static, R>(
+        &mut self,
+        id: WidgetId,
+        apply: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
         self.declarative
             .runtime_mut()
             .scene_mut()
-            .with_widget_mut(self.ids.workbench, |widget| {
-                let Some(workbench) = widget.as_any_mut().downcast_mut::<Workbench>() else {
-                    return false;
-                };
-                apply(workbench);
-                true
+            .with_widget_mut(id, |widget| {
+                widget.as_any_mut().downcast_mut::<T>().map(apply)
             })
-            .unwrap_or(false)
+            .flatten()
+    }
+
+    pub(super) fn with_widget_as_mut_preserving_structure<T: 'static, R>(
+        &mut self,
+        id: WidgetId,
+        apply: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget.as_any_mut().downcast_mut::<T>().map(apply)
+            })
+            .flatten()
+    }
+
+    pub(super) fn with_workbench_mut(&mut self, apply: impl FnOnce(&mut Workbench)) -> bool {
+        self.with_widget_as_mut(self.ids.workbench, apply).is_some()
     }
 
     pub(super) fn set_status_left(&mut self, text: String) {
         let changed = self
-            .declarative
-            .runtime()
-            .scene()
-            .with_widget(self.ids.workbench, |w| {
-                w.as_any()
-                    .downcast_ref::<Workbench>()
-                    .is_some_and(|workbench| workbench.chrome().status_left != text)
+            .with_widget_as(self.ids.workbench, |workbench: &Workbench| {
+                workbench.chrome().status_left != text
             })
             .unwrap_or(false);
         if changed {
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(self.ids.workbench, |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<Workbench>()
-                        .unwrap()
-                        .set_status_left(text);
-                });
+            self.with_widget_as_mut_preserving_structure(
+                self.ids.workbench,
+                |workbench: &mut Workbench| {
+                    workbench.set_status_left(text);
+                },
+            );
         }
     }
 
@@ -609,16 +610,10 @@ impl CellEditor {
             self.structure_editor
                 .unwrap_or(crate::editor_registry::EditorKind::Scene),
         );
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.ids.activity_bar, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<ActivityBar>()
-                    .is_some_and(|activity| activity.set_active_key(Some(key)))
-            })
-            .unwrap_or(false)
+        self.with_widget_as_mut(self.ids.activity_bar, |activity: &mut ActivityBar| {
+            activity.set_active_key(Some(key))
+        })
+        .unwrap_or(false)
     }
 }
 

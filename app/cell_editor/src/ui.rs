@@ -11,47 +11,31 @@ mod host_application;
 mod scene_and_inspector;
 mod workbench_layout;
 
-#[path = "ui/appearance_card.rs"]
 mod appearance_card;
-#[path = "ui/application_run.rs"]
 mod application_run;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/application_run_preparation_tests.rs"]
 mod application_run_preparation_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/application_run_project_concurrency_tests.rs"]
 mod application_run_project_concurrency_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/application_run_query_tests.rs"]
 mod application_run_query_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/application_run_tests.rs"]
 mod application_run_tests;
 mod audio_drop;
-#[path = "ui/audio_inspector.rs"]
 mod audio_inspector;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "ui/automation_breakpoints.rs"]
 mod automation_breakpoints;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "ui/automation_debug.rs"]
 mod automation_debug;
 #[cfg(any(not(target_arch = "wasm32"), feature = "read-scale-benchmark"))]
-#[path = "ui/automation_lifecycle.rs"]
 mod automation_lifecycle;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "ui/automation_model_preview.rs"]
 mod automation_model_preview;
-#[path = "ui/automation_runtime.rs"]
 mod automation_runtime;
-#[path = "ui/basic_edit.rs"]
 mod basic_edit;
-#[path = "ui/behavior_reuse.rs"]
 mod behavior_reuse;
-#[path = "ui/blueprint.rs"]
 mod blueprint;
 mod blueprint_breakpoints;
-#[path = "ui/blueprint_functions.rs"]
 mod blueprint_functions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_maximize_tests;
@@ -59,148 +43,94 @@ mod blueprint_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_shortcut_burst_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/blueprint_sidebar_tests.rs"]
 mod blueprint_sidebar_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
-#[path = "ui/blueprint_timeline.rs"]
 mod blueprint_timeline;
-#[path = "ui/blueprint_variables.rs"]
 mod blueprint_variables;
-#[path = "ui/breakpoint_binding.rs"]
 mod breakpoint_binding;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/breakpoint_binding_tests.rs"]
 mod breakpoint_binding_tests;
 #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
-#[path = "ui/browser_lifecycle.rs"]
 mod browser_lifecycle;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/camera_controller_tests.rs"]
 mod camera_controller_tests;
 mod debug_inspection;
-#[path = "ui/debugger.rs"]
 mod debugger;
-#[path = "ui/debugger_host.rs"]
 mod debugger_host;
 mod effect_logic_preview;
-#[path = "ui/effects.rs"]
 mod effects;
-#[path = "ui/inspector_host.rs"]
 mod inspector_host;
 #[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
-#[path = "ui/model_trace_host_tests.rs"]
 mod model_trace_host_tests;
 
-#[path = "ui/function_libraries.rs"]
 mod function_libraries;
-#[path = "ui/function_library_integration.rs"]
 mod function_library_integration;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod function_library_integration_tests;
-#[path = "ui/global_settings.rs"]
 mod global_settings;
-#[path = "ui/graph_navigation.rs"]
 mod graph_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/graph_navigation_tests.rs"]
 mod graph_navigation_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/hdr_import_tests.rs"]
 mod hdr_import_tests;
-#[path = "ui/hierarchy.rs"]
 mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/hierarchy_tests.rs"]
 mod hierarchy_tests;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 mod library_host_progress_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod library_ui_value_tests;
-#[path = "ui/material_author.rs"]
 mod material_author;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/material_author_tests.rs"]
 mod material_author_tests;
-#[path = "ui/material_full_overlay.rs"]
 mod material_full_overlay;
-#[path = "ui/material_overlay.rs"]
 mod material_overlay;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/material_overlay_tests.rs"]
 mod material_overlay_tests;
-#[path = "ui/model_controls.rs"]
 mod model_controls;
-#[path = "ui/particle_workbench.rs"]
 mod particle_workbench;
-#[path = "ui/plot_author.rs"]
 mod plot_author;
-#[path = "ui/project_settings.rs"]
 mod project_settings;
-#[path = "ui/project_switch.rs"]
 mod project_switch;
 mod recent_projects;
-#[path = "ui/recovery_integration.rs"]
 mod recovery_integration;
-#[path = "ui/recovery_layer.rs"]
 mod recovery_layer;
-#[path = "ui/render_recipe_author.rs"]
 mod render_recipe_author;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/render_recipe_author_tests.rs"]
 mod render_recipe_author_tests;
-#[path = "ui/run_messages.rs"]
 mod run_messages;
-#[path = "ui/run_targets.rs"]
 mod run_targets;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "ui/saved_open_preview.rs"]
 mod saved_open_preview;
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "ui/saved_scene_preview.rs"]
 mod saved_scene_preview;
-#[path = "ui/scene_create.rs"]
 mod scene_create;
-#[path = "ui/scene_logic.rs"]
 mod scene_logic;
-#[path = "ui/scene_parameters.rs"]
 mod scene_parameters;
-#[path = "ui/shared_event_navigation.rs"]
 mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/spatial_logic_tests.rs"]
 mod spatial_logic_tests;
-#[path = "ui/start_page.rs"]
 mod start_page;
-#[path = "ui/status_fps.rs"]
 mod status_fps;
-#[path = "ui/titlebar.rs"]
 mod titlebar;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/titlebar_tests.rs"]
 mod titlebar_tests;
 mod ui_behavior_test;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod ui_behavior_tests;
-#[path = "ui/ui_control_refs.rs"]
 mod ui_control_refs;
-#[path = "ui/ui_logic.rs"]
 mod ui_logic;
-#[path = "ui/ui_resource_author.rs"]
 mod ui_resource_author;
-use std::collections::BTreeMap;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-#[path = "ui/automation_editor_ui.rs"]
 mod automation_editor_ui;
-#[path = "ui/automation_host.rs"]
 mod automation_host;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-#[path = "ui/automation_screenshot.rs"]
 mod automation_screenshot;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
-#[path = "ui/preview_clipboard_tests.rs"]
 mod preview_clipboard_tests;
+
+use std::collections::BTreeMap;
 
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, FontAtlas, UiActionKind, UiActionValue, UiFrame,
@@ -454,17 +384,13 @@ pub struct CellEditor {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/scene_tests.rs"]
 mod scene_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/document_tabs_tests.rs"]
 mod document_tabs_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/tests.rs"]
 mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "ui/run_output_visibility_tests.rs"]
 mod run_output_visibility_tests;

@@ -368,7 +368,7 @@ impl CellEditor {
             self.capture_function_rebind_target();
             self.function_libraries.show();
             if let Err(error) = self.refresh_function_catalog() {
-                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.set_status_left(error);
             }
             return true;
         }
@@ -384,9 +384,7 @@ impl CellEditor {
                                 .pick(project, destination, revision)
                         }
                         Err(error) => {
-                            self.with_workbench_mut(|workbench| {
-                                workbench.chrome_mut().status_left = error
-                            });
+                            self.set_status_left(error);
                         }
                     }
                 }
@@ -396,7 +394,7 @@ impl CellEditor {
         }
         if execution == CellEditorCommandExecution::NeedsProjectSettings {
             if let Err(error) = self.open_project_settings() {
-                self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                self.set_status_left(error);
             }
             return true;
         }

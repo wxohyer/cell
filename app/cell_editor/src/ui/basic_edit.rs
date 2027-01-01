@@ -698,7 +698,7 @@ impl CellEditor {
     }
 
     fn basic_status(&mut self, message: impl Into<String>) {
-        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = message.into());
+        self.set_status_left(message.into());
     }
 
     fn delete_author_target(&mut self, target: &AuthorTarget) {

@@ -118,10 +118,7 @@ impl CellEditor {
                 )
             } else if id == format!("trash.purge.{suffix}") {
                 self.pending_trash_purge = Some(suffix);
-                self.with_workbench_mut(|w| {
-                    w.chrome_mut().status_left =
-                        "请在项目回收站再次确认永久删除；这会清除资源撤销记录".into()
-                });
+                self.set_status_left("请在项目回收站再次确认永久删除；这会清除资源撤销记录".into());
                 self.sync_recent_project_menu();
                 return true;
             } else if id == format!("trash.confirm.{suffix}")
@@ -211,16 +208,13 @@ impl CellEditor {
             return false;
         };
         if self.project_controller.current_project_id() == Some(record.project_id) {
-            self.with_workbench_mut(|w| w.chrome_mut().status_left = "该项目已打开".into());
+            self.set_status_left("该项目已打开".into());
             return true;
         }
         let selection = match &record.locator {
             ProjectLocator::DesktopPath(path) => {
                 let Some(path) = path.to_str() else {
-                    self.with_workbench_mut(|w| {
-                        w.chrome_mut().status_left =
-                            "项目路径无法表示为有效文本，请使用打开项目选择器".into()
-                    });
+                    self.set_status_left("项目路径无法表示为有效文本，请使用打开项目选择器".into());
                     return true;
                 };
                 ProjectSelection::NativePath(path.into())
@@ -284,7 +278,7 @@ impl CellEditor {
             None
         };
         if let Some(message) = message {
-            self.with_workbench_mut(|w| w.chrome_mut().status_left = message.into());
+            self.set_status_left(message.into());
             false
         } else {
             true

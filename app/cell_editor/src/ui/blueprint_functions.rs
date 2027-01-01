@@ -54,10 +54,7 @@ impl CellEditor {
                 .project_controller
                 .blueprint_declaration_semantics_current()
         {
-            self.with_workbench_mut(|workbench| {
-                workbench.chrome_mut().status_left =
-                    "函数正文已改变；请保留或取消草稿后重新读取，再确认修改。".into()
-            });
+            self.set_status_left("函数正文已改变；请保留或取消草稿后重新读取，再确认修改。".into());
             return;
         }
         if matches!(
@@ -81,16 +78,11 @@ impl CellEditor {
                 .active_document()
                 .is_none_or(|(asset, _)| asset != context.asset))
         {
-            self.with_workbench_mut(|workbench| {
-                workbench.chrome_mut().status_left =
-                    "蓝图声明来源已改变，请重新核对当前作者上下文。".into()
-            });
+            self.set_status_left("蓝图声明来源已改变，请重新核对当前作者上下文。".into());
             return;
         }
         if self.blueprint_member_submission.is_some() {
-            self.with_workbench_mut(|workbench| {
-                workbench.chrome_mut().status_left = "等待原声明提交结果，不能重复确认".into()
-            });
+            self.set_status_left("等待原声明提交结果，不能重复确认".into());
             return;
         }
         let origin =
@@ -116,7 +108,7 @@ impl CellEditor {
         let submission = match origin {
             Ok(origin) => origin,
             Err(error) => {
-                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.set_status_left(error);
                 return;
             }
         };
@@ -604,9 +596,7 @@ impl CellEditor {
             Ok(None) => false,
             Ok(Some(MemberFormEvent::OpenGraph(graph))) => {
                 if self.project_controller.select_blueprint_graph_target(graph) {
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left = "正在打开蓝图函数图".into()
-                    });
+                    self.set_status_left("正在打开蓝图函数图".into());
                 }
                 true
             }
@@ -618,7 +608,7 @@ impl CellEditor {
                     .unwrap()
                     .rebuild(&self.declarative.theme());
                 if let Err(error) = self.install_blueprint_functions(root) {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                    self.set_status_left(error);
                 } else {
                     self.blueprint_functions
                         .as_mut()
@@ -629,7 +619,7 @@ impl CellEditor {
                 true
             }
             Err(error) => {
-                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.set_status_left(error);
                 self.sync_blueprint_functions();
                 true
             }
@@ -640,9 +630,7 @@ impl CellEditor {
                     .unwrap()
                     .has_composition(self.declarative.runtime().scene())
                 {
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left = "请先结束输入法组合再确认声明".into()
-                    });
+                    self.set_status_left("请先结束输入法组合再确认声明".into());
                     return true;
                 }
                 self.submit_blueprint_member(MemberPage::Functions, context, intent);

@@ -149,7 +149,7 @@ impl CellEditor {
             .unwrap_or_else(|| "单次事件已完成 · 临时实例已清理".into());
         self.run_output.set_status(&self.application_run_ui.status);
         let status = self.application_run_ui.status.clone();
-        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+        self.set_status_left(status);
     }
 }
 

@@ -580,9 +580,7 @@ impl CellEditor {
             Ok(None) => false,
             Ok(Some(MemberFormEvent::OpenGraph(graph))) => {
                 if self.project_controller.select_blueprint_graph_target(graph) {
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left = "正在打开蓝图函数图".into()
-                    });
+                    self.set_status_left("正在打开蓝图函数图".into());
                 }
                 true
             }
@@ -594,7 +592,7 @@ impl CellEditor {
                     .unwrap()
                     .rebuild(&self.declarative.theme());
                 if let Err(error) = self.install_blueprint_variables(root) {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                    self.set_status_left(error);
                 } else {
                     self.blueprint_variables
                         .as_mut()
@@ -605,7 +603,7 @@ impl CellEditor {
                 true
             }
             Err(error) => {
-                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.set_status_left(error);
                 self.sync_blueprint_variables();
                 true
             }
@@ -616,9 +614,7 @@ impl CellEditor {
                     .unwrap()
                     .has_composition(self.declarative.runtime().scene())
                 {
-                    self.with_workbench_mut(|workbench| {
-                        workbench.chrome_mut().status_left = "请先结束输入法组合再确认声明".into()
-                    });
+                    self.set_status_left("请先结束输入法组合再确认声明".into());
                     return true;
                 }
                 self.submit_blueprint_member(

@@ -229,6 +229,75 @@ impl UiWidgetInspector {
         views: &UiAuthorViews,
         ui: &mut DeclarativeUi,
     ) -> bool {
+        // Enter 确认时编辑器仍保持焦点，失焦提交时焦点已离开；
+        // 据此区分两者，Enter 成功后跳到下一可编辑字段（专业面板惯例）。
+        let enter_confirm = matches!(
+            action.kind,
+            UiActionKind::Submitted | UiActionKind::EditConfirmed
+        ) && ui.runtime().scene().focused_widget() == Some(action.source);
+        let source = action.source;
+        let owner = self.rows.owner_for_widget(source).cloned();
+        let handled = self.handle_action_inner(action, views, ui);
+        if handled
+            && enter_confirm
+            && let Some(key) = owner
+            && self
+                .row_submitted(&key)
+                .is_none_or(|item| item.rejected.is_none())
+        {
+            self.focus_next_field(ui, &key, source);
+        }
+        handled
+    }
+
+    /// Enter 后焦点前进：向量行先走完四分量，其余按当前行序找下一可编辑行。
+    fn focus_next_field(&mut self, ui: &mut DeclarativeUi, key: &Key, source: WidgetId) {
+        if key.variant == "vector-v1"
+            && let Some(row) = self.rows.row(key)
+        {
+            for index in 0..3 {
+                if row.id(&format!("ui-row-v{index}")) == Some(source)
+                    && let Some(next) = row.id(&format!("ui-row-v{}", index + 1))
+                {
+                    ui.runtime_mut().scene_mut().request_focus(next);
+                    return;
+                }
+            }
+        }
+        let Some(position) = self.current.iter().position(|item| item == key) else {
+            return;
+        };
+        for next_key in self.current[position + 1..].to_vec() {
+            if matches!(next_key.variant.as_str(), "label-v1" | "event-v1" | "toggle-v1") {
+                continue;
+            }
+            let Some(row) = self.rows.row(&next_key) else {
+                continue;
+            };
+            let editor = [
+                "ui-row-text",
+                "ui-row-v0",
+                "ui-row-choice",
+                "ui-row-boolean",
+                "ui-row-segmented",
+                "ui-row-alignment",
+                "ui-row-anchor",
+            ]
+            .into_iter()
+            .find_map(|name| row.id(name));
+            if let Some(editor) = editor {
+                ui.runtime_mut().scene_mut().request_focus(editor);
+                return;
+            }
+        }
+    }
+
+    fn handle_action_inner(
+        &mut self,
+        action: &UiAction,
+        views: &UiAuthorViews,
+        ui: &mut DeclarativeUi,
+    ) -> bool {
         if [
             self.chrome.slot_group,
             self.chrome.padding_group,
@@ -456,6 +525,14 @@ impl UiWidgetInspector {
                         .with_value(UiActionValue::Text(text));
                     &vector_confirmation
                 }
+                // 复制/粘贴/重置钮与其它行共用下方统一处理，不得在此吞掉。
+                (UiActionKind::Activated, _)
+                    if ["ui-row-copy", "ui-row-paste", "ui-row-reset"].iter().any(|name| {
+                        self.rows.row(&key).and_then(|row| row.id(name)) == Some(action.source)
+                    }) =>
+                {
+                    action
+                }
                 _ => return true,
             }
         } else {
@@ -560,11 +637,21 @@ impl UiWidgetInspector {
             return true;
         }
         if action.kind == UiActionKind::Activated
-            && spec.attribute.is_some()
             && self.rows.row(&key).and_then(|row| row.id("ui-row-reset")) == Some(action.source)
+            && (spec.attribute.is_some() || spec.default_value.is_some())
         {
             let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
-            match views.reset_inspector_attribute(frozen, &spec.key) {
+            // attribute 重置删覆盖；其余字段提交默认值，走同一统一通道。
+            let reset = if spec.attribute.is_some() {
+                views.reset_inspector_attribute(frozen, &spec.key)
+            } else {
+                views.submit_inspector_field(
+                    frozen,
+                    &spec.key,
+                    spec.default_value.as_deref().unwrap_or_default(),
+                )
+            };
+            match reset {
                 Ok(true) => {
                     let text = self.rows.row(&key).and_then(|row| row.id("ui-row-text"));
                     if text.is_some() && ui.runtime().scene().focused_widget() == text {
@@ -663,6 +750,11 @@ impl UiWidgetInspector {
             (UiActionKind::Activated, _) if key.variant == "toggle-v1" => String::new(),
             _ => return false,
         };
+        // 即时提交类控件选回当前值是无操作（如父容器选择器重选当前父级），
+        // 不发命令也不报错。
+        if action.kind != UiActionKind::Submitted && !spec.mixed && value == spec.value {
+            return true;
+        }
         if action.kind == UiActionKind::Submitted {
             // 混合文本用空缓冲显示占位；仅聚焦后失焦并非清空作品字段。
             // 真正修改过的空串仍按原租约校验，不丢弃已有的待处理或拒绝状态。

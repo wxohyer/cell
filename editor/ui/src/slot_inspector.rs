@@ -25,6 +25,9 @@ pub struct SlotFieldSpec {
     pub label: String,
     pub value: String,
     pub editor: SlotFieldEditorKind,
+    /// 同变体默认 Slot 下该字段的值，供属性面板「重置」提交；
+    /// 结构性字段（如停靠区域）默认即当前值，重置为无操作。
+    pub default_value: String,
 }
 
 fn row(
@@ -32,12 +35,61 @@ fn row(
     label: impl Into<String>,
     value: impl Into<String>,
     editor: SlotFieldEditorKind,
+    default_value: impl Into<String>,
 ) -> SlotFieldSpec {
     SlotFieldSpec {
         key: key.into(),
         label: label.into(),
         value: value.into(),
         editor,
+        default_value: default_value.into(),
+    }
+}
+
+/// 与给定 Slot 同变体（锚点轴种类、停靠区域保留）的默认 Slot，
+/// 作为逐字段重置的基线；与新建子节点时的初始 Slot 一致。
+fn default_slot_like(slot: StoredSlot) -> StoredSlot {
+    use crate::layout_document::StoredItemLayout;
+    let item = StoredItemLayout::default();
+    match slot {
+        StoredSlot::Content {} => StoredSlot::Content {},
+        StoredSlot::Wrap { .. } => StoredSlot::Wrap { item },
+        StoredSlot::Grid { .. } => StoredSlot::grid(0, 0),
+        StoredSlot::Dock { region, .. } => StoredSlot::dock(region),
+        StoredSlot::Overlay { .. } => StoredSlot::Overlay {
+            item,
+            horizontal: StoredAlign::Start,
+            vertical: StoredAlign::Start,
+        },
+        StoredSlot::Linear { .. } => StoredSlot::Linear {
+            item,
+            grow: 0.0,
+            cross_align: StoredAlign::Start,
+        },
+        StoredSlot::Anchor { x, y, .. } => {
+            let axis = |axis: StoredAnchorAxis| match axis {
+                StoredAnchorAxis::Point { .. } => StoredAnchorAxis::default(),
+                StoredAnchorAxis::Stretch { .. } => StoredAnchorAxis::Stretch {
+                    min: 0.0,
+                    max: 1.0,
+                    start_inset: 0.0,
+                    end_inset: 0.0,
+                },
+            };
+            StoredSlot::Anchor {
+                item,
+                x: axis(x),
+                y: axis(y),
+                pivot: [0.0, 0.0],
+            }
+        }
+        StoredSlot::Canvas { .. } => StoredSlot::Canvas {
+            x: 0.0,
+            y: 0.0,
+            width: crate::layout_document::StoredLength::Auto,
+            height: crate::layout_document::StoredLength::Auto,
+            z_index: 0,
+        },
     }
 }
 
@@ -358,6 +410,9 @@ pub fn slot_field_keys(slot: StoredSlot) -> impl Iterator<Item = &'static str> {
 
 pub fn slot_field_spec(slot: StoredSlot, key: &str, value: bool) -> Option<SlotFieldSpec> {
     let (label, field) = slot_field(slot, key)?;
+    let default_value = slot_field(default_slot_like(slot), key)
+        .map(|(_, field)| field.display())
+        .unwrap_or_default();
     Some(row(
         key,
         label,
@@ -367,6 +422,7 @@ pub fn slot_field_spec(slot: StoredSlot, key: &str, value: bool) -> Option<SlotF
             String::new()
         },
         field.editor(),
+        default_value,
     ))
 }
 

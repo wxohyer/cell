@@ -338,6 +338,11 @@ fn run_draft_query_counts_edit_or_ime_but_not_focus_or_pending() {
         "query runs before action dispatch"
     );
     confirm(&mut rows, &views, &mut ui, input, "local draft");
+    // Enter 确认后焦点跳到下一字段；本例继续在本字段验证 IME 草稿，先点回。
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(360., 600.), Default::default());
     rows.finish_dispatch(input, UiInspectorDispatchResult::Pending);
     assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
     ui.runtime_mut().scene_mut().update_with_event(

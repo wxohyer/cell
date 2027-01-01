@@ -1,4 +1,9 @@
 <InspectorRow>
   <Label id="ui-row-label" class="inspector-label"/>
   <InputNumber id="ui-row-text" class="inspector-number" drag-to-adjust="true" step="1"/>
+  <SizeBox width="28" height="24" padding="0">
+    <Tooltip title="重置" placement="left">
+      <Button id="ui-row-reset" icon-ref="cell/actions/reset" semantics-label="重置" class="ui-inspector-reset"/>
+    </Tooltip>
+  </SizeBox>
 </InspectorRow>

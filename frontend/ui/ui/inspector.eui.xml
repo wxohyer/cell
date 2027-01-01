@@ -13,6 +13,11 @@
           <Label id="ui-inspector-search-count" class="inspector-note" text="" slot-cross-align="center"/>
         </HBox>
       </Visibility>
+      <Visibility id="ui-inspector-search-empty-visible" state="collapsed" slot-cross-align="stretch">
+        <HBox padding="18 12" spacing="0">
+          <Label id="ui-inspector-search-empty" class="inspector-note" text="无匹配属性，试试其他关键词" slot-cross-align="center"/>
+        </HBox>
+      </Visibility>
       <VBox id="ui-inspector-basic-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
       <Visibility id="ui-inspector-coordinate-visible" state="collapsed" slot-cross-align="stretch">
         <Collapse id="ui-inspector-coordinate-group" class="inspector-group inspector-subgroup" bordered="false" size="medium">

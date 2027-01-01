@@ -75,6 +75,7 @@ pub mod form;
 pub mod frame_container;
 pub(crate) mod gesture;
 pub mod icon;
+pub mod keyed_rows;
 pub mod image;
 pub mod input_number;
 #[cfg(feature = "inspector")]

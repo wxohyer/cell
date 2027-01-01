@@ -1,7 +1,8 @@
 use super::*;
 use eui::{
-    DeclarativeError, LayoutParticipation, UiActionKind, WidgetChildPolicy, WidgetDescriptor,
-    WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
+    DeclarativeError, LayoutParticipation, PropertyKind, UiActionKind, WidgetChildPolicy,
+    WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
+    WidgetPropertyMeta,
 };
 pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
     let mut d = WidgetDescriptor::custom("Plot");
@@ -24,6 +25,63 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
     .into_iter()
     .map(str::to_owned)
     .collect();
+    // 属性元数据与内置控件同源声明，供发现接口与属性编辑器共用。
+    let axis = |name: &'static str, default: &'static str| {
+        let mut meta = WidgetPropertyMeta::new(name, PropertyKind::Number);
+        meta.default = Some(default);
+        meta.literal_text = true;
+        meta.token_allowed = Some(false);
+        meta
+    };
+    let axes = |name: &'static str| {
+        let mut meta = WidgetPropertyMeta::new(name, PropertyKind::Enum);
+        meta.choices = &[("both", "both"), ("x", "x"), ("y", "y"), ("none", "none")];
+        meta.default = Some("both");
+        meta
+    };
+    let boolean = |name: &'static str, default: &'static str| {
+        let mut meta = WidgetPropertyMeta::new(name, PropertyKind::Boolean);
+        meta.default = Some(default);
+        meta
+    };
+    d.property_meta = vec![
+        axis("x-min", "-10"),
+        axis("x-max", "10"),
+        axis("y-min", "-6"),
+        axis("y-max", "6"),
+        axes("pan-axes"),
+        axes("zoom-axes"),
+        boolean("equal-units", "false"),
+        {
+            let mut meta = WidgetPropertyMeta::new("tick-placement", PropertyKind::Enum);
+            meta.choices = &[("axes", "axes"), ("frame", "frame")];
+            meta.default = Some("frame");
+            meta
+        },
+        boolean("show-range-pill", "true"),
+        boolean("show-area-fill", "true"),
+        {
+            let mut meta = WidgetPropertyMeta::new("curve-width", PropertyKind::Number);
+            meta.min = Some(0.0);
+            meta.step = Some(0.5);
+            meta
+        },
+        {
+            let mut meta = WidgetPropertyMeta::new("annotations", PropertyKind::Text);
+            meta.literal_text = true;
+            meta.token_allowed = Some(false);
+            meta
+        },
+        {
+            let mut meta = WidgetPropertyMeta::new(
+                WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE,
+                PropertyKind::Enum,
+            );
+            meta.choices = &[("direct", "direct"), ("cached", "cached")];
+            meta.default = Some("direct");
+            meta
+        },
+    ];
     d.actions = vec![
         UiActionKind::ViewChanged,
         UiActionKind::Pressed,

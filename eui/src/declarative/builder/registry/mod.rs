@@ -3,6 +3,7 @@ use super::*;
 mod api;
 mod builtin_registrations;
 mod layout_descriptors;
+mod property_meta_decls;
 
 #[cfg(test)]
 mod allocation_usage_tests {
@@ -194,6 +195,51 @@ mod property_meta_tests {
         ) {
             assert!(with.1 > without.1);
         }
+    }
+
+    #[test]
+    fn builtin_declarations_cover_main_widgets() {
+        let registry = WidgetFactoryRegistry::new();
+        let meta = |tag: &str, name: &'static str| {
+            registry
+                .descriptor_ref(tag)
+                .unwrap_or_else(|| panic!("{tag} registered"))
+                .meta_for(name)
+        };
+        // 枚举/默认/字面/边界来自声明，不再靠发现层猜测表。
+        assert_eq!(meta("ProgressBar", "type").kind, PropertyKind::Enum);
+        assert_eq!(meta("ProgressBar", "type").default, Some("line"));
+        assert_eq!(meta("ProgressBar", "show-info").default, Some("true"));
+        assert_eq!(meta("Switch", "size").default, Some("medium"));
+        assert!(meta("Switch", "checked-text").literal_text);
+        assert_eq!(meta("Switch", "disabled-opacity").max, Some(1.0));
+        assert_eq!(meta("Button", "type").default, Some("secondary"));
+        assert_eq!(meta("Button", "enabled").default, Some("true"));
+        assert_eq!(meta("Visibility", "state").default, Some("visible"));
+        assert_eq!(meta("Label", "font-weight").kind, PropertyKind::Enum);
+        assert_eq!(meta("Label", "text-align").default, Some("left"));
+        // 通用条目只落到注册了该属性的控件：Label 无 type 声明。
+        assert!(
+            registry
+                .descriptor_ref("Label")
+                .unwrap()
+                .property_meta
+                .iter()
+                .all(|item| item.name != "type")
+        );
+        // 容器有 render-surface 声明，叶子没有。
+        assert_eq!(
+            meta("Frame", WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE).default,
+            Some("direct")
+        );
+        assert!(
+            registry
+                .descriptor_ref("Label")
+                .unwrap()
+                .property_meta
+                .iter()
+                .all(|item| item.name != WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE)
+        );
     }
 }
 

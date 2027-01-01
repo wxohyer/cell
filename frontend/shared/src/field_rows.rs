@@ -1,9 +1,10 @@
 //! 挂载到 Workbench 共用 UiScene 的稳定动态属性行。
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
-use eui::layout::{Align, LinearSlot};
+//!
+//! 挂载/重排/事件路由核心与属性面板共用 `eui::KeyedRowPanel`，
+//! 本类型只做模板行适配，不再维护第二套 reconcile。
 use eui::{
-    BuildOutput, DeclarativeError, UiAction, UiActionKind, UiScene, VBox, WidgetId, WidgetRef,
+    BuildOutput, DeclarativeError, KeyedRow, KeyedRowPanel, UiAction, UiActionKind, UiScene,
+    WidgetId,
 };
 
 use crate::TemplateInstance;
@@ -11,54 +12,39 @@ use crate::TemplateInstance;
 // 模板行与 Inspector 使用同一种身份，多选目标的排序和去重由 RowKey 统一处理。
 pub use crate::inspector::RowKey as FieldRowKey;
 
-/// 已挂载行的根控件身份与模板元数据，不持有第二份作者字段值。
-struct MountedRow {
-    root: WidgetId,
-    template: TemplateInstance,
-}
-
-/// 管理一个专用 VBox 中各行的挂载元数据及顺序。
+/// 管理一个专用 VBox 中模板行的挂载元数据及顺序。
 /// 重排直接移动保留控件，未变化字段继续保留焦点、光标和输入法状态。
 pub struct KeyedFieldRows<T: Ord + Clone> {
-    container: WidgetId,
-    stretch_rows: bool,
-    rows: BTreeMap<FieldRowKey<T>, MountedRow>,
-    order: Vec<FieldRowKey<T>>,
-    widget_owner: HashMap<WidgetId, FieldRowKey<T>>,
+    panel: KeyedRowPanel<FieldRowKey<T>, TemplateInstance>,
 }
 
 impl<T: Ord + Clone> KeyedFieldRows<T> {
     pub fn new(container: WidgetId) -> Self {
         Self {
-            container,
-            stretch_rows: false,
-            rows: BTreeMap::new(),
-            order: Vec::new(),
-            widget_owner: HashMap::new(),
+            panel: KeyedRowPanel::with_stretch(container, false),
         }
     }
 
     /// 让字段行填满专用 VBox 的宽度，使行内编辑器随 Workbench 面板缩放。
     pub fn new_stretched(container: WidgetId) -> Self {
         Self {
-            stretch_rows: true,
-            ..Self::new(container)
+            panel: KeyedRowPanel::with_stretch(container, true),
         }
     }
 
     pub fn row(&mut self, key: &FieldRowKey<T>) -> Option<&mut TemplateInstance> {
-        self.rows.get_mut(key).map(|row| &mut row.template)
+        self.panel.row(key)
     }
 
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
-        self.rows
-            .values_mut()
-            .map(|row| row.template.output_mut())
+        self.panel
+            .rows_mut()
+            .map(TemplateInstance::output_mut)
             .collect()
     }
 
     pub fn owner_for_widget(&self, source: WidgetId) -> Option<&FieldRowKey<T>> {
-        self.widget_owner.get(&source)
+        self.panel.owner_for_widget(source)
     }
 
     pub fn command_for(&self, action: &UiAction) -> Option<(&FieldRowKey<T>, &str)> {
@@ -66,10 +52,9 @@ impl<T: Ord + Clone> KeyedFieldRows<T> {
             return None;
         }
         let owner = self.owner_for_widget(action.source)?;
-        Some((
-            owner,
-            self.rows.get(owner)?.template.command_for(action.source)?,
-        ))
+        // command_for 需要模板的不可变借用；经 panel 的只读行访问取得。
+        let command = self.panel.row_ref(owner)?.command_for(action.source)?;
+        Some((owner, command))
     }
 
     /// 修改活动树前先构建所有缺失行。
@@ -80,121 +65,16 @@ impl<T: Ord + Clone> KeyedFieldRows<T> {
         desired: &[FieldRowKey<T>],
         mut build: impl FnMut(&FieldRowKey<T>) -> Result<TemplateInstance, DeclarativeError>,
     ) -> Result<bool, DeclarativeError> {
-        let requested = desired.iter().cloned().collect::<BTreeSet<_>>();
-        if requested.len() != desired.len() {
-            return Err(error("duplicate field row key"));
-        }
-        if self.order == desired {
-            return Ok(false);
-        }
-        let existing = self
-            .order
-            .iter()
-            .map(|key| self.rows[key].root)
-            .collect::<Vec<_>>();
-        let current = scene
-            .with_widget(self.container, |widget| {
-                widget.as_any().downcast_ref::<VBox>().map(|box_layout| {
-                    box_layout
-                        .children()
-                        .iter()
-                        .map(|child| child.id())
-                        .collect::<Vec<_>>()
-                })
-            })
-            .flatten()
-            .ok_or_else(|| error("field row container is not a mounted VBox"))?;
-        if current != existing {
-            return Err(error("field row container was mutated by another owner"));
-        }
-
-        let mut prepared =
-            BTreeMap::<FieldRowKey<T>, (WidgetId, Option<WidgetRef>, TemplateInstance)>::new();
-        for key in desired {
-            if !self.rows.contains_key(key) {
-                let mut template = build(key)?;
-                let root = template.take_root();
-                prepared.insert(key.clone(), (root.id(), Some(root), template));
-            }
-        }
-        let final_ids = desired
-            .iter()
-            .map(|key| {
-                self.rows
-                    .get(key)
-                    .map(|row| row.root)
-                    .or_else(|| prepared.get(key).map(|(id, _, _)| *id))
-                    .expect("prepared every missing row")
-            })
-            .collect::<Vec<_>>();
-        let existing_set = existing.iter().copied().collect::<HashSet<_>>();
-        if final_ids.iter().copied().collect::<HashSet<_>>().len() != final_ids.len()
-            || final_ids
-                .iter()
-                .filter(|id| !existing_set.contains(id))
-                .any(|id| scene.with_widget(*id, |_| ()).is_some())
-        {
-            return Err(error("new field row reuses a mounted WidgetId"));
-        }
-        let stale = self
-            .order
-            .iter()
-            .filter(|key| !requested.contains(*key))
-            .map(|key| self.rows[key].root)
-            .collect::<Vec<_>>();
-        let membership_changed = !stale.is_empty() || !prepared.is_empty();
-        let stretch_rows = self.stretch_rows;
-        scene
-            .with_widget_mut(self.container, |widget| {
-                let box_layout = widget.as_any_mut().downcast_mut::<VBox>().unwrap();
-                for id in stale {
-                    box_layout.remove_child(id).expect("validated old row");
-                }
-                for key in desired {
-                    if let Some((_, root, _)) = prepared.get_mut(key) {
-                        let root = root.take().expect("prepared new row");
-                        if stretch_rows {
-                            box_layout
-                                .add_child_with_slot(
-                                    root,
-                                    LinearSlot {
-                                        cross_align: Align::Stretch,
-                                        ..Default::default()
-                                    },
-                                )
-                                .expect("valid stretched field row slot");
-                        } else {
-                            box_layout.add_child(root);
-                        }
-                    }
-                }
-                box_layout
-                    .reorder_children(&final_ids)
-                    .expect("validated complete row identity set");
-            })
-            .ok_or_else(|| error("field row container disappeared before mutation"))?;
-        self.rows.retain(|key, _| requested.contains(key));
-        for (key, (id, root, template)) in prepared {
-            debug_assert!(root.is_none());
-            self.rows.insert(key, MountedRow { root: id, template });
-        }
-        self.order = desired.to_vec();
-        if membership_changed {
-            self.widget_owner.clear();
-            for (key, row) in &self.rows {
-                for id in row.template.output().source_widgets().values() {
-                    self.widget_owner.insert(*id, key.clone());
-                }
-            }
-        }
-        Ok(true)
-    }
-}
-
-fn error(message: &str) -> DeclarativeError {
-    DeclarativeError::Build {
-        tag: "KeyedFieldRows".into(),
-        message: message.into(),
+        self.panel.reconcile(scene, desired, |key| {
+            let mut template = build(key)?;
+            let sources = template
+                .output()
+                .source_widgets()
+                .values()
+                .copied()
+                .collect();
+            Ok(KeyedRow::new(template.take_root(), sources, template))
+        })
     }
 }
 
@@ -202,7 +82,7 @@ fn error(message: &str) -> DeclarativeError {
 mod tests {
     use super::*;
     use crate::ParsedTemplate;
-    use eui::{TextInput, Theme, UiInput, Widget, WidgetFactoryRegistry};
+    use eui::{TextInput, Theme, UiInput, VBox, Widget, WidgetFactoryRegistry};
     use math::Vec2;
 
     #[test]
@@ -324,7 +204,7 @@ mod tests {
         let original = rows.row(&a).unwrap().id("name").unwrap();
         assert!(
             rows.reconcile(&mut scene, &[a.clone(), b.clone()], |_| {
-                Err(error("deliberate field template failure"))
+                Err(DeclarativeError::Build { tag: "test".into(), message: "deliberate field template failure".into() })
             })
             .is_err()
         );

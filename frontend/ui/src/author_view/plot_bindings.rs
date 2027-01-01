@@ -23,6 +23,7 @@ fn row(
         step: None,
         unit: None,
         tooltip: None,
+        default_value: None,
     }
 }
 fn catalog(state: &State, target: UiNodeId) -> Option<Arc<PlotFunctionCatalog>> {

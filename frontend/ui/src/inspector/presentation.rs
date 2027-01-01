@@ -138,6 +138,12 @@ impl UiWidgetInspector {
             }
         };
         updates.label(ui, self.chrome.search_count, "search.count", &match_count);
+        updates.visibility(
+            ui,
+            self.chrome.search_empty_visible,
+            "search.empty",
+            match_count == "无匹配",
+        );
         let slot_visible = heading.is_some()
             && (query.is_empty()
                 || self.schema.iter().any(|f| {
@@ -399,7 +405,9 @@ impl UiWidgetInspector {
                 crate::inspector_schema::UiInspectorValueSource::Token => "此控件 · 主题 token",
                 crate::inspector_schema::UiInspectorValueSource::Mixed => "来源 / 值不同",
             };
-            let source_text = if key.variant == "font-family-v1" {
+            let source_text = if key.variant == "vector-v1" {
+                format!("上 · 右 · 下 · 左 · {label}")
+            } else if key.variant == "font-family-v1" {
                 font_catalog::font_family_source_and_placeholder(label, spec).0
             } else {
                 label.to_owned()
@@ -433,6 +441,25 @@ impl UiWidgetInspector {
                     },
                 );
             }
+        } else if let Some(reset_id) = row.id("ui-row-reset") {
+            // 非 attribute 字段：有默认值且当前值不同（或多选混合）时可重置。
+            let enabled = editing
+                && spec.default_value.as_ref().is_some_and(|default| {
+                    spec.mixed || !matches_field_value(spec, default)
+                });
+            const RESET_ICON_SIZE: f32 = 13.;
+            updates.patch::<eui::Button>(
+                ui,
+                reset_id,
+                &key.field,
+                |button| {
+                    button.is_enabled() != enabled || button.icon_size() != RESET_ICON_SIZE
+                },
+                |button| {
+                    button.set_icon_size(RESET_ICON_SIZE);
+                    button.set_enabled(enabled);
+                },
+            );
         }
         match key.variant.as_str() {
             "boolean-v1" => {

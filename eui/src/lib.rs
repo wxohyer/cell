@@ -90,6 +90,7 @@ pub use widgets::drag_drop::{
     DragEvent, DragSession, DragSessionState, DropZoneVisualState, FileDropZone, FileDropZoneStyle,
 };
 pub use widgets::pagination::{Pagination, PaginationStyle};
+pub use widgets::keyed_rows::{KeyedRow, KeyedRowPanel};
 
 pub use cell_graphics::paint_image::ExternalImageId;
 pub use cell_graphics::post_process::{

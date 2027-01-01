@@ -71,6 +71,8 @@ pub struct UiInspectorFieldSpec {
     pub step: Option<f64>,
     pub unit: Option<String>,
     pub tooltip: Option<String>,
+    /// 非 attribute 字段的重置目标值；attribute 字段重置是删覆盖，不用此值。
+    pub default_value: Option<String>,
 }
 
 fn field(
@@ -92,6 +94,7 @@ fn field(
         step: None,
         unit: None,
         tooltip: None,
+        default_value: None,
     }
 }
 
@@ -330,7 +333,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 String::new()
             }
         };
-        Some(match key {
+        let mut row = match key {
             "widget.name" => field(key, "名称", text(&node.name), Editor::Text),
             "widget.text" if node.tag == "MathFormula" => {
                 field(key, "公式源码", text(&node.text), Editor::Formula)
@@ -346,12 +349,49 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 },
                 Editor::Boolean,
             ),
-            "widget.parent" => field(
-                key,
-                "父容器",
-                text(&self.document.nodes.get(&(self.parent)(node.id)?)?.name),
-                Editor::Text,
-            ),
+            "widget.parent" => {
+                // 节点引用选择器：列出可接收子节点的容器（排除自身与后代，
+                // 避免成环），值仍是唯一名称，与 reparent 提交语义一致。
+                let mut excluded = std::collections::BTreeSet::from([node.id]);
+                let mut stack = vec![node.id];
+                while let Some(id) = stack.pop() {
+                    if let Some(current) = self.document.nodes.get(&id) {
+                        for link in &current.children {
+                            if excluded.insert(link.child) {
+                                stack.push(link.child);
+                            }
+                        }
+                    }
+                }
+                let mut row = field(
+                    key,
+                    "父容器",
+                    text(&self.document.nodes.get(&(self.parent)(node.id)?)?.name),
+                    Editor::Choice,
+                );
+                row.choices = self
+                    .document
+                    .nodes
+                    .values()
+                    .filter(|candidate| {
+                        !excluded.contains(&candidate.id)
+                            && self
+                                .registry
+                                .descriptor_ref(&candidate.tag)
+                                .is_some_and(|descriptor| {
+                                    descriptor.child_policy
+                                        != eui::WidgetChildPolicy::None
+                                })
+                    })
+                    .map(|candidate| {
+                        (
+                            candidate.name.clone(),
+                            format!("{}（{}）", candidate.name, candidate.tag),
+                        )
+                    })
+                    .collect();
+                row
+            }
             "widget.reparent_rule" if (self.parent)(node.id).is_some() => {
                 field(key, "移入规则", "唯一名称 · 重置布局", Editor::ReadOnly)
             }
@@ -376,7 +416,15 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                 Editor::Number,
             ),
             _ => return None,
-        })
+        };
+        row.default_value = match key {
+            "widget.visible" => Some("true".into()),
+            "widget.text" => Some(String::new()),
+            "container.cell_size" => Some("Auto".into()),
+            "container.columns" => Some("1".into()),
+            _ => None,
+        };
+        Some(row)
     }
 
     fn alignment_axis(&self, key: &str) -> eui_components::AlignmentAxis {
@@ -446,6 +494,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             },
         );
         row.mixed = mixed;
+        row.default_value = Some(spec.default_value);
         Some(row)
     }
 }
@@ -1228,10 +1277,7 @@ mod tests {
             .iter()
             .map(|(k, _)| k.as_str())
             .collect();
-        assert_eq!(
-            fw_choices,
-            ui_editor::property_discovery::property_choices("Label", "font-weight").unwrap()
-        );
+        assert_eq!(fw_choices, vec!["regular", "semibold"]);
 
         // Newly registered / previously omitted widget attributes are projected automatically
         for (tag, key) in [

@@ -1,21 +1,31 @@
 <SizeBox height="46" padding="0">
-  <AnchorPanel>
-    <Label id="ui-row-label" class="inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
-    <SizeBox slot-x="point(0, 104px)" slot-y="point(0, 0px)" slot-width="52px" slot-height="24px" padding="0">
-      <InputNumber id="ui-row-v0" class="inspector-number" drag-to-adjust="true" step="1" min="0" value="0"/>
-    </SizeBox>
-    <SizeBox slot-x="point(0, 160px)" slot-y="point(0, 0px)" slot-width="52px" slot-height="24px" padding="0">
-      <InputNumber id="ui-row-v1" class="inspector-number" drag-to-adjust="true" step="1" min="0" value="0"/>
-    </SizeBox>
-    <SizeBox slot-x="point(0, 216px)" slot-y="point(0, 0px)" slot-width="52px" slot-height="24px" padding="0">
-      <InputNumber id="ui-row-v2" class="inspector-number" drag-to-adjust="true" step="1" min="0" value="0"/>
-    </SizeBox>
-    <SizeBox slot-x="point(0, 272px)" slot-y="point(0, 0px)" slot-width="52px" slot-height="24px" padding="0">
-      <InputNumber id="ui-row-v3" class="inspector-number" drag-to-adjust="true" step="1" min="0" value="0"/>
-    </SizeBox>
-    <Tooltip title="重置" placement="left" slot-x="point(1, -33px)" slot-y="point(0, 0px)" slot-width="28px" slot-height="24px">
-      <Button id="ui-row-reset" icon-ref="cell/actions/reset" semantics-label="重置" class="ui-inspector-reset"/>
-    </Tooltip>
-    <Label id="ui-row-source" class="inspector-note" text="上 · 右 · 下 · 左" slot-x="point(0, 12px)" slot-y="point(0, 28px)"/>
-  </AnchorPanel>
+  <VBox padding="0" spacing="2">
+    <HBox padding="0 12" spacing="4">
+      <SizeBox width="88" height="24" padding="0" slot-cross-align="center">
+        <Label id="ui-row-label" class="inspector-label"/>
+      </SizeBox>
+      <InputNumber id="ui-row-v0" class="inspector-number" drag-to-adjust="true" step="1" min="0" value="0" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch"/>
+      <InputNumber id="ui-row-v1" class="inspector-number" drag-to-adjust="true" step="1" min="0" value="0" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch"/>
+      <InputNumber id="ui-row-v2" class="inspector-number" drag-to-adjust="true" step="1" min="0" value="0" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch"/>
+      <InputNumber id="ui-row-v3" class="inspector-number" drag-to-adjust="true" step="1" min="0" value="0" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch"/>
+      <SizeBox width="28" height="24" padding="0" slot-cross-align="center">
+        <Tooltip title="复制值" placement="left">
+          <Button id="ui-row-copy" icon-ref="cell/actions/copy" semantics-label="复制值" class="ui-inspector-reset"/>
+        </Tooltip>
+      </SizeBox>
+      <SizeBox width="28" height="24" padding="0" slot-cross-align="center">
+        <Tooltip title="粘贴值" placement="left">
+          <Button id="ui-row-paste" icon-ref="cell/actions/paste" semantics-label="粘贴值" class="ui-inspector-reset"/>
+        </Tooltip>
+      </SizeBox>
+      <SizeBox width="28" height="24" padding="0" slot-cross-align="center">
+        <Tooltip title="重置" placement="left">
+          <Button id="ui-row-reset" icon-ref="cell/actions/reset" semantics-label="重置" class="ui-inspector-reset"/>
+        </Tooltip>
+      </SizeBox>
+    </HBox>
+    <HBox padding="0 12" spacing="0">
+      <Label id="ui-row-source" class="inspector-note" text="上 · 右 · 下 · 左"/>
+    </HBox>
+  </VBox>
 </SizeBox>

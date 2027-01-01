@@ -1,12 +1,14 @@
 //! 编辑器共用的双列属性行、属性页外壳和动态行挂载容器。
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use eui::{
-    DeclarativeError, HBox, SizeBox, UiScene, VBox, WidgetChildPolicy, WidgetDescriptor,
-    WidgetFactoryRegistry, WidgetId, WidgetRef,
+    DeclarativeError, HBox, SizeBox, VBox, WidgetChildPolicy, WidgetDescriptor,
+    WidgetFactoryRegistry, WidgetRef,
     layout::{Align, LinearSlot},
 };
 use math::Vec2;
+
+/// 动态行挂载核心已下沉 eui 与前端字段行共用；此处保留属性面板命名。
+pub use eui::{KeyedRow as InspectorRow, KeyedRowPanel as InspectorPanel};
 
 /// 为工作台属性页和单独挂载的动态行生成同一套样式。领域样式排在后面，
 /// 可补充轴前缀、弹窗等专用细节。结果为静态字符串，可直接用于编译期模块注册。
@@ -108,8 +110,11 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
     descriptor.child_policy = WidgetChildPolicy::Multiple;
     descriptor.properties = vec!["stacked".into(), "label-width".into()];
     registry.register_composite_descriptor(descriptor, |context, element, _style| {
-        let [label, editor] = element.children.as_slice() else {
-            return Err(error("InspectorRow requires a label and an editor"));
+        // 第三子项可选：行尾动作区（如重置钮），不参与字段标签绑定。
+        let (label, editor, actions) = match element.children.as_slice() {
+            [label, editor] => (label, editor, None),
+            [label, editor, actions] => (label, editor, Some(actions)),
+            _ => return Err(error("InspectorRow requires a label and an editor")),
         };
         let mut caption = SizeBox::new();
         let label_width = match element.attribute("label-width") {
@@ -124,6 +129,7 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
         caption.set_padding(Vec2::ZERO);
         let mut label = context.build_widget(label)?;
         let mut field = context.build_widget(editor)?;
+        let actions = actions.map(|actions| context.build_widget(actions)).transpose()?;
         // 标签的悬停提示保留原标签与编辑字段之间的无障碍关联。
         let caption_label = if label.as_any().is::<eui::Tooltip>() {
             label
@@ -158,6 +164,32 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
             column.set_padding(Vec2::new(12., 4.));
             column.set_spacing(5.);
             column.add_child(label);
+            let field = match actions {
+                Some(actions) => {
+                    let mut line = HBox::new();
+                    line.set_padding(Vec2::ZERO);
+                    line.set_spacing(4.);
+                    line.add_child_with_slot(
+                        field,
+                        LinearSlot {
+                            grow: 1.,
+                            cross_align: Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|cause| error(cause.to_string()))?;
+                    line.add_child_with_slot(
+                        actions,
+                        LinearSlot {
+                            cross_align: Align::Center,
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(|cause| error(cause.to_string()))?;
+                    Box::new(line) as WidgetRef
+                }
+                None => field,
+            };
             column
                 .add_child_with_slot(
                     field,
@@ -190,6 +222,16 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
             },
         )
         .map_err(|cause| error(cause.to_string()))?;
+        if let Some(actions) = actions {
+            line.add_child_with_slot(
+                actions,
+                LinearSlot {
+                    cross_align: Align::Center,
+                    ..Default::default()
+                },
+            )
+            .map_err(|cause| error(cause.to_string()))?;
+        }
         let mut row = SizeBox::new().with_child(line);
         row.set_height(Some(32.));
         row.set_padding(Vec2::ZERO);
@@ -204,168 +246,101 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
     )
 }
 
-/// 待挂载行。根控件移入场景，事件来源和领域绑定随行键保留。
-pub struct InspectorRow<M> {
-    root: WidgetRef,
-    sources: Vec<WidgetId>,
-    metadata: M,
+/// 命令式构建属性行的共享骨架：粒子等非声明式检查器与声明式
+/// `InspectorRow` 同一视觉规范（标签宽 74、行高 32、内边距 12/3），
+/// 不再各手抄一份。返回行根控件，调用方挂入自己的 VBox。
+pub const INSPECTOR_LABEL_WIDTH: f32 = 74.;
+pub const INSPECTOR_ROW_HEIGHT: f32 = 32.;
+
+pub fn inspector_title_label(text: &str) -> eui::Label {
+    let mut label = eui::Label::new(text);
+    label.set_theme_style(|theme, s| {
+        s.font_size = 12.;
+        s.text_color = theme.palette.muted;
+        s.padding = Vec2::ZERO;
+    });
+    label
 }
 
-impl<M> InspectorRow<M> {
-    pub fn new(root: WidgetRef, sources: Vec<WidgetId>, metadata: M) -> Self {
-        Self {
-            root,
-            sources,
-            metadata,
-        }
-    }
+pub fn inspector_note_label(text: &str) -> eui::Label {
+    let mut label = eui::Label::new(text);
+    label.set_theme_style(|theme, s| {
+        s.font_size = 10.;
+        s.text_color = theme.palette.muted;
+        s.padding = Vec2::ZERO;
+    });
+    label
 }
 
-struct Mounted<M> {
-    id: WidgetId,
-    sources: Vec<WidgetId>,
-    metadata: M,
+pub fn inspector_row_label(text: &str) -> eui::Label {
+    let mut label = eui::Label::new(text);
+    label.set_theme_style(|_, s| {
+        s.font_size = 12.;
+        s.padding = Vec2::ZERO;
+    });
+    label
 }
 
-/// 管理一个分组专用的 VBox。字段值变化时按键访问已挂载行，分组结构变化时才调整子控件。
-pub struct InspectorPanel<K, M> {
-    container: WidgetId,
-    order: Vec<K>,
-    rows: BTreeMap<K, Mounted<M>>,
-    owners: HashMap<WidgetId, K>,
+/// 与 `.inspector-group` 样式一致的命令式分组折叠。
+pub fn inspector_collapse() -> eui::Collapse {
+    let mut collapse = eui::Collapse::new();
+    collapse.set_bordered(false);
+    collapse.set_theme_style(|theme, s| {
+        s.min_width = 0.;
+        s.header_height = 30.;
+        s.header_padding = Vec2::new(10., 6.);
+        s.body_padding = Vec2::ZERO;
+        s.font_size = 12.;
+        s.arrow_size = 10.;
+        s.arrow_stroke_width = 1.;
+        s.arrow_gap = 8.;
+        s.corner_radii = math::CornerRadii::same(0.);
+        s.border_width = 0.;
+        s.background = math::Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        s.header_background = theme.palette.field;
+        s.header_hover_background = theme.palette.elevated;
+        s.body_background = math::Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        s.text_color = theme.palette.text;
+    });
+    collapse
 }
 
-impl<K: Ord + Clone, M> InspectorPanel<K, M> {
-    pub fn new(container: WidgetId) -> Self {
-        Self {
-            container,
-            order: Vec::new(),
-            rows: BTreeMap::new(),
-            owners: HashMap::new(),
-        }
-    }
-
-    pub fn row(&mut self, key: &K) -> Option<&mut M> {
-        Some(&mut self.rows.get_mut(key)?.metadata)
-    }
-
-    pub fn rows_mut(&mut self) -> impl Iterator<Item = &mut M> {
-        self.rows.values_mut().map(|row| &mut row.metadata)
-    }
-
-    pub fn owner_for_widget(&self, id: WidgetId) -> Option<&K> {
-        self.owners.get(&id)
-    }
-
-    /// 先校验归属并构建缺失行，再修改场景。重排保留原控件和焦点，卸载时一并移除事件路由。
-    pub fn reconcile(
-        &mut self,
-        scene: &mut UiScene,
-        desired: &[K],
-        mut build: impl FnMut(&K) -> Result<InspectorRow<M>, DeclarativeError>,
-    ) -> Result<bool, DeclarativeError> {
-        if self.order == desired {
-            return Ok(false);
-        }
-        let wanted: BTreeSet<_> = desired.iter().collect();
-        if wanted.len() != desired.len() {
-            return Err(error("duplicate row identity"));
-        }
-        let owned = scene.with_widget(self.container, |widget| {
-            widget.as_any().downcast_ref::<VBox>().is_some_and(|group| {
-                group
-                    .children()
-                    .iter()
-                    .map(|child| child.id())
-                    .eq(self.order.iter().map(|key| self.rows[key].id))
-            })
-        });
-        if owned != Some(true) {
-            return Err(error("inspector group was removed or rebound"));
-        }
-
-        let mut added = Vec::new();
-        let mut order = Vec::with_capacity(desired.len());
-        let mut new_ids = HashSet::new();
-        for key in desired {
-            if let Some(mounted) = self.rows.get(key) {
-                order.push(mounted.id);
-                continue;
-            }
-            let mut row = build(key)?;
-            // 这些行在 Scene 首次应用主题后才挂载。未声明样式的组合控件也要从首帧跟随当前主题。
-            scene.theme().apply_to_subtree(row.root.as_mut());
-            let id = row.root.id();
-            row.sources.push(id);
-            let mut local = HashSet::new();
-            row.sources.retain(|source| local.insert(*source));
-            for source in &row.sources {
-                if !new_ids.insert(*source) || scene.with_widget(*source, |_| ()).is_some() {
-                    return Err(error("inspector row identity already mounted"));
-                }
-            }
-            order.push(id);
-            added.push((key.clone(), row));
-        }
-
-        let removed: Vec<_> = self
-            .rows
-            .keys()
-            .filter(|key| !wanted.contains(key))
-            .cloned()
-            .collect();
-        // 新行和现有子项都已校验，可以同步替换控件及其路由。
-        scene
-            .with_widget_mut(self.container, |widget| {
-                let group = widget
-                    .as_any_mut()
-                    .downcast_mut::<VBox>()
-                    .expect("validated inspector group");
-                for key in removed {
-                    let row = self.rows.remove(&key).expect("live inspector row");
-                    group
-                        .remove_child(row.id)
-                        .expect("validated inspector group child");
-                    for source in row.sources {
-                        self.owners.remove(&source);
-                    }
-                }
-                for (key, row) in added {
-                    let id = row.root.id();
-                    group
-                        .add_child_with_slot(
-                            row.root,
-                            LinearSlot {
-                                cross_align: Align::Stretch,
-                                ..Default::default()
-                            },
-                        )
-                        .expect("valid inspector group slot");
-                    for source in &row.sources {
-                        self.owners.insert(*source, key.clone());
-                    }
-                    self.rows.insert(
-                        key,
-                        Mounted {
-                            id,
-                            sources: row.sources,
-                            metadata: row.metadata,
-                        },
-                    );
-                }
-                group
-                    .reorder_children(&order)
-                    .expect("validated inspector order");
-            })
-            .ok_or_else(|| error("inspector group unavailable"))?;
-        self.order = desired.to_vec();
-        Ok(true)
-    }
+/// 双列属性行（标签 + 编辑器），与声明式 `InspectorRow` 同布局。
+pub fn inspector_row(caption_text: &str, editor: WidgetRef) -> WidgetRef {
+    let mut caption = SizeBox::new();
+    caption.set_width(Some(INSPECTOR_LABEL_WIDTH));
+    caption.set_padding(Vec2::ZERO);
+    caption.set_child(Box::new(inspector_row_label(caption_text)));
+    let mut line = HBox::new();
+    line.set_padding(Vec2::new(12., 3.));
+    line.set_spacing(6.);
+    line.add_child_with_slot(
+        Box::new(caption),
+        LinearSlot {
+            cross_align: Align::Center,
+            ..Default::default()
+        },
+    )
+    .expect("caption slot");
+    line.add_child_with_slot(
+        editor,
+        LinearSlot {
+            grow: 1.,
+            cross_align: Align::Stretch,
+            ..Default::default()
+        },
+    )
+    .expect("editor slot");
+    let mut row = SizeBox::new().with_child(line);
+    row.set_height(Some(INSPECTOR_ROW_HEIGHT));
+    row.set_padding(Vec2::ZERO);
+    Box::new(row)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::UiScene;
     use eui::{Label, StyleSheet, TextInput, UiDocument, Widget};
 
     #[test]

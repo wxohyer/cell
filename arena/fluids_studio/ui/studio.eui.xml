@@ -3,13 +3,11 @@
   <SizeBox id="studio-root" class="fs-root" width="1360" height="840">
     <Workbench id="workbench" class="fluids-workbench"
                primary-side="left" panel-position="bottom"
-               primary-size="250" secondary-size="290" panel-size="200">
+               primary-size="260" secondary-size="312" panel-size="185">
       <ActivityBarSlot>
         <ActivityBar class="fs-activity-bar" selected-key="scenes">
           <ActivityItem key="scenes" label="场景预设"
                         icon-path="M3 5 H10 L12 7 H21 V19 H3 Z M3 9 H21" icon-stroke-width="1.7"/>
-          <ActivityItem key="emitters" label="发射器与边界"
-                        icon-path="M12 3 C12 3 6 10 6 14 A6 6 0 0 0 18 14 C18 10 12 3 12 3 Z" icon-stroke-width="1.7"/>
           <ActivityItem key="solver" label="求解器"
                         icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7"/>
           <ActivityItem key="render" label="渲染视图"
@@ -22,7 +20,7 @@
       <TitleBar>
         <CenterSlot>
           <AutoComplete id="studio-command" class="fs-command-input"
-                        placeholder="Fluids Studio · 搜索或执行命令" bind="studio.command"
+                        placeholder="Fluids Studio · 搜索场景或执行命令" bind="studio.command"
                         select-on-enter="false"/>
         </CenterSlot>
         <TrailingSlot>
@@ -42,48 +40,79 @@
 
       <PrimarySideBar>
         <SideBarHost selected-key="scenes">
-          <SideBarPage key="scenes" title="SCENES"
+          <SideBarPage key="scenes" title="SCENES (13)"
                        icon-path="M3 5 H10 L12 7 H21 V19 H3 Z M3 9 H21" icon-stroke-width="1.7">
             <VBox class="fs-sidebar-content">
-              <Label class="fs-section-title">FLUID SCENES</Label>
+              <Label class="fs-section-title">ALL 13 PHYSICS PRESETS</Label>
               <ListView id="scene-list" class="fs-list" selected="dam-break">
-                <ListItem key="dam-break" label="Dam Break" secondary="经典溃坝场景（占位）"/>
-                <ListItem key="splash-tank" label="Splash Tank" secondary="水箱落体飞溅（占位）"/>
-                <ListItem key="channel-flow" label="Channel Flow" secondary="绕流与涡街（占位）"/>
+                <ListItem key="wave-chamber" label="01 Wave Chamber" secondary="Liquids · 旋转挡板水箱"/>
+                <ListItem key="crown-impact" label="02 Water Drop" secondary="Liquids · 水滴撞击水池"/>
+                <ListItem key="dam-break" label="03 Dam Break" secondary="Liquids · 溃坝冲刷 Bunny SDF"/>
+                <ListItem key="liquid-marble" label="04 Liquid Marble" secondary="Liquids · 零重力表面张力球"/>
+                <ListItem key="viscous-pour" label="05 Honey Bunny" secondary="Liquids · 隐式粘性蜂蜜浇淋"/>
+                <ListItem key="buoyancy" label="06 Buoyancy" secondary="Liquids · 橡皮鸭双向浮力"/>
+                <ListItem key="elastic-studies" label="07 Soft Body Squeeze" secondary="Soft Body · 20 软体夹板挤压"/>
+                <ListItem key="bunny-lineup" label="08 Bunny Lineup" secondary="Soft Body · 5 级刚度果冻兔"/>
+                <ListItem key="banana-blender" label="09 Banana Blender" secondary="Soft Body · 搅拌桨果昔耦合"/>
+                <ListItem key="silk-in-motion" label="10 Velvet Curtain" secondary="Cloth · 丝绒幕布球体撞击"/>
+                <ListItem key="velvet-drape" label="11 Velvet Drape" secondary="Cloth · 丝绒垂坠 Bunny SDF"/>
+                <ListItem key="tarp-runoff" label="12 Tarp Runoff" secondary="Cloth · 篷布液体双向冲刷"/>
+                <ListItem key="vortex-plume" label="13 Vortex Plume" secondary="Gases · 热羽流体积烟雾"/>
               </ListView>
-            </VBox>
-          </SideBarPage>
-
-          <SideBarPage key="emitters" title="EMITTERS"
-                       icon-path="M12 3 C12 3 6 10 6 14 A6 6 0 0 0 18 14 C18 10 12 3 12 3 Z" icon-stroke-width="1.7">
-            <VBox class="fs-sidebar-content">
-              <Label class="fs-section-title">SOURCES &amp; COLLIDERS</Label>
-              <TreeView class="fs-tree">
-                <TreeNode label="Fluid Volume" expanded="true">
-                  <TreeNode label="Initial Block"/>
-                  <TreeNode label="Inflow Jet"/>
-                </TreeNode>
-                <TreeNode label="Boundaries" expanded="true">
-                  <TreeNode label="Tank Container"/>
-                  <TreeNode label="Obstacle Box"/>
-                </TreeNode>
-              </TreeView>
             </VBox>
           </SideBarPage>
 
           <SideBarPage key="solver" title="SOLVER"
                        icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7">
             <VBox class="fs-sidebar-content">
-              <Label class="fs-section-title">SOLVER PIPELINE</Label>
-              <Label class="fs-empty-hint">等待接入独立流体求解器配置。</Label>
+              <Label class="fs-section-title">SIMULATION CONTROL</Label>
+              <WrapBox class="fs-inspect-actions">
+                <Button id="sim-play-btn" type="primary" size="small" text="暂停" on-click="sim:toggle-play"/>
+                <Button type="default" size="small" text="单步" on-click="sim:step"/>
+                <Button type="default" size="small" text="重置" on-click="sim:reset"/>
+                <Button type="default" size="small" text="中心爆裂" on-click="sim:burst"/>
+              </WrapBox>
+              <Divider orientation="horizontal"/>
+              <Label class="fs-section-title">PARTICLE BUDGET</Label>
+              <WrapBox class="fs-inspect-actions">
+                <Button type="default" size="small" text="4K" on-click="budget:4000"/>
+                <Button type="default" size="small" text="10K" on-click="budget:10000"/>
+                <Button type="default" size="small" text="18K" on-click="budget:18000"/>
+                <Button type="default" size="small" text="30K" on-click="budget:30000"/>
+              </WrapBox>
+              <Divider orientation="horizontal"/>
+              <Label class="fs-section-title">PRESET PARAMETERS</Label>
+              <Descriptions title="当前预设参数" column="1" bordered="true" size="small">
+                <DescriptionItem key="param-0" label="参数 1" bind="sim.param0"/>
+                <DescriptionItem key="param-1" label="参数 2" bind="sim.param1"/>
+                <DescriptionItem key="param-2" label="参数 3" bind="sim.param2"/>
+                <DescriptionItem key="param-3" label="参数 4" bind="sim.param3"/>
+              </Descriptions>
+              <WrapBox class="fs-inspect-actions">
+                <Button type="default" size="small" text="参数1 -" on-click="param:0:dec"/>
+                <Button type="default" size="small" text="参数1 +" on-click="param:0:inc"/>
+                <Button type="default" size="small" text="参数2 -" on-click="param:1:dec"/>
+                <Button type="default" size="small" text="参数2 +" on-click="param:1:inc"/>
+                <Button type="default" size="small" text="恢复默认" on-click="param:reset"/>
+              </WrapBox>
             </VBox>
           </SideBarPage>
 
           <SideBarPage key="render" title="RENDER"
                        icon-path="M2 12 C5 7 9 5 12 5 C15 5 19 7 22 12 C19 17 15 19 12 19 C9 19 5 17 2 12 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9" icon-stroke-width="1.7">
             <VBox class="fs-sidebar-content">
-              <Label class="fs-section-title">SHADING &amp; CHANNELS</Label>
-              <Label class="fs-empty-hint">等待接入液面与速度场可视化通道。</Label>
+              <Label class="fs-section-title">DISPLAY MODE</Label>
+              <WrapBox class="fs-inspect-actions">
+                <Button type="primary" size="small" text="3D 液面" on-click="render:surface"/>
+                <Button type="default" size="small" text="粒子球" on-click="render:particles"/>
+                <Button type="default" size="small" text="速度热图" on-click="render:velocity"/>
+              </WrapBox>
+              <Divider orientation="horizontal"/>
+              <Label class="fs-section-title">CAMERA</Label>
+              <WrapBox class="fs-inspect-actions">
+                <Button type="default" size="small" text="重置视角" on-click="camera:reset"/>
+              </WrapBox>
+              <Label class="fs-section-caption">左键拖拽：轨道旋转 · 右键拖拽：平移 · 滚轮：缩放 · 单击视口：施加脉冲</Label>
             </VBox>
           </SideBarPage>
 
@@ -91,7 +120,11 @@
                        icon-path="M12 4 A8 8 0 1 0 12 20 A8 8 0 1 0 12 4" icon-stroke-width="1.6">
             <VBox class="fs-sidebar-content">
               <Label class="fs-section-title">WORKBENCH</Label>
-              <Label class="fs-empty-hint">可通过顶部标题栏或系统菜单调整布局。</Label>
+              <WrapBox class="fs-inspect-actions">
+                <Button type="default" size="small" text="重置布局" on-click="reset-layout"/>
+                <Button type="default" size="small" text="切换底部面板" on-click="toggle-panel"/>
+              </WrapBox>
+              <Label class="fs-empty-hint">可通过顶部命令栏或系统菜单快速切换预设与布局。</Label>
             </VBox>
           </SideBarPage>
         </SideBarHost>
@@ -111,22 +144,146 @@
 
       <SecondarySideBar>
         <SideBarHost selected-key="inspector">
-          <SideBarPage key="inspector" title="INSPECTOR"
+          <SideBarPage key="inspector" title="参数"
                        icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7">
-            <VBox class="fs-sidebar-content">
-              <Label class="fs-section-title">PROPERTIES</Label>
-              <Label class="fs-section-caption">选中场景或对象后在此编辑参数。</Label>
-            </VBox>
+            <ScrollView class="fs-inspector-scroll" padding="0" horizontal-scroll="false">
+              <VBox class="fs-inspector-body">
+                <!-- 头部：预设编号 + 标题 + 简介 -->
+                <VBox class="fs-insp-header">
+                  <HBox class="fs-insp-meta-row" cross-align="center">
+                    <Label class="fs-insp-eyebrow" text="预设"/>
+                    <Label id="insp-index" class="fs-insp-index" bind="panel.index"/>
+                  </HBox>
+                  <Label id="insp-title" class="fs-insp-title" bind="panel.title"/>
+                  <Label id="insp-desc" class="fs-insp-desc" bind="panel.desc"/>
+                </VBox>
+
+                <Divider orientation="horizontal"/>
+
+                <!-- 参数滑块区（按当前预设动态显示 3~5 项） -->
+                <VBox class="fs-insp-section">
+                  <HBox class="fs-insp-meta-row" cross-align="center">
+                    <Label class="fs-insp-eyebrow" text="参数"/>
+                    <Button id="insp-reset-all" class="fs-insp-link-btn" type="text" size="small"
+                            text="全部重置" on-click="param:reset"/>
+                  </HBox>
+
+                  <Visibility id="param-row-0">
+                    <VBox class="fs-param-row">
+                      <HBox class="fs-param-head" cross-align="center">
+                        <Label class="fs-param-label" bind="panel.p0.label"/>
+                        <Label class="fs-param-val" bind="panel.p0.value"/>
+                      </HBox>
+                      <Slider id="param-slider-0" class="fs-param-slider" min="0" max="15" step="0.1" value="9.8"/>
+                    </VBox>
+                  </Visibility>
+
+                  <Visibility id="param-row-1">
+                    <VBox class="fs-param-row">
+                      <HBox class="fs-param-head" cross-align="center">
+                        <Label class="fs-param-label" bind="panel.p1.label"/>
+                        <Label class="fs-param-val" bind="panel.p1.value"/>
+                      </HBox>
+                      <Slider id="param-slider-1" class="fs-param-slider" min="0" max="1" step="0.01" value="0.1"/>
+                    </VBox>
+                  </Visibility>
+
+                  <Visibility id="param-row-2">
+                    <VBox class="fs-param-row">
+                      <HBox class="fs-param-head" cross-align="center">
+                        <Label class="fs-param-label" bind="panel.p2.label"/>
+                        <Label class="fs-param-val" bind="panel.p2.value"/>
+                      </HBox>
+                      <Slider id="param-slider-2" class="fs-param-slider" min="0" max="1" step="0.01" value="0.1"/>
+                    </VBox>
+                  </Visibility>
+
+                  <Visibility id="param-row-3">
+                    <VBox class="fs-param-row">
+                      <HBox class="fs-param-head" cross-align="center">
+                        <Label class="fs-param-label" bind="panel.p3.label"/>
+                        <Label class="fs-param-val" bind="panel.p3.value"/>
+                      </HBox>
+                      <Slider id="param-slider-3" class="fs-param-slider" min="0" max="1" step="0.01" value="0.4"/>
+                    </VBox>
+                  </Visibility>
+
+                  <Visibility id="param-row-4">
+                    <VBox class="fs-param-row">
+                      <HBox class="fs-param-head" cross-align="center">
+                        <Label class="fs-param-label" bind="panel.p4.label"/>
+                        <Label class="fs-param-val" bind="panel.p4.value"/>
+                      </HBox>
+                      <Slider id="param-slider-4" class="fs-param-slider" min="0" max="1" step="0.01" value="0.2"/>
+                    </VBox>
+                  </Visibility>
+
+                  <Label class="fs-insp-note" text="修改将实时生效。"/>
+                </VBox>
+
+                <Divider orientation="horizontal"/>
+
+                <!-- 外观区 -->
+                <VBox class="fs-insp-section">
+                  <Label class="fs-insp-eyebrow" text="外观"/>
+                  <SegmentedControl id="insp-appearance" class="fs-segmented" selected="0" size="medium">
+                    <Item key="surface">表面</Item>
+                    <Item key="particles">粒子</Item>
+                  </SegmentedControl>
+                  <HBox class="fs-toggle-row" cross-align="center">
+                    <Label class="fs-toggle-label" text="环境反射"/>
+                    <Switch id="insp-reflections" class="fs-switch" checked="true" size="small"/>
+                  </HBox>
+                  <HBox class="fs-toggle-row" cross-align="center">
+                    <Label class="fs-toggle-label" text="环境光遮蔽"/>
+                    <Switch id="insp-ao" class="fs-switch" checked="true" size="small"/>
+                  </HBox>
+                  <HBox class="fs-toggle-row" cross-align="center">
+                    <Label class="fs-toggle-label" text="循环演示"/>
+                    <Switch id="insp-loop" class="fs-switch" checked="false" size="small"/>
+                  </HBox>
+                </VBox>
+
+                <!-- 高级区 -->
+                <VBox class="fs-insp-section">
+                  <Label class="fs-insp-eyebrow" text="高级"/>
+                  <HBox class="fs-select-row" cross-align="center">
+                    <Label class="fs-toggle-label" text="子步数"/>
+                    <Select id="insp-substeps" class="fs-mini-select" value="auto">
+                      <Option value="auto" label="自动 (3)"/>
+                      <Option value="2" label="2"/>
+                      <Option value="3" label="3"/>
+                      <Option value="4" label="4"/>
+                      <Option value="6" label="6"/>
+                      <Option value="8" label="8"/>
+                    </Select>
+                  </HBox>
+                  <HBox class="fs-select-row" cross-align="center">
+                    <Label class="fs-toggle-label" text="粒子预算"/>
+                    <Select id="insp-budget" class="fs-mini-select" value="10000">
+                      <Option value="4000" label="低 · 4,000"/>
+                      <Option value="10000" label="中 · 10,000"/>
+                      <Option value="18000" label="高 · 18,000"/>
+                      <Option value="30000" label="超高 · 30,000"/>
+                    </Select>
+                  </HBox>
+                </VBox>
+              </VBox>
+            </ScrollView>
           </SideBarPage>
 
-          <SideBarPage key="hierarchy" title="HIERARCHY"
+          <SideBarPage key="hierarchy" title="管线"
                        icon-path="M5 5 H19 M5 12 H19 M5 19 H19" icon-stroke-width="1.7">
             <VBox class="fs-sidebar-content">
-              <Label class="fs-section-title">SCENE OUTLINER</Label>
+              <Label class="fs-section-title">SCENE PIPELINE</Label>
               <TreeView class="fs-tree">
-                <TreeNode label="Simulation Domain" expanded="true">
-                  <TreeNode label="Camera"/>
-                  <TreeNode label="Lighting"/>
+                <TreeNode label="统一 XPBD-PBF 求解器" expanded="true">
+                  <TreeNode label="Morton 空间哈希网格 + 邻域列表"/>
+                  <TreeNode label="流体与隐式粘性求解"/>
+                  <TreeNode label="软体与 Akinci 双向耦合"/>
+                  <TreeNode label="布料 XPBD 与空气动力学"/>
+                  <TreeNode label="热羽流气体与体积烟雾"/>
+                  <TreeNode label="网格 SDF 与基础碰撞体"/>
                 </TreeNode>
               </TreeView>
             </VBox>
@@ -139,14 +296,18 @@
           <SideBarPage key="diagnostics" title="DIAGNOSTICS"
                        icon-path="M4 5 H20 V19 H4 Z M8 9 H16 M8 13 H14" icon-stroke-width="1.6">
             <VBox class="fs-panel-page">
-              <Label class="fs-panel-text">[fluids_studio] Workbench 布局已就绪</Label>
-              <Label class="fs-panel-text">[fluids_studio] 尚未挂载流体求解器与渲染管线</Label>
+              <Descriptions title="GPU 求解器遥测" column="2" bordered="true" size="small">
+                <DescriptionItem key="diag-fps" label="帧率 / 步数" bind="diag.fps"/>
+                <DescriptionItem key="diag-particles" label="粒子 / 预算" bind="diag.particles"/>
+                <DescriptionItem key="diag-modules" label="激活模块" bind="diag.modules"/>
+                <DescriptionItem key="diag-viewport" label="视口分辨率" bind="diag.viewport"/>
+              </Descriptions>
             </VBox>
           </SideBarPage>
           <SideBarPage key="output" title="OUTPUT"
                        icon-path="M4 5 H20 V19 H4 Z M7 9 L10 12 L7 15 M12 15 H17" icon-stroke-width="1.6">
             <VBox class="fs-panel-page">
-              <Label class="fs-panel-text">Fluids Studio · Output Log</Label>
+              <Label class="fs-panel-text" bind="diag.log"/>
             </VBox>
           </SideBarPage>
         </SideBarHost>

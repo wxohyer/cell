@@ -6,10 +6,16 @@ description = "Fluids Studio — 流体模拟与可视化工作台原型"
 
 [dependencies]
 anyhow = { workspace = true }
+bytemuck = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 eui = { path = "../../eui", features = ["descriptions"] }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
 input = { path = "../../input" }
 math = { path = "../../math" }
+render = { path = "../../render" }
+web-time = { workspace = true }
 wgpu = { workspace = true }
+
+[dev-dependencies]
+pollster = { workspace = true }

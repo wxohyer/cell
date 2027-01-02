@@ -266,7 +266,7 @@ enum AnnotationColor {
 }
 
 impl AnnotationColor {
-    fn to_color32(self) -> Result<Color32, String> {
+    fn into_color32(self) -> Result<Color32, String> {
         match self {
             Self::Rgba([r, g, b, a]) => {
                 if ![r, g, b, a]
@@ -351,7 +351,7 @@ pub fn parse_annotations(raw: &str) -> Result<Vec<PlotAnnotation>, String> {
                     return Err("annotation label exceeds 256 bytes".into());
                 }
                 let color = match color {
-                    Some(c) => c.to_color32()?,
+                    Some(c) => c.into_color32()?,
                     None => default_color,
                 };
                 out.push(PlotAnnotation::Point {
@@ -368,7 +368,7 @@ pub fn parse_annotations(raw: &str) -> Result<Vec<PlotAnnotation>, String> {
                     return Err("annotation label exceeds 256 bytes".into());
                 }
                 let color = match color {
-                    Some(c) => c.to_color32()?,
+                    Some(c) => c.into_color32()?,
                     None => default_color,
                 };
                 out.push(PlotAnnotation::Vertical { x, label, color });
@@ -381,7 +381,7 @@ pub fn parse_annotations(raw: &str) -> Result<Vec<PlotAnnotation>, String> {
                     return Err("annotation label exceeds 256 bytes".into());
                 }
                 let color = match color {
-                    Some(c) => c.to_color32()?,
+                    Some(c) => c.into_color32()?,
                     None => default_color,
                 };
                 out.push(PlotAnnotation::Horizontal { y, label, color });

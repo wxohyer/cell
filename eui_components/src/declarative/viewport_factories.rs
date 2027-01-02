@@ -215,7 +215,7 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         let icon = IconRef::parse(icon)
             .map_err(|error| build_error(element, format!("invalid icon-ref: {error}")))?;
         Ok(Box::new(
-            crate::edit_toolbar::edit_toolbar_button_with_icon_ref(
+            crate::navigation::edit_toolbar::edit_toolbar_button_with_icon_ref(
                 element.attribute("text").unwrap_or_default(),
                 icon,
             ),

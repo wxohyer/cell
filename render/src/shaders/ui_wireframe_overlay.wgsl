@@ -6,17 +6,34 @@ struct OverlayUniform {
     _padding: vec2<f32>,
 };
 
+struct UiTransformSlot {
+    offset: vec2<f32>,
+    scale: vec2<f32>,
+    origin: vec2<f32>,
+    flags: u32,
+    _pad: u32,
+};
+
+struct UiVertexClip {
+    min_pos: vec2<f32>,
+    max_pos: vec2<f32>,
+    radius: f32,
+    _pad: u32,
+};
+
 @group(0) @binding(0)
 var<uniform> overlay: OverlayUniform;
 
+@group(1) @binding(2)
+var<storage, read> transforms: array<UiTransformSlot>;
+
+@group(2) @binding(0)
+var<storage, read> vertex_clips: array<UiVertexClip>;
+
 struct VSIn {
     @location(0) position: vec2<f32>,
-    @location(1) color: vec4<f32>,
-    @location(2) uv: vec2<f32>,
-    @location(3) mode: f32,
-    @location(4) clip_min: vec2<f32>,
-    @location(5) clip_max: vec2<f32>,
-    @location(6) data: vec4<f32>,
+    @location(6) clip_idx: u32,
+    @location(7) transform_id: u32,
 };
 
 struct VSOut {
@@ -29,10 +46,25 @@ struct VSOut {
 
 @vertex
 fn vs_main(input: VSIn, @builtin(vertex_index) vertex_index: u32) -> VSOut {
-    let position = input.position + overlay.translation;
+    let xform = transforms[input.transform_id];
+    let clip = vertex_clips[input.clip_idx];
+    let local_pos = (input.position - xform.origin) * xform.scale + xform.origin + xform.offset;
+    let position = local_pos + overlay.translation;
     let ndc = vec2<f32>(
         (position.x / overlay.size_line.x) * 2.0 - 1.0,
         1.0 - (position.y / overlay.size_line.y) * 2.0,
+    );
+
+    let transform_clip = (xform.flags & 1u) != 0u;
+    let cmin = select(
+        clip.min_pos,
+        (clip.min_pos - xform.origin) * xform.scale + xform.origin + xform.offset,
+        transform_clip,
+    );
+    let cmax = select(
+        clip.max_pos,
+        (clip.max_pos - xform.origin) * xform.scale + xform.origin + xform.offset,
+        transform_clip,
     );
 
     var bary = vec3<f32>(0.0, 0.0, 0.0);
@@ -47,8 +79,8 @@ fn vs_main(input: VSIn, @builtin(vertex_index) vertex_index: u32) -> VSOut {
 
     var out: VSOut;
     out.position = vec4<f32>(ndc, 0.0, 1.0);
-    out.clip_min = input.clip_min + overlay.translation;
-    out.clip_max = input.clip_max + overlay.translation;
+    out.clip_min = cmin + overlay.translation;
+    out.clip_max = cmax + overlay.translation;
     out.barycentric = bary;
     out.screen_pos = position;
     return out;

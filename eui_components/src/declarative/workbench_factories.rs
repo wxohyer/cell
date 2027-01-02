@@ -152,7 +152,7 @@ pub(super) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
                 let mut controls = Vec::new();
                 for slot in &child.children {
                     if slot.tag == "LayoutControl" {
-                        use crate::workbench_bar::LayoutControlPlacement;
+                        use crate::shell::workbench_bar::LayoutControlPlacement;
                         if !slot.children.is_empty() {
                             return Err(build_error(slot, "LayoutControl cannot contain children"));
                         }

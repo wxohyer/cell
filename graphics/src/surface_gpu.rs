@@ -30,7 +30,7 @@ pub struct SurfaceInstance {
     pub rect: [f32; 4],
     /// `@16`: `(tl, tr, br, bl)` — independent corner radii (px).
     pub corner_radii: [f32; 4],
-    /// `@32`: `(squircle, stroke_width, stroke_align [0=Inside,1=Center,2=Outside], legacy_shadow_mode)`.
+    /// `@32`: `(squircle, stroke_width, stroke_align [0=Inside,1=Center,2=Outside,3=InsideWithOuterCornerMask], legacy_shadow_mode)`.
     pub shape_cfg: [f32; 4],
     /// `@48`: fill RGBA.
     pub fill_color: [f32; 4],
@@ -77,7 +77,8 @@ impl SurfaceInstance {
         } else {
             0.0
         };
-        let stroke_out_pad = if self.shape_cfg[2] > 0.5 {
+        let stroke_align = self.shape_cfg[2].round() as i32;
+        let stroke_out_pad = if stroke_align == 1 || stroke_align == 2 {
             self.shape_cfg[1]
         } else {
             0.0
@@ -117,6 +118,23 @@ impl SurfaceInstance {
         self.concentric_cfg[1] *= avg_scale;
         self.focus_ring_geom[0] *= avg_scale;
         self.focus_ring_geom[1] *= avg_scale;
+    }
+
+    /// Enables outer-corner spandrel mask mode (`shape_cfg[2] == 3`): leaves the rounded
+    /// interior transparent for child widgets, fills the 4 outer corner spandrels inside the
+    /// bounding rect with `backdrop_rgba`, and composites the inside-aligned stroke on top.
+    #[inline]
+    pub fn with_outer_corner_mask(mut self, backdrop_rgba: [f32; 4]) -> Self {
+        self.fill_color = backdrop_rgba;
+        self.shape_cfg[2] = f32::from(SurfaceInstanceCompact::STROKE_ALIGN_INSIDE_OUTER_MASK);
+        self
+    }
+
+    /// Returns whether this instance uses outer-corner spandrel mask mode (`shape_cfg[2] == 3`).
+    #[inline]
+    pub fn is_outer_corner_mask(&self) -> bool {
+        self.shape_cfg[2].round() as i32
+            == i32::from(SurfaceInstanceCompact::STROKE_ALIGN_INSIDE_OUTER_MASK)
     }
 
     /// Packs this 240B instance into a 96B [`SurfaceInstanceCompact`] (-60% bandwidth).
@@ -241,7 +259,7 @@ pub fn pack_rgba8_unorm(xyzw: [f32; 4]) -> u32 {
 /// - `clip_idx` (`u16`) indexes a shared per-pass clip-rect table so Surfaces inside different
 ///   scroll containers can remain in a single instanced draw call without scissor-split breaks.
 /// - `flags` bitmask in `radii_squircle_clip[3] >> 16`:
-///   - bit 0..1: `stroke_align` (`0 = Inside`, `1 = Center`, `2 = Outside`)
+///   - bit 0..1: `stroke_align` (`0 = Inside`, `1 = Center`, `2 = Outside`, `3 = Inside + OuterCornerMask`)
 ///   - bit 2: `legacy_shadow_mode`
 ///   - bit 3: `is_light_theme`
 ///   - bit 4: `concentric_enabled`
@@ -268,6 +286,7 @@ const _: () = assert!(std::mem::size_of::<SurfaceInstanceCompact>() == 96);
 const _: () = assert!(std::mem::align_of::<SurfaceInstanceCompact>() == 16);
 
 impl SurfaceInstanceCompact {
+    pub const STROKE_ALIGN_INSIDE_OUTER_MASK: u16 = 3;
     pub const FLAG_LEGACY_SHADOW: u16 = 1 << 2;
     pub const FLAG_LIGHT_THEME: u16 = 1 << 3;
     pub const FLAG_CONCENTRIC: u16 = 1 << 4;
@@ -279,7 +298,7 @@ impl SurfaceInstanceCompact {
 
     /// Compacts a 240B [`SurfaceInstance`] into 96B with an explicit `clip_idx` (`0` = unclipped).
     pub fn from_instance(inst: &SurfaceInstance, clip_idx: u16) -> Self {
-        let stroke_align_bits = (inst.shape_cfg[2].round().clamp(0.0, 2.0) as u16) & 0x03;
+        let stroke_align_bits = (inst.shape_cfg[2].round().clamp(0.0, 3.0) as u16) & 0x03;
         let mut flags = stroke_align_bits;
         if inst.shape_cfg[3] > 0.5 {
             flags |= Self::FLAG_LEGACY_SHADOW;
@@ -545,5 +564,23 @@ mod tests {
         assert_ne!(compact.flags() & SurfaceInstanceCompact::FLAG_CONCENTRIC, 0);
         assert!((compact.concentric_padding_px() - 22.0).abs() < 1e-4);
         assert!((compact.dither_strength() - 0.025).abs() < 0.0015);
+    }
+
+    #[test]
+    fn outer_corner_mask_packs_into_stroke_align_bits_without_expanding_margin() {
+        let inst = SurfaceInstance {
+            shape_cfg: [0.0, 4.0, 0.0, 0.0],
+            ..SurfaceInstance::default()
+        };
+        let base_margin = inst.expansion_margin();
+        let masked = inst.with_outer_corner_mask([0.12, 0.14, 0.16, 1.0]);
+        assert!(masked.is_outer_corner_mask());
+        assert_eq!(masked.expansion_margin(), base_margin);
+        let compact = masked.to_compact(3);
+        assert_eq!(compact.clip_idx(), 3);
+        assert_eq!(
+            compact.flags() & 0x03,
+            SurfaceInstanceCompact::STROKE_ALIGN_INSIDE_OUTER_MASK
+        );
     }
 }

@@ -460,4 +460,108 @@ mod tests {
         assert_eq!(tabs.hover_motion.hover(), 1.0);
         assert!(!tabs.widget_policy().needs_frame);
     }
+
+    #[test]
+    fn connected_folder_tabs_render_chrome_and_concave_fillets_via_sdf_surfaces() {
+        let mut style = TabStyle::default();
+        style.appearance = TabBarAppearance::ConnectedFolder;
+        style.outer_padding = Vec2::ZERO;
+        style.content_padding = Vec2::ZERO;
+        style.container.background = None;
+        style.container.border_color = None;
+        style.active_fillet_radius = 6.0;
+        style.active_border_color = Color32::from_rgb(0x45, 0x4c, 0x58);
+        style.tab_corner_radii = CornerRadii::new(8.0, 8.0, 0.0, 0.0);
+
+        let mut tabs = TabView::with_style(style);
+        let first = tabs.push_page(TabPage::new("One", Label::new("")));
+        let middle = tabs.push_page(TabPage::new("Two", Label::new("")));
+        tabs.push_page(TabPage::new("Three", Label::new("")));
+        tabs.set_active(middle);
+        tabs.layout(Vec2::ZERO, Vec2::new(420.0, 180.0));
+
+        let mut atlas = crate::FontAtlas::default();
+        let mut renderer = crate::Renderer::new(&mut atlas, None);
+        tabs.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        // Tab bar bg + active body fill + active body stroke + left/right concave fillet masks.
+        assert!(
+            mesh.surfaces.len() >= 5,
+            "expected >=5 SDF surfaces for ConnectedFolder middle tab, got {}",
+            mesh.surfaces.len()
+        );
+        let outer_masks: Vec<_> = mesh
+            .surfaces
+            .iter()
+            .filter(|entry| entry.instance.is_outer_corner_mask())
+            .collect();
+        assert_eq!(
+            outer_masks.len(),
+            2,
+            "middle active tab should emit left and right concave fillet outer-corner masks"
+        );
+        assert!(
+            outer_masks.iter().all(|entry| entry.clip_rect.is_some()),
+            "concave fillet masks must carry tight clip rects"
+        );
+        // Only the split 1px baseline rects (left + right of active tab) should live in CPU
+        // vertices — zero CPU tessellated rounded corners, concave fillet polygon fans, or
+        // curved contour polylines, and no baseline quad spanning underneath the active tab.
+        assert!(
+            mesh.vertices.len() <= 8,
+            "expected minimal CPU vertices (split baseline only), got {}",
+            mesh.vertices.len()
+        );
+        let active_bounds = tabs.layouts[1].bounds;
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.pos.x <= active_bounds.min.x || v.pos.x >= active_bounds.max.x),
+            "baseline vertices must not span underneath the active tab"
+        );
+
+        // Flush-left first tab skips the left concave fillet and emits only the right ear.
+        tabs.set_active(first);
+        tabs.layout(Vec2::ZERO, Vec2::new(420.0, 180.0));
+        let mut renderer = crate::Renderer::new(&mut atlas, None);
+        tabs.render(&mut renderer);
+        let mesh_first = renderer.into_mesh();
+        let first_bounds = tabs.layouts[0].bounds;
+        assert!(
+            mesh_first
+                .vertices
+                .iter()
+                .all(|v| v.pos.x >= first_bounds.max.x),
+            "flush-left active tab must have no baseline vertices underneath it"
+        );
+        let first_masks = mesh_first
+            .surfaces
+            .iter()
+            .filter(|entry| entry.instance.is_outer_corner_mask())
+            .count();
+        assert_eq!(
+            first_masks, 1,
+            "flush-left active tab should emit only the right concave fillet mask"
+        );
+    }
+
+    #[test]
+    fn classic_tabs_render_tab_backgrounds_via_sdf_surfaces() {
+        let mut tabs = TabView::new();
+        tabs.push_page(TabPage::new("Alpha", Label::new("")));
+        tabs.push_page(TabPage::new("Beta", Label::new("")));
+        tabs.layout(Vec2::ZERO, Vec2::new(320.0, 160.0));
+
+        let mut atlas = crate::FontAtlas::default();
+        let mut renderer = crate::Renderer::new(&mut atlas, None);
+        tabs.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        assert!(
+            mesh.surfaces.len() >= 2,
+            "expected >=2 SDF surfaces for Classic tab backgrounds, got {}",
+            mesh.surfaces.len()
+        );
+    }
 }

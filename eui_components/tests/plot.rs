@@ -244,7 +244,7 @@ fn static_curve_domain_rejection_does_not_discard_its_points() {
 #[test]
 fn same_key_function_replacement_preserves_visibility_and_domain() {
     let mut p = plot();
-    p.set_function("f", "first", Color32::white(), |x| Sample::valid(x))
+    p.set_function("f", "first", Color32::white(), Sample::valid)
         .unwrap();
     p.set_domain("f", Some([1., 2.])).unwrap();
     p.set_series_visible("f", false).unwrap();

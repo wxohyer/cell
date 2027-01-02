@@ -204,3 +204,85 @@ fn retained_gpu_translation_matches_cpu_without_reuploading_vertices() {
         );
     });
 }
+
+#[test]
+#[ignore = "requires GPU: wireframe and overlay debug modes must render without validation errors"]
+fn wireframe_and_overlay_debug_modes_render_without_validation_errors() {
+    pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .unwrap();
+        let required_features = adapter.features() & wgpu::Features::POLYGON_MODE_LINE;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features,
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let ctx = RenderContext::new(instance, device, queue, None, None);
+        let font = eui::FontAtlas::default_shared();
+        let mesh = {
+            let mut font = font.borrow_mut();
+            let mut r = eui::Renderer::new(&mut font, None);
+            r.draw_rect(
+                Rect::from_min_max(Vec2::new(16.0, 16.0), Vec2::new(112.0, 80.0)),
+                Some(Color32::from_rgb(64, 140, 220)),
+                None,
+            );
+            r.into_mesh()
+        };
+
+        let mut renderer = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+        renderer.update_viewport(&ctx, WIDTH, HEIGHT);
+        renderer.update_font_atlas(&ctx, &font);
+        renderer.upload_mesh(&ctx, &mesh);
+
+        // Test both Wireframe and Overlay on the active adapter capability (Line or Fill).
+        for mode in [UiDebugMode::Wireframe, UiDebugMode::Overlay] {
+            let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+            renderer
+                .try_set_debug_mode(mode)
+                .expect("debug mode resources should initialize");
+            let pixels = read_pixels(&ctx, &renderer).await;
+            assert!(
+                validation.pop().await.is_none(),
+                "GPU validation error in debug mode {mode:?}"
+            );
+            assert!(
+                pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|px| px[0] > 0 || px[1] > 0 || px[2] > 0),
+                "expected visible pixels in debug mode {mode:?}"
+            );
+        }
+
+        // Also explicitly exercise the fallback OverlayResources shader path (wireframe_supported = false).
+        renderer.wireframe_supported = false;
+        let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        renderer
+            .try_set_debug_mode(UiDebugMode::Overlay)
+            .expect("fallback overlay resources should initialize");
+        let pixels = read_pixels(&ctx, &renderer).await;
+        assert!(
+            validation.pop().await.is_none(),
+            "GPU validation error in fallback overlay mode"
+        );
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[0] > 0 || px[1] > 0 || px[2] > 0),
+            "expected visible pixels in fallback overlay mode"
+        );
+    });
+}

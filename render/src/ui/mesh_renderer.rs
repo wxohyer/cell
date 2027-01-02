@@ -333,6 +333,7 @@ impl WireframeResources {
     fn new(
         scope: &UiResourceScope,
         format: TextureFormat,
+        uniform_layout: &BindGroupLayout,
         wireframe_supported: bool,
         logical_size: Vec2,
         translation: Vec2,
@@ -367,7 +368,7 @@ impl WireframeResources {
         let wireframe_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.ui.wireframe.pipeline.layout"),
-                bind_group_layouts: &[Some(&wireframe_uniform_layout)],
+                bind_group_layouts: &[Some(&wireframe_uniform_layout), Some(uniform_layout)],
                 immediate_size: 0,
             });
 
@@ -466,6 +467,8 @@ impl OverlayResources {
     fn new(
         scope: &UiResourceScope,
         format: TextureFormat,
+        uniform_layout: &BindGroupLayout,
+        vertex_tables_layout: &BindGroupLayout,
         logical_size: Vec2,
         translation: Vec2,
     ) -> Result<Self, ResourceBudgetError> {
@@ -499,7 +502,11 @@ impl OverlayResources {
         let overlay_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("render.ui.wireframe.overlay.pipeline.layout"),
-                bind_group_layouts: &[Some(&overlay_uniform_layout)],
+                bind_group_layouts: &[
+                    Some(&overlay_uniform_layout),
+                    Some(uniform_layout),
+                    Some(vertex_tables_layout),
+                ],
                 immediate_size: 0,
             });
 
@@ -945,6 +952,37 @@ use mesh_compile::{
 
 #[cfg(test)]
 mod pma_shader_validation_tests {
+    use super::GpuVertex;
+
+    fn vertex_format_matches_naga_type(
+        format: wgpu::VertexFormat,
+        ty: &wgpu::naga::TypeInner,
+    ) -> bool {
+        use wgpu::VertexFormat;
+        use wgpu::naga::{ScalarKind, TypeInner, VectorSize};
+        match (format, ty) {
+            (VertexFormat::Float32, TypeInner::Scalar(s)) => s.kind == ScalarKind::Float,
+            (VertexFormat::Uint32, TypeInner::Scalar(s)) => s.kind == ScalarKind::Uint,
+            (VertexFormat::Sint32, TypeInner::Scalar(s)) => s.kind == ScalarKind::Sint,
+            (VertexFormat::Float32x2, TypeInner::Vector { size: VectorSize::Bi, scalar }) => {
+                scalar.kind == ScalarKind::Float
+            }
+            (VertexFormat::Float32x3, TypeInner::Vector { size: VectorSize::Tri, scalar }) => {
+                scalar.kind == ScalarKind::Float
+            }
+            (VertexFormat::Float32x4, TypeInner::Vector { size: VectorSize::Quad, scalar }) => {
+                scalar.kind == ScalarKind::Float
+            }
+            (VertexFormat::Uint32x2, TypeInner::Vector { size: VectorSize::Bi, scalar }) => {
+                scalar.kind == ScalarKind::Uint
+            }
+            (VertexFormat::Uint32x4, TypeInner::Vector { size: VectorSize::Quad, scalar }) => {
+                scalar.kind == ScalarKind::Uint
+            }
+            _ => false,
+        }
+    }
+
     #[test]
     fn all_pma_migrated_ui_shaders_validate_with_naga_baseline() {
         let shaders: &[(&str, &str)] = &[
@@ -968,6 +1006,67 @@ mod pma_shader_validation_tests {
             validator
                 .validate(&module)
                 .unwrap_or_else(|err| panic!("{name} WGSL validation error: {err}"));
+        }
+    }
+
+    #[test]
+    fn ui_vertex_shaders_match_gpu_vertex_layout() {
+        let layout = GpuVertex::desc();
+        let shaders: &[(&str, &str)] = &[
+            ("ui.wgsl", include_str!("../shaders/ui.wgsl")),
+            ("ui_wireframe.wgsl", include_str!("../shaders/ui_wireframe.wgsl")),
+            (
+                "ui_wireframe_overlay.wgsl",
+                include_str!("../shaders/ui_wireframe_overlay.wgsl"),
+            ),
+        ];
+        for (name, src) in shaders {
+            let module = wgpu::naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|err| panic!("{name} WGSL parse error: {err}"));
+            let vs = module
+                .entry_points
+                .iter()
+                .find(|ep| ep.stage == wgpu::naga::ShaderStage::Vertex)
+                .unwrap_or_else(|| panic!("{name} missing vertex entry point"));
+            let mut checked = 0usize;
+            for arg in &vs.function.arguments {
+                if let Some(wgpu::naga::Binding::Location { location, .. }) = arg.binding {
+                    let attr = layout
+                        .attributes
+                        .iter()
+                        .find(|a| a.shader_location == location)
+                        .unwrap_or_else(|| {
+                            panic!("{name}: vertex arg @location({location}) not in GpuVertex::desc()")
+                        });
+                    let ty = &module.types[arg.ty].inner;
+                    assert!(
+                        vertex_format_matches_naga_type(attr.format, ty),
+                        "{name}: @location({location}) expects {ty:?}, but GpuVertex::desc() provides {:?}",
+                        attr.format
+                    );
+                    checked += 1;
+                } else if let wgpu::naga::TypeInner::Struct { members, .. } = &module.types[arg.ty].inner {
+                    for member in members {
+                        if let Some(wgpu::naga::Binding::Location { location, .. }) = member.binding {
+                            let attr = layout
+                                .attributes
+                                .iter()
+                                .find(|a| a.shader_location == location)
+                                .unwrap_or_else(|| {
+                                    panic!("{name}: vertex member @location({location}) not in GpuVertex::desc()")
+                                });
+                            let ty = &module.types[member.ty].inner;
+                            assert!(
+                                vertex_format_matches_naga_type(attr.format, ty),
+                                "{name}: @location({location}) expects {ty:?}, but GpuVertex::desc() provides {:?}",
+                                attr.format
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+            assert!(checked > 0, "{name}: expected at least one vertex location input");
         }
     }
 }

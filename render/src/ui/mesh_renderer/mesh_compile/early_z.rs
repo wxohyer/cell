@@ -254,6 +254,9 @@ fn try_extract_opaque_surface_inscribed_quad(
     if half_w <= 0.0 || half_h <= 0.0 {
         return None;
     }
+    if inst.is_outer_corner_mask() {
+        return None;
+    }
     if inst.fill_color[3] < 0.999 || inst.concentric_cfg[3] < 0.999 {
         return None;
     }

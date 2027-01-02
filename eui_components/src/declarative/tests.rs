@@ -536,7 +536,7 @@ fn workbench_css_patch_resolves_theme_tokens_without_freezing_other_roles() {
     assert_eq!(workbench.style().splitter_hover, light.palette.accent);
     assert_eq!(workbench.style().splitter_size, 3.0);
     assert_eq!(workbench.style().layout_control_width, 30.0);
-    assert_eq!(workbench.style().background, light.palette.canvas);
+    assert_eq!(workbench.style().background, light.palette.surface);
 }
 
 #[test]
@@ -612,10 +612,19 @@ fn declarative_workbench_supports_splitter_style_patch() {
         <SecondarySideBar><SideBarHost><SideBarPage key="s" title="S"><Label text="S"/></SideBarPage></SideBarHost></SecondarySideBar>
         <PanelRegion><SideBarHost><SideBarPage key="b" title="B"><Label text="B"/></SideBarPage></SideBarHost></PanelRegion>
     </Workbench>"#;
-    let css = r#"Workbench { splitter-style: line; }"#;
+    let css = r#"Workbench { splitter-style: dots; }"#;
     let mut output = UiDocument::parse(xml)
         .unwrap()
         .build(&StyleSheet::parse(css).unwrap(), &registry)
+        .unwrap();
+    let root = output.take_root();
+    let wb = root.as_any().downcast_ref::<Workbench>().unwrap();
+    assert_eq!(wb.style().splitter_style, crate::WorkbenchSplitterStyle::Dots);
+
+    let line_css = r#"Workbench { splitter-style: line; }"#;
+    let mut output = UiDocument::parse(xml)
+        .unwrap()
+        .build(&StyleSheet::parse(line_css).unwrap(), &registry)
         .unwrap();
     let root = output.take_root();
     let wb = root.as_any().downcast_ref::<Workbench>().unwrap();

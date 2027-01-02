@@ -612,10 +612,19 @@ fn declarative_workbench_supports_splitter_style_patch() {
         <SecondarySideBar><SideBarHost><SideBarPage key="s" title="S"><Label text="S"/></SideBarPage></SideBarHost></SecondarySideBar>
         <PanelRegion><SideBarHost><SideBarPage key="b" title="B"><Label text="B"/></SideBarPage></SideBarHost></PanelRegion>
     </Workbench>"#;
-    let css = r#"Workbench { splitter-style: line; }"#;
+    let css = r#"Workbench { splitter-style: dots; }"#;
     let mut output = UiDocument::parse(xml)
         .unwrap()
         .build(&StyleSheet::parse(css).unwrap(), &registry)
+        .unwrap();
+    let root = output.take_root();
+    let wb = root.as_any().downcast_ref::<Workbench>().unwrap();
+    assert_eq!(wb.style().splitter_style, crate::WorkbenchSplitterStyle::Dots);
+
+    let line_css = r#"Workbench { splitter-style: line; }"#;
+    let mut output = UiDocument::parse(xml)
+        .unwrap()
+        .build(&StyleSheet::parse(line_css).unwrap(), &registry)
         .unwrap();
     let root = output.take_root();
     let wb = root.as_any().downcast_ref::<Workbench>().unwrap();

@@ -1945,6 +1945,16 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
 
     assert_eq!(workbench.style().splitter_size, 4.0);
     assert_eq!(workbench.style().splitter_hit_extend, 2.0);
+    assert_eq!(
+        workbench.style().splitter_style,
+        WorkbenchSplitterStyle::Line
+    );
+    assert_eq!(
+        workbench.style().region_corner_radius,
+        eui::TabStyle::from_theme(&Theme::default())
+            .tab_corner_radii
+            .top_left
+    );
     assert_eq!(workbench.splitters.len(), 3);
     for splitter in &workbench.splitters {
         let centers = splitter_handle_centers(splitter.visual, splitter.cursor);
@@ -1963,32 +1973,10 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         }
     }
 
-    // 默认 Dots 样式绘制三点手柄。
+    // 默认 Line 样式在 idle 状态下透明不绘制（分割条内部区域无任何背景填充或手柄顶点）。
     let handle_color = workbench.style().text;
-    let expected_centers: Vec<_> = workbench
-        .splitters
-        .iter()
-        .flat_map(|splitter| splitter_handle_centers(splitter.visual, splitter.cursor))
-        .collect();
-    let mut font = FontAtlas::default();
-    let mut renderer = Renderer::new(&mut font, None);
-    workbench.render(&mut renderer);
-    let dots_mesh = renderer.into_mesh();
-    assert!(expected_centers.iter().all(|center| {
-        dots_mesh.vertices.iter().any(|vertex| {
-            vertex.color == handle_color
-                && (vertex.pos.x - center.x).abs() <= 1.0
-                && (vertex.pos.y - center.y).abs() <= 1.0
-                && vertex.clip_min.x <= center.x
-                && vertex.clip_min.y <= center.y
-                && vertex.clip_max.x >= center.x
-                && vertex.clip_max.y >= center.y
-        })
-    }));
-
-    // Line 样式下 idle 无圆点，悬停高亮时绘制居中的 1px 高亮线。
-    workbench.style.splitter_style = WorkbenchSplitterStyle::Line;
     let hover_color = workbench.style().splitter_hover;
+    let mut font = FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
     let idle_mesh = renderer.into_mesh();
@@ -1998,10 +1986,18 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         .find(|s| s.kind == SplitterKind::Primary)
         .unwrap()
         .visual;
-    assert!(!idle_mesh.vertices.iter().any(|vertex| {
-        vertex.color == handle_color && rect_contains(primary_sash, vertex.pos)
-    }));
+    let saved_splitters = std::mem::take(&mut workbench.splitters);
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    let without_splitters_mesh = renderer.into_mesh();
+    workbench.splitters = saved_splitters;
+    assert_eq!(
+        idle_mesh.vertices.len(),
+        without_splitters_mesh.vertices.len(),
+        "default Line splitters must not emit any vertices when idle"
+    );
 
+    // Line 样式悬停高亮时绘制居中的 1px 高亮线。
     workbench.splitter_hover_highlighted = Some(SplitterKind::Primary);
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
@@ -2026,6 +2022,29 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         "rounded 1px Line bar should stay narrower than the 4px Dots gutter, got {}",
         max_x - min_x
     );
+
+    // 显式切换到 Dots 样式时绘制三点手柄。
+    workbench.splitter_hover_highlighted = None;
+    workbench.style.splitter_style = WorkbenchSplitterStyle::Dots;
+    let expected_centers: Vec<_> = workbench
+        .splitters
+        .iter()
+        .flat_map(|splitter| splitter_handle_centers(splitter.visual, splitter.cursor))
+        .collect();
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    let dots_mesh = renderer.into_mesh();
+    assert!(expected_centers.iter().all(|center| {
+        dots_mesh.vertices.iter().any(|vertex| {
+            vertex.color == handle_color
+                && (vertex.pos.x - center.x).abs() <= 1.0
+                && (vertex.pos.y - center.y).abs() <= 1.0
+                && vertex.clip_min.x <= center.x
+                && vertex.clip_min.y <= center.y
+                && vertex.clip_max.x >= center.x
+                && vertex.clip_max.y >= center.y
+        })
+    }));
 }
 
 #[test]

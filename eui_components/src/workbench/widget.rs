@@ -346,7 +346,7 @@ impl Widget for Workbench {
                 );
             }
         }
-        // 按 splitter_style 绘制分割条：Line 为极简悬停/拖拽 1px 高亮线，Dots 为默认三点手柄。
+        // 按 splitter_style 绘制分割条：默认 Line 样式在空闲时完全透明不绘制，仅悬停/拖拽时绘制 1px 高亮线；Dots 样式绘制三点手柄。
         for splitter in &self.splitters {
             let active = self
                 .dragging_splitter
@@ -357,9 +357,6 @@ impl Widget for Workbench {
             }
             match self.style.splitter_style {
                 WorkbenchSplitterStyle::Line => {
-                    if !splitter.collapsed {
-                        renderer.draw_rect(splitter.visual, Some(self.style.background), None);
-                    }
                     if active || hovered {
                         let color = if active {
                             self.style.splitter_active
@@ -392,9 +389,6 @@ impl Widget for Workbench {
                     }
                 }
                 WorkbenchSplitterStyle::Dots => {
-                    if !splitter.collapsed {
-                        renderer.draw_rect(splitter.visual, Some(self.style.background), None);
-                    }
                     if active || hovered {
                         let color = if active {
                             self.style.splitter_active

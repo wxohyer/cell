@@ -104,10 +104,10 @@ impl Default for WorkbenchChrome {
 /// Visual appearance of workbench region splitters (sashes).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum WorkbenchSplitterStyle {
-    /// Default 3-dot grip handle inside the gutter.
-    #[default]
+    /// 3-dot grip handle inside the gutter.
     Dots,
-    /// Minimal VS Code-style 1px hairline accent on hover or active drag (no dots).
+    /// Transparent when idle; minimal VS Code-style 1px hairline accent on hover or active drag.
+    #[default]
     Line,
 }
 
@@ -201,9 +201,9 @@ impl WorkbenchStyle {
             splitter_size: 4.0,
             splitter_hit_extend: 2.0,
             splitter_collapse_threshold: 72.0,
-            splitter_style: WorkbenchSplitterStyle::Dots,
+            splitter_style: WorkbenchSplitterStyle::Line,
             region_border_width: 1.0,
-            region_corner_radius: 8.0,
+            region_corner_radius: eui::TabStyle::from_theme(theme).tab_corner_radii.top_left,
             background: theme.palette.canvas,
             title_background: theme.palette.surface,
             activity_background: theme.palette.surface,

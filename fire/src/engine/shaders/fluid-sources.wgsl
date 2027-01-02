@@ -22,14 +22,25 @@ fn meshSourceAt(w: vec3f) -> MeshSource {
 }
 
 fn emitterWeight(e: Emitter, p: vec3f) -> f32 {
-  let d = (p - e.position.xyz) / max(e.size.xyz, vec3f(.03));
+  if e.position.w < .5 {
+    return 0;
+  }
   var r: f32;
   if e.size.w > .5 {
+    let d = (p - e.position.xyz) / max(e.size.xyz, vec3f(.03));
     r = max(abs(d.x), max(abs(d.y), abs(d.z)));
+  } else if e.previous.w > 0.0 {
+    let ab = e.position.xyz - e.previous.xyz;
+    let abLen2 = dot(ab, ab);
+    let t = select(0.0, clamp(dot(p - e.previous.xyz, ab) / abLen2, 0.0, 1.0), abLen2 > 1e-12);
+    let closest = mix(e.previous.xyz, e.position.xyz, t);
+    let radius = max(mix(e.previous.w, e.size.x, t), .03);
+    r = length(p - closest) / radius;
   } else {
+    let d = (p - e.position.xyz) / max(e.size.xyz, vec3f(.03));
     r = length(d);
   }
-  if r >= 1.0 || e.position.w < .5 {
+  if r >= 1.0 {
     return 0;
   }
   // Authored compact source mask. Active intervals are resolved by the host.

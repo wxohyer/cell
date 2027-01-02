@@ -6,8 +6,8 @@ use anyhow::{Context, Result, ensure};
 
 use super::{
     handles::{
-        Collider, ColliderFrame, Emitter, EmitterMesh, EmitterPreview, Explosion, Force, ObjectId,
-        RigidTransform, Source, SourceShape,
+        Collider, ColliderFrame, Emitter, EmitterMesh, EmitterPreview, Explosion, Force,
+        MAX_TRAIL_SEGMENTS, ObjectId, RigidTransform, Source, SourceShape, TrailSegment,
     },
     options::{
         self, DebugField, Emission, EmitterOptions, ExplosionOptions, ForceOptions, SimulationGrid,
@@ -30,6 +30,7 @@ pub const FIXED_DT: f64 = 1.0 / 60.0;
 /// 场景 GPU 归约按启用的发射器分组，每个发射器占一个槽位。
 pub const MAX_SCENE_LIGHT_ANCHORS: usize = 32;
 
+#[derive(Clone)]
 pub struct ForceFrame {
     pub options: ForceOptions,
     /// None 作用于全局；空列表表示没有剩余目标。
@@ -72,6 +73,7 @@ impl SceneBoundary {
     }
 }
 
+#[derive(Clone)]
 pub struct SimulationFrame {
     pub options: SimulationOptions,
     pub sources: Vec<Source>,
@@ -90,6 +92,15 @@ pub struct SolverStats {
 /// 稀疏求解器的宿主接口。几何和光照资源由求解器持有，渲染器按帧借用。
 pub trait SimulationBackend {
     fn step(&mut self, frame: &SimulationFrame, dt: f32) -> Result<()>;
+    fn seed_trail(
+        &mut self,
+        _frame: &SimulationFrame,
+        _segments: &[TrailSegment],
+        _relax_steps: u32,
+        _dt: f32,
+    ) -> Result<()> {
+        Ok(())
+    }
     fn reset(&mut self) -> Result<()>;
     fn set_debug(&mut self, field: DebugField);
     fn stats(&self) -> SolverStats;
@@ -491,6 +502,48 @@ impl FireSimulation {
         Ok(())
     }
 
+    pub fn set_emitter_sweep_previous(
+        &mut self,
+        id: ObjectId,
+        previous: Option<(Vec3, f32)>,
+    ) -> Result<()> {
+        self.emitters
+            .get_mut(&id)
+            .context("发射器不存在")?
+            .set_sweep_previous(previous)
+    }
+
+    pub fn clear_emitter_sweeps(&mut self) {
+        for emitter in self.emitters.values_mut() {
+            let _ = emitter.set_sweep_previous(None);
+        }
+    }
+
+    /// 一次性将历史轨迹段直接注入流体初场并执行短松弛，实现开场即见长拖尾。
+    pub fn seed_trail(
+        &mut self,
+        backend: &mut impl SimulationBackend,
+        segments: &[TrailSegment],
+        relax_steps: u32,
+    ) -> Result<()> {
+        ensure!(
+            segments.len() <= MAX_TRAIL_SEGMENTS,
+            "拖尾轨迹段数量超出上限"
+        );
+        for segment in segments {
+            segment.validate()?;
+        }
+        if segments.is_empty() {
+            return Ok(());
+        }
+        backend.set_debug(self.debug);
+        let frame = self.collect_frame()?;
+        let clamped_relax = relax_steps.min(6);
+        backend.seed_trail(&frame, segments, clamped_relax, FIXED_DT as f32)?;
+        self.steps = self.steps.saturating_add(1 + u64::from(clamped_relax));
+        Ok(())
+    }
+
     pub fn has_emitter_preview_mesh(&self, id: ObjectId) -> bool {
         self.emitters
             .get(&id)
@@ -670,6 +723,8 @@ impl FireSimulation {
                     radius: options.radius,
                 },
                 position: event.anchor.position,
+                previous_position: None,
+                previous_radius: None,
                 emission: Emission {
                     flame: options.charge.flame,
                     heat: options.charge.heat / FIXED_DT as f32,
@@ -764,6 +819,10 @@ impl FireSimulation {
         if self.options.lighting.illuminate_scene {
             self.bursts
                 .extend(self.pending.iter().map(|event| (event.owner, event.anchor)));
+            if self.bursts.len() > MAX_SCENE_LIGHT_ANCHORS {
+                let drop_count = self.bursts.len() - MAX_SCENE_LIGHT_ANCHORS;
+                self.bursts.drain(..drop_count);
+            }
         } else {
             self.bursts.clear();
         }
@@ -1236,5 +1295,176 @@ mod tests {
         let force = simulation.force(force).unwrap();
         assert_eq!(force.options(), force_options);
         assert_eq!(force.targets.as_deref(), Some(&[emitter][..]));
+    }
+
+    #[test]
+    fn swept_emitter_propagates_previous_pose_and_clears_on_reset() {
+        let mut simulation =
+            FireSimulation::new(SimulationGrid::default(), SimulationOptions::default()).unwrap();
+        let emitter = simulation
+            .add_emitter(
+                EmitterOptions {
+                    radius: 0.25,
+                    ..EmitterOptions::preset(crate::library::options::EmitterKind::Fire)
+                },
+                RigidTransform::translation([2.0, 1.0, 0.0]).unwrap(),
+            )
+            .unwrap();
+        simulation
+            .set_emitter_sweep_previous(emitter, Some(([0.0, 1.0, 0.0], 0.2)))
+            .unwrap();
+        let source = simulation
+            .emitter(emitter)
+            .unwrap()
+            .source(false)
+            .expect("active sphere emitter");
+        assert_eq!(source.previous_position, Some([0.0, 1.0, 0.0]));
+        assert_eq!(source.previous_radius, Some(0.2));
+
+        assert!(
+            simulation
+                .set_emitter_sweep_previous(emitter, Some(([0.0, 1.0, 0.0], 0.0)))
+                .is_err()
+        );
+        simulation.clear_emitter_sweeps();
+        let cleared = simulation.emitter(emitter).unwrap().source(false).unwrap();
+        assert_eq!(cleared.previous_position, None);
+        assert_eq!(cleared.previous_radius, None);
+    }
+
+    #[test]
+    fn trail_segment_validation_rejects_bad_values_and_counts() {
+        let valid = TrailSegment {
+            start: [0.0, 1.0, 0.0],
+            end: [1.0, 1.0, 0.0],
+            start_radius: 0.2,
+            end_radius: 0.25,
+            start_age: 1.0,
+            end_age: 0.0,
+            emission: Emission::default(),
+            velocity: [5.0, 0.0, 0.0],
+            spread_rate: 0.4,
+            turbulence: 0.5,
+        };
+        valid.validate().unwrap();
+        assert!(
+            TrailSegment {
+                start_radius: 0.0,
+                ..valid
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            TrailSegment {
+                start_age: -0.1,
+                ..valid
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            TrailSegment {
+                spread_rate: 20.0,
+                ..valid
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "需要支持 SHADER_F16 的真实 GPU 设备以验证着色器编译与首帧 <20ms 耗时"]
+    fn seed_trail_gpu_smoke_and_latency() {
+        use std::future::Future;
+        use std::pin::pin;
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct ThreadWaker(std::thread::Thread);
+        impl Wake for ThreadWaker {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        fn block_on<F: Future>(fut: F) -> F::Output {
+            let waker = Waker::from(std::sync::Arc::new(ThreadWaker(std::thread::current())));
+            let mut cx = Context::from_waker(&waker);
+            let mut fut = pin!(fut);
+            loop {
+                match fut.as_mut().poll(&mut cx) {
+                    Poll::Ready(val) => return val,
+                    Poll::Pending => std::thread::park(),
+                }
+            }
+        }
+
+        let instance = wgpu::Instance::default();
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .expect("GPU adapter");
+        let features = wgpu::Features::SHADER_F16
+            | (adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("seed_trail_test"),
+            required_features: features,
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .expect("GPU device");
+
+        // 使用与 three_d 作品默认烟火一致的网格规格（0.08m 体素、8³ 砖块、262,144 体素预算）。
+        let grid = SimulationGrid {
+            voxel_size: 0.08,
+            brick_size: crate::engine::pool_layout::BrickSize::Eight,
+            ..SimulationGrid::default()
+        };
+        let mut options = SimulationOptions::default();
+        options.grid.max_voxels = 262_144;
+        let mut sim = FireSimulation::new(grid, options).unwrap();
+        let mut solver =
+            crate::engine::sparse_fluid::SparseFluid::new(&device, &queue, grid, 512, 128).unwrap();
+
+        let segments: Vec<TrailSegment> = (0..24)
+            .map(|i| {
+                let u0 = i as f32 / 24.0;
+                let u1 = (i + 1) as f32 / 24.0;
+                TrailSegment {
+                    start: [-6.0 + u0 * 6.0, 1.0 + (u0 * 3.14).sin() * 0.6, 0.0],
+                    end: [-6.0 + u1 * 6.0, 1.0 + (u1 * 3.14).sin() * 0.6, 0.0],
+                    start_radius: 0.22,
+                    end_radius: 0.22,
+                    start_age: 2.0 * (1.0 - u0),
+                    end_age: 2.0 * (1.0 - u1),
+                    emission: Emission {
+                        flame: 1.0,
+                        heat: 8.0,
+                        smoke: 2.0,
+                        fuel: 0.0,
+                    },
+                    velocity: [3.0, 0.0, 0.0],
+                    spread_rate: 0.35,
+                    turbulence: 0.6,
+                }
+            })
+            .collect();
+
+        // Warm up once, then measure reset + seed_trail + GPU finish.
+        sim.seed_trail(&mut solver, &segments, 2).unwrap();
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+        solver.reset().unwrap();
+        let start = std::time::Instant::now();
+        sim.seed_trail(&mut solver, &segments, 2).unwrap();
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let boxes = solver.render_source().boxes.len();
+        println!("seed_trail_gpu_smoke_and_latency: {elapsed_ms:.2} ms, render_boxes={boxes}");
+        assert!(boxes > 0, "首帧应立即产出非空渲染包围盒");
+        assert!(
+            elapsed_ms < 20.0,
+            "首帧 seed_trail + 2 步松弛耗时 {elapsed_ms:.2} ms 超过 20 ms 预算"
+        );
     }
 }

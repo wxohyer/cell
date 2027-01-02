@@ -44,7 +44,7 @@ impl SparseFluid {
             .context("无效标量砖块尺寸")?;
         let side = field_extent.width / (brick + 1);
         ensure!(
-            side <= 256 && field_extent.depth_or_array_layers / (brick + 1) <= 65536,
+            side <= 256 && field_extent.depth_or_array_layers / (brick + 1) <= 256,
             "砖块纹理的槽位坐标无法压入页表"
         );
         let shape = |edge: u32| wgpu::Extent3d {
@@ -220,6 +220,7 @@ impl SparseFluid {
             growth_params: uniform("砖块池扩容参数", 16),
             velocity_params,
             smoke_params: uniform("烟雾网格参数", 192),
+            trail_params: uniform("拖尾初场参数", 16),
             flame_params: uniform("火焰演化参数", 48),
             flame_knots: buffer(device, "火焰响应曲线", 192, storage),
             flame_settings: None,
@@ -290,7 +291,7 @@ impl SparseFluid {
             state: make("砖块状态", bricks * 4),
             active: make("活跃砖块列表", (bricks + 1) * 4),
             zeroed: make("清零砖块列表", (bricks * 4 + 1) * 4),
-            ranks: make("砖块分配顺序", bricks.div_ceil(256) * 8),
+            ranks: make("砖块分配顺序", (bricks.div_ceil(256) + 1) * 8),
             records: make_texture("瓦片记录", RECORD_WORDS as u32 / 4, tiles, Rgba32Sint),
             hash: make_texture(
                 "瓦片哈希",
@@ -459,16 +460,19 @@ impl SparseFluid {
             include(tile, region);
         }
         for &region in sources {
-            let mut center: [i32; 3] = std::array::from_fn(|axis| {
-                ((i64::from(region.min[axis]) + i64::from(region.max[axis])).div_euclid(2)) as i32
-            });
+            let mut tile_min = region.min.map(|value| value.div_euclid(BRICKS_PER_TILE));
+            let mut tile_max = region.max.map(|value| value.div_euclid(BRICKS_PER_TILE));
             if ground {
-                center[1] = center[1].max(0);
+                tile_min[1] = tile_min[1].max(0);
+                tile_max[1] = tile_max[1].max(0);
             }
-            include(
-                center.map(|value| value.div_euclid(BRICKS_PER_TILE)),
-                region,
-            );
+            for tz in tile_min[2]..=tile_max[2] {
+                for ty in tile_min[1]..=tile_max[1] {
+                    for tx in tile_min[0]..=tile_max[0] {
+                        include([tx, ty, tz], region);
+                    }
+                }
+            }
         }
         let mut indices = vec![-1; bounds.len()];
         let mut boxes = Vec::with_capacity(bounds.len());
@@ -609,6 +613,15 @@ impl SparseFluid {
                 let [x, y, z] = source.position;
                 let [vx, vy, vz] = source.velocity;
                 let [period, variation] = source.variation.unwrap_or([0.5, 0.0]);
+                let [px, py, pz, pr] = match source.previous_position {
+                    Some([px, py, pz]) => [
+                        px,
+                        py,
+                        pz,
+                        source.previous_radius.unwrap_or(radius).max(0.03),
+                    ],
+                    None => [0.0; 4],
+                };
                 let rate = source.emission;
                 emitters.push([
                     x,
@@ -631,6 +644,10 @@ impl SparseFluid {
                     variation,
                     rate.fuel,
                     0.0,
+                    px,
+                    py,
+                    pz,
+                    pr,
                 ]);
             }
         }

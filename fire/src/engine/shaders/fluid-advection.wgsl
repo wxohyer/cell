@@ -32,10 +32,11 @@ fn velocityAt(position: vec3f) -> vec3f {
     if page >= 0 && !(edge && entryFresh(entry)) {
       let slot = vec3f(poolOrigin(page, shift));
       let corner = vec3f(brick << vec3u(shift));
-      let size = vec3f(textureDimensions(velocity));
-      return vec3f(textureSampleLevel(velocity, linearSampler, (slot + x - corner) / size, 0).x,
-        textureSampleLevel(velocity, linearSampler, (slot + y - corner) / size, 0).y,
-        textureSampleLevel(velocity, linearSampler, (slot + z - corner) / size, 0).z);
+      let invSize = 1.0 / vec3f(textureDimensions(velocity));
+      let base = slot - corner;
+      return vec3f(textureSampleLevel(velocity, linearSampler, (base + x) * invSize, 0).x,
+        textureSampleLevel(velocity, linearSampler, (base + y) * invSize, 0).y,
+        textureSampleLevel(velocity, linearSampler, (base + z) * invSize, 0).z);
     }
     if page < 0 && !edge {
       return vec3f(0);
@@ -75,11 +76,90 @@ fn velocityOnFace(id: vec3i, component: u32, originalVelocity: vec3f) -> vec3f {
 struct CellTrace {
   position: vec3f,
   velocity: vec3f,
-  velocitySampled: bool
+  velocitySampled: bool,
+  vBase: vec3i,
+  hasVelCache: bool
 };
 
 fn cellTrace(id: vec3i) -> CellTrace {
-  return CellTrace(center(id), vec3f(0), false);
+  return CellTrace(center(id), vec3f(0), false, vec3i(0), false);
+}
+
+// 576-byte workgroup cache for half-resolution staggered velocity covering an 8x4x4
+// fine scalar workgroup (4x2x2 velocity cells + 1-cell halo = 6x4x4 = 96 cells).
+// Accelerates both center velocity AND RK2 midpoint traces with zero global 3D fetches.
+var<workgroup> velCache: array<vec3h, 96>;
+
+fn halfResVelocityGrid() -> bool {
+  return abs(u.velocityGrid.x - 2.0 * u.grid.x) < 1e-5
+    && abs(u.velocityGrid.y - 2.0 * u.grid.y) < 1e-5
+    && abs(u.velocityGrid.z - 2.0 * u.grid.z) < 1e-5;
+}
+
+fn loadVelCache(cell: ListedCell, local: vec3u, lane: u32) -> bool {
+  let halfVel = halfResVelocityGrid();
+  if cell.listed && halfVel && lane < 96u {
+    let fOrigin = cell.id - vec3i(local);
+    let vBase = (fOrigin >> vec3u(1u)) - vec3i(1);
+    let vShift = u32(u.velocityGrid.w);
+    let b0 = vBase >> vec3u(vShift);
+    let b1 = (vBase + vec3i(5, 3, 3)) >> vec3u(vShift);
+    let q = vec3i(i32(lane % 6u), i32((lane / 6u) % 4u), i32(lane / 24u));
+    let vCell = vBase + q;
+    if all(b0 == b1) && (u.counts.w <= .5 || vBase.y >= 0) {
+      let page = entryPage(brickEntry(b0));
+      if page >= 0 {
+        let vMask = vec3i(i32((1u << vShift) - 1u));
+        velCache[lane] = vec3h(textureLoad(velocity, poolOrigin(page, vShift) + (vCell & vMask), 0).xyz);
+      } else {
+        velCache[lane] = vec3h(0.0h);
+      }
+    } else {
+      velCache[lane] = vec3h(cellVelocity(vCell));
+    }
+  }
+  workgroupBarrier();
+  return halfVel;
+}
+
+fn sampleVelCacheAxis(t: vec3f, comp: u32) -> f32 {
+  let b = vec3i(floor(t));
+  let f = fract(t);
+  let i0 = (b.z * 4 + b.y) * 6 + b.x;
+  let c000 = f32(velCache[i0][comp]);
+  let c100 = f32(velCache[i0 + 1][comp]);
+  let c010 = f32(velCache[i0 + 6][comp]);
+  let c110 = f32(velCache[i0 + 7][comp]);
+  let c001 = f32(velCache[i0 + 24][comp]);
+  let c101 = f32(velCache[i0 + 25][comp]);
+  let c011 = f32(velCache[i0 + 30][comp]);
+  let c111 = f32(velCache[i0 + 31][comp]);
+  let x00 = mix(c000, c100, f.x);
+  let x10 = mix(c010, c110, f.x);
+  let x01 = mix(c001, c101, f.x);
+  let x11 = mix(c011, c111, f.x);
+  return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+}
+
+fn velCacheAtRel(rel: vec3f) -> vec3f {
+  return vec3f(
+    sampleVelCacheAxis(rel - vec3f(1.0, .5, .5), 0u),
+    sampleVelCacheAxis(rel - vec3f(.5, 1.0, .5), 1u),
+    sampleVelCacheAxis(rel - vec3f(.5, .5, 1.0), 2u),
+  );
+}
+
+fn velCacheAtLocal(local: vec3u) -> vec3f {
+  return velCacheAtRel((vec3f(local) + .5) * .5 + vec3f(1.0));
+}
+
+fn cachedCellTrace(cell: ListedCell, local: vec3u, hasVelCache: bool) -> CellTrace {
+  if hasVelCache {
+    let fOrigin = cell.id - vec3i(local);
+    let vBase = (fOrigin >> vec3u(1u)) - vec3i(1);
+    return CellTrace(center(cell.id), velCacheAtLocal(local), true, vBase, true);
+  }
+  return cellTrace(cell.id);
 }
 
 fn traceVelocity(trace: ptr<function, CellTrace>) -> vec3f {
@@ -90,14 +170,38 @@ fn traceVelocity(trace: ptr<function, CellTrace>) -> vec3f {
   return (*trace).velocity;
 }
 
+fn traceVelocityAt(trace: ptr<function, CellTrace>, worldPos: vec3f) -> vec3f {
+  if (*trace).hasVelCache {
+    let rel = worldPos / u.velocityGrid.xyz - vec3f((*trace).vBase);
+    if all(rel >= vec3f(1.0)) && all(rel <= vec3f(4.99, 2.99, 2.99)) {
+      return velCacheAtRel(rel);
+    }
+  }
+  return velocityAt(worldPos);
+}
+
 fn traceBack(trace: ptr<function, CellTrace>) -> vec3f {
   let centerVelocity = traceVelocity(trace);
-  return (*trace).position - u.grid.w * velocityAt((*trace).position - .5 * u.grid.w * centerVelocity);
+  let dt = u.grid.w;
+  // Adaptive RK2: calm ambient air (<15% vel cell/step) skips midpoint; active flow uses
+  // on-chip velCache for full lossless 2nd-order RK2 whenever midpoint stays in tile.
+  let h = u.velocityGrid.x;
+  if dot(centerVelocity, centerVelocity) * (dt * dt) < 0.0225 * (h * h) {
+    return (*trace).position - dt * centerVelocity;
+  }
+  let mid = (*trace).position - .5 * dt * centerVelocity;
+  return (*trace).position - dt * traceVelocityAt(trace, mid);
 }
 
 fn traceForward(trace: ptr<function, CellTrace>) -> vec3f {
   let centerVelocity = traceVelocity(trace);
-  return (*trace).position + u.grid.w * velocityAt((*trace).position + .5 * u.grid.w * centerVelocity);
+  let dt = u.grid.w;
+  let h = u.velocityGrid.x;
+  if dot(centerVelocity, centerVelocity) * (dt * dt) < 0.0225 * (h * h) {
+    return (*trace).position + dt * centerVelocity;
+  }
+  let mid = (*trace).position + .5 * dt * centerVelocity;
+  return (*trace).position + dt * traceVelocityAt(trace, mid);
 }
 
 // Where a backward trace landed: the base cell of its trilinear sample, whose donors bound

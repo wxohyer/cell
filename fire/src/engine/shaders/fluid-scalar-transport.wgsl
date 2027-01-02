@@ -4,10 +4,18 @@
 // Scalars flow in as zero from bricks without a slot. The closed floor and collider cells
 // are cleared by scalar evolution. No per-frame boundary fade changes lifetime.
 fn sampleScalarsExplicit(t: texture_3d<f32>, grid: vec3f) -> vec4f {
-  // Lifetime needs f32 interpolation. Reuse its eight RGBA reads for every channel.
+  // Use single hardware trilinear fetch inside a populated brick (8x fewer loads);
+  // empty bricks return zero immediately, and only cross-brick fresh aprons fall back.
   let base = vec3i(floor(grid));
-  let fraction = fract(grid);
   let block = blockAt(base, vec3i(1));
+  if block.mode == BLOCK_EMPTY {
+    return vec4f(0);
+  }
+  if block.mode == BLOCK_SLOT_LOOKUP {
+    let coord = vec3f(block.texel) + fract(grid) + .5;
+    return textureSampleLevel(t, linearSampler, coord / vec3f(textureDimensions(t)), 0);
+  }
+  let fraction = fract(grid);
   var value = vec4f(0);
   for (var z = 0; z < 2; z++) {
     for (var y = 0; y < 2; y++) {
@@ -39,6 +47,29 @@ fn predictScalarsWithBounds(base: vec3i, fraction: vec3f) -> ScalarPrediction {
   let block = blockAt(base, vec3i(1));
   if block.mode == BLOCK_EMPTY {
     return ScalarPrediction(vec4f(0), ScalarDonorRange(vec3h(0), vec3h(0), 0.0h, 0.0h));
+  }
+  if block.mode == BLOCK_SLOT_LOOKUP {
+    let t = block.texel;
+    let s000 = textureLoad(fields, t + vec3i(0, 0, 0), 0);
+    let s100 = textureLoad(fields, t + vec3i(1, 0, 0), 0);
+    let s010 = textureLoad(fields, t + vec3i(0, 1, 0), 0);
+    let s110 = textureLoad(fields, t + vec3i(1, 1, 0), 0);
+    let s001 = textureLoad(fields, t + vec3i(0, 0, 1), 0);
+    let s101 = textureLoad(fields, t + vec3i(1, 0, 1), 0);
+    let s011 = textureLoad(fields, t + vec3i(0, 1, 1), 0);
+    let s111 = textureLoad(fields, t + vec3i(1, 1, 1), 0);
+    let lo = min(min(min(s000, s100), min(s010, s110)), min(min(s001, s101), min(s011, s111)));
+    let hi = max(max(max(s000, s100), max(s010, s110)), max(max(s001, s101), max(s011, s111)));
+    let x00 = mix(s000, s100, fraction.x);
+    let x10 = mix(s010, s110, fraction.x);
+    let x01 = mix(s001, s101, fraction.x);
+    let x11 = mix(s011, s111, fraction.x);
+    let y0 = mix(x00, x10, fraction.y);
+    let y1 = mix(x01, x11, fraction.y);
+    let val = mix(y0, y1, fraction.z);
+    let loH = vec4h(lo);
+    let hiH = vec4h(hi);
+    return ScalarPrediction(val, ScalarDonorRange(loH.xyw, hiH.xyw, loH.z, hiH.z));
   }
   // Donors come from rgba16float: half bounds retain their exact stored values.
   // Interpolate all channels from the same reads; only the extrema use half precision.
@@ -115,20 +146,51 @@ fn clearMissingPredictorApron(cell: vec3i) {
 // First-order transport uses hardware interpolation and writes no correction metadata.
 @compute @workgroup_size(8, 4, 4)
 fn advectScalars(@builtin(workgroup_id) group: vec3u,
-  @builtin(local_invocation_id) local: vec3u) {
+  @builtin(local_invocation_id) local: vec3u,
+  @builtin(local_invocation_index) lane: u32) {
   let cell = listedCell(group, local, vec3u(8, 4, 4));
+  let hasVelCache = loadVelCache(cell, local, lane);
   if !cell.listed {
     return;
   }
-  var trace = cellTrace(cell.id);
-  let departure = traceBack(&trace);
-  if !SCALAR_MACCORMACK {
-    let sampled = sampleAt(fields, departure, u.grid.xyz);
-    let predicted = vec4f(select(sampled.x, 0.0, coarseSmoke()), sampled.yzw);
-    storeVector(cell.id, vec4f(predicted.xy, clamp(predicted.z, 0.0, 1.0), predicted.w));
+  if solidAt(center(cell.id)) {
+    storeVector(cell.id, vec4f(0));
+    if SCALAR_MACCORMACK {
+      textureStore(outputScalarDonors, donorTexel(cell.id, 0u), vec4u(0));
+    }
     clearMissingPredictorApron(cell.id);
     return;
   }
+  var trace = cachedCellTrace(cell, local, hasVelCache);
+  let vel = traceVelocity(&trace);
+  let still = dot(vel, vel) < 1e-6;
+  if !SCALAR_MACCORMACK {
+    let sampled = select(sampleAt(fields, traceBack(&trace), u.grid.xyz),
+      textureLoad(fields, slotTexel(cell.id, cellPage(cell.id)), 0),
+      still);
+    let predicted = vec4f(select(sampled.x, 0.0, coarseSmoke()), sampled.yzw);
+    // Point-loaded by evolveFields when scalar correction is off: skip apron fanout.
+    storeLoaded(cell.id, vec4f(predicted.xy, clamp(predicted.z, 0.0, 1.0), predicted.w));
+    clearMissingPredictorApron(cell.id);
+    return;
+  }
+  if still {
+    let raw = textureLoad(fields, slotTexel(cell.id, cellPage(cell.id)), 0);
+    let predicted = vec4f(select(raw.x, 0.0, coarseSmoke()), raw.yzw);
+    let lifetime = select(predicted.z, 0.0, u.dynamics.w > .5);
+    let clamped = vec4f(predicted.xy, clamp(lifetime, 0.0, 1.0), predicted.w);
+    storeVector(cell.id, clamped);
+    let h = vec3h(clamped.xyw);
+    let lh = f16(clamped.z);
+    textureStore(
+      outputScalarDonors,
+      donorTexel(cell.id, 0u),
+      packScalarBounds(ScalarDonorRange(h, h, lh, lh))
+    );
+    clearMissingPredictorApron(cell.id);
+    return;
+  }
+  let departure = traceBack(&trace);
   // A still trace must stay exactly at its voxel center. Dividing its world position
   // back into grid coordinates can round an edge sample into the empty neighbor.
   let departureCell = vec3f(cell.id) + (departure - trace.position) / u.grid.xyz;
@@ -151,6 +213,11 @@ fn correctedFineScalars(id: vec3i, trace: ptr<function, CellTrace>) -> vec4f {
       f32(donors.minimum.z));
   }
   let advected = textureLoad(auxiliary, texel, 0);
+  let original = textureLoad(fields, texel, 0);
+  // Skip reverse RK2 tracing only in truly uniform regions so thin wisps keep MacCormack crispness.
+  if all(abs(original - advected) < vec4f(2e-4)) {
+    return vec4f(advected.xy, clamp(advected.z, 0.0, 1.0), advected.w);
+  }
   // Coarse smoke discards the fine X channel after this function. Variation in
   // that temporary source channel must not force reverse traces when the retained
   // heat/lifetime/fuel are constant. Require the stored predictor to match too:
@@ -160,7 +227,6 @@ fn correctedFineScalars(id: vec3i, trace: ptr<function, CellTrace>) -> vec4f {
     return vec4f(advected.xy, clamp(advected.z, 0.0, 1.0), advected.w);
   }
   let forward = traceForward(trace);
-  let original = textureLoad(fields, texel, 0);
   // Where the donors' lifetime is constant and the advected lifetime matches it, that is
   // the result: a correction either equals it or reverts to it. Smoke without flame
   // skips the reverse lifetime trace.

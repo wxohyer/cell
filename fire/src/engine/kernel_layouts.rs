@@ -27,7 +27,7 @@ pub const FLUID_KERNELS: &[(&str, &[u32])] = &[
             0, 1, 2, 3, 5, 6, 8, 9, 16, 22, 23, 26, 27, 36, 37, 63, 64, 65, 66, 70, 71,
         ],
     ),
-    ("advectScalars", &[0, 1, 2, 6, 8, 13, 37, 63, 64, 65, 66]),
+    ("advectScalars", &[0, 1, 2, 6, 8, 13, 37, 63, 64, 65, 66, 71]),
     ("exportScalars", &[0, 4, 6, 37, 63, 64, 65, 66]),
     (
         "advectSmoke",
@@ -39,6 +39,7 @@ pub const FLUID_KERNELS: &[(&str, &[u32])] = &[
     ),
     ("zeroSmokeBricks", &[0, 16, 49, 63, 64, 65, 66, 74, 75]),
     ("buildBricks", &[0, 9, 26, 36, 39, 45, 57, 63, 64, 70]),
+    ("scanBlockRanks", &[0, 57]),
     ("freeBricks", &[0, 39, 45, 46, 47, 48, 57]),
     ("allocateBricks", &[0, 36, 39, 41, 45, 46, 47, 48, 57, 69]),
     ("linkBricks", &[0, 63, 64, 65, 67]),
@@ -54,9 +55,22 @@ pub const FLUID_KERNELS: &[(&str, &[u32])] = &[
         "advectParticles",
         &[0, 1, 8, 63, 64, 65, 66, 76, 77, 78, 79],
     ),
+    (
+        "seedTrailFields",
+        &[0, 6, 11, 12, 36, 37, 63, 64, 65, 66, 71, 80, 81],
+    ),
+    (
+        "seedTrailVelocity",
+        &[0, 6, 11, 12, 37, 63, 64, 65, 66, 71, 80, 81],
+    ),
+    (
+        "seedTrailSmoke",
+        &[0, 11, 12, 16, 36, 37, 63, 64, 65, 66, 71, 80, 81],
+    ),
 ];
 pub const PRESSURE_KERNELS: &[(&str, &[u32])] = &[
     ("initializePressure", &[0, 2, 4, 6, 8, 12, 63, 64, 65, 66]),
+    ("warmStartPressure", &[0, 1, 2, 4, 6, 8, 12, 63, 64, 65, 66]),
     ("relaxBricks", &[0, 1, 2, 4, 6, 8, 12, 63, 64, 65, 66]),
     ("relaxCoarseBricks", &[0, 1, 2, 4, 6, 8, 12, 63, 64, 65, 66]),
     ("relaxTiles", &[0, 1, 2, 4, 6, 8, 63, 64, 65, 66]),
@@ -149,8 +163,8 @@ pub fn fluid_binding_layout(
     use TextureFormat::*;
     use TextureViewDimension::{D2, D3};
     let ty = match binding {
-        0 | 22 | 51 | 79 => buffer(BufferBindingType::Uniform),
-        4 | 9 | 10 | 23 | 25 | 26 | 27 | 30 | 31 | 37 | 49 | 70 | 71 | 76 | 77 => {
+        0 | 22 | 51 | 79 | 81 => buffer(BufferBindingType::Uniform),
+        4 | 9 | 10 | 23 | 25 | 26 | 27 | 30 | 31 | 37 | 49 | 70 | 71 | 76 | 77 | 80 => {
             buffer(BufferBindingType::Storage { read_only: true })
         }
         7 | 36 | 39 | 41 | 43 | 45 | 46 | 47 | 48 | 57 | 60 | 61 | 72 | 78 => {

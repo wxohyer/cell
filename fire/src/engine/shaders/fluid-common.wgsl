@@ -37,6 +37,7 @@ struct Emitter {
   rates: vec4f,
   velocity: vec4f,
   variation: vec4f, // Perlin period (meters), strength, fuel rate, reserved
+  previous: vec4f,  // previous position (xyz), previous radius (w; <= 0 means stationary)
 };
 
 // A collider in world space. `center.w` is its kind: 0 an ellipsoid of radii `extent`, 1 a

@@ -176,11 +176,68 @@ pub enum SourceShape {
     },
 }
 
+/// 开场拖尾初场注入允许的最大轨迹段数。
+pub const MAX_TRAIL_SEGMENTS: usize = 128;
+
+/// 开场移动拖尾的一段历史轨迹，按起止位置、半径与年龄参数化。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrailSegment {
+    pub start: Vec3,
+    pub end: Vec3,
+    pub start_radius: f32,
+    pub end_radius: f32,
+    pub start_age: f32,
+    pub end_age: f32,
+    pub emission: Emission,
+    pub velocity: Vec3,
+    pub spread_rate: f32,
+    pub turbulence: f32,
+}
+
+impl TrailSegment {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.start.iter().all(|v| v.is_finite()) && self.end.iter().all(|v| v.is_finite()),
+            "拖尾轨迹端点坐标必须有限"
+        );
+        ensure!(
+            self.start_radius.is_finite()
+                && self.start_radius > 0.0
+                && self.end_radius.is_finite()
+                && self.end_radius > 0.0,
+            "拖尾轨迹半径必须为正有限数"
+        );
+        ensure!(
+            self.start_age.is_finite()
+                && self.start_age >= 0.0
+                && self.end_age.is_finite()
+                && self.end_age >= 0.0,
+            "拖尾轨迹年龄必须为非负有限数"
+        );
+        ensure!(
+            self.velocity.iter().all(|v| v.is_finite()),
+            "拖尾轨迹速度必须有限"
+        );
+        ensure!(
+            self.spread_rate.is_finite() && (0.0..=10.0).contains(&self.spread_rate),
+            "拖尾扩散速率无效"
+        );
+        ensure!(
+            self.turbulence.is_finite() && (0.0..=4.0).contains(&self.turbulence),
+            "拖尾扰动强度无效"
+        );
+        self.emission.validate()?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Source {
     pub id: ObjectId,
     pub shape: SourceShape,
     pub position: Vec3,
+    pub previous_position: Option<Vec3>,
+    pub previous_radius: Option<f32>,
     pub emission: Emission,
     pub velocity: Vec3,
     pub velocity_response: f32,
@@ -255,6 +312,7 @@ pub struct Emitter {
     preview: Option<EmitterPreviewState>,
     preview_geometry: Option<EmitterMesh>,
     preview_collider: Option<Collider>,
+    sweep_previous: Option<(Vec3, f32)>,
 }
 
 impl Emitter {
@@ -274,6 +332,7 @@ impl Emitter {
             mesh: None,
             preview_geometry: None,
             preview_collider: None,
+            sweep_previous: None,
             preview: Some(EmitterPreviewState {
                 rotation: transform.angles_xyz(),
                 ..EmitterPreviewState::default()
@@ -519,6 +578,17 @@ impl Emitter {
         self.transform.position()
     }
 
+    pub fn set_sweep_previous(&mut self, previous: Option<(Vec3, f32)>) -> Result<()> {
+        if let Some((pos, radius)) = previous {
+            ensure!(
+                pos.iter().all(|v| v.is_finite()) && radius.is_finite() && radius > 0.0,
+                "扫掠发射器上一步位置或半径无效"
+            );
+        }
+        self.sweep_previous = previous;
+        Ok(())
+    }
+
     pub fn source(&self, include_inactive: bool) -> Option<Source> {
         if self.uses_burst() || (!self.options.active && !include_inactive) {
             return None;
@@ -538,10 +608,16 @@ impl Emitter {
                 .vector(velocity.direction.map(f64::from))
                 .map(|value| value as f32 * velocity.speed)
         });
+        let (previous_position, previous_radius) = match (&shape, self.sweep_previous) {
+            (SourceShape::Sphere { .. }, Some((pos, radius))) => (Some(pos), Some(radius)),
+            _ => (None, None),
+        };
         Some(Source {
             id: self.id,
             shape,
             position: self.position(),
+            previous_position,
+            previous_radius,
             emission: self.options.emission,
             velocity,
             velocity_response: if self.options.velocity.is_some() {

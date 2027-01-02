@@ -80,12 +80,31 @@ fn brickRank(index: u32, state: u32) -> vec2u {
 }
 
 // The frees (x) and requests (y) of the blocks before `block`; of them all at rankBlocks().
+// Computed in O(1) after `scanBlockRanks` turns `blockRanks` into an exclusive prefix sum.
 fn blocksBefore(block: u32) -> vec2u {
-  var sum = vec2u(0);
-  for (var i = 0u; i < block; i++) {
-    sum += blockRanks[i];
+  return blockRanks[block];
+}
+
+// Single-workgroup exclusive prefix sum over `blockRanks[0..rankBlocks()]`, writing total
+// at `blockRanks[rankBlocks()]`. Eliminates O(N^2/256) per-brick scans in free/allocate.
+@compute @workgroup_size(256)
+fn scanBlockRanks(@builtin(local_invocation_index) lane: u32) {
+  let count = rankBlocks();
+  var carry = vec2u(0);
+  var base = 0u;
+  while base < count {
+    let idx = base + lane;
+    let val = select(vec2u(0), blockRanks[idx], idx < count);
+    let scan = scanWorkgroup(val, lane);
+    if idx < count {
+      blockRanks[idx] = carry + scan.before;
+    }
+    carry += scan.total;
+    base += RANK_BLOCK;
   }
-  return sum;
+  if lane == 0u {
+    blockRanks[count] = carry;
+  }
 }
 
 // Source coverage with the same stencil/motion margin used for occupied cells.
@@ -101,9 +120,18 @@ fn sourceNear(b: vec3i) -> bool {
     }
     let motion = abs(e.velocity.xyz) + abs(e.velocity.w);
     let pad = min(size, 2.0 * u.velocityGrid.xyz + motion * u.grid.w);
-    let extent = max(e.size.xyz, vec3f(.03)) + pad;
-    if all(e.position.xyz + extent > lo) && all(e.position.xyz - extent < hi) {
-      return true;
+    if e.size.w <= .5 && e.previous.w > 0.0 {
+      let radius = max(max(e.size.xyz, vec3f(e.previous.w)), vec3f(.03)) + pad;
+      let emin = min(e.position.xyz, e.previous.xyz) - radius;
+      let emax = max(e.position.xyz, e.previous.xyz) + radius;
+      if all(emax > lo) && all(emin < hi) {
+        return true;
+      }
+    } else {
+      let extent = max(e.size.xyz, vec3f(.03)) + pad;
+      if all(e.position.xyz + extent > lo) && all(e.position.xyz - extent < hi) {
+        return true;
+      }
     }
   }
   return false;
@@ -358,9 +386,6 @@ fn finishBricks() {
   let granted = min(i32(totals.y), max(free - heldSlots(), 0));
   atomicStore(&poolState.free, free - granted);
   atomicAdd(&poolState.failures, totals.y - u32(granted));
-  for (var i = 0u; i < rankBlocks(); i++) {
-    blockRanks[i] = vec2u(0);
-  }
   let listed = atomicLoad(&activeBricks[0]);
   let zeroed = atomicLoad(&zeroBricks[0]);
   let side = 1u << u32(u.velocityGrid.w);

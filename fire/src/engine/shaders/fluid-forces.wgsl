@@ -35,12 +35,14 @@ fn enforceFaces(input: vec3f, w: vec3f) -> vec3f {
 // cells fit in a one-cell halo: share 360 velocity loads across 128 cells instead
 // of reconstructing six centered vectors independently in every invocation.
 // Keep f32 values and the original arithmetic order, including the .5 average.
-var<workgroup> curlTile: array<vec4f, 360>;
+// Half-precision workgroup cache halves LDS footprint (5.76 KB -> 2.88 KB) since
+// velocity textures are rgba16float; arithmetic remains f32.
+var<workgroup> curlTile: array<vec4h, 360>;
 fn curlCentered(p: vec3u, component: u32) -> f32 {
   var before = p;
   before[component] -= 1u;
-  let a = curlTile[(p.z * 6u + p.y) * 10u + p.x][component];
-  let b = curlTile[(before.z * 6u + before.y) * 10u + before.x][component];
+  let a = f32(curlTile[(p.z * 6u + p.y) * 10u + p.x][component]);
+  let b = f32(curlTile[(before.z * 6u + before.y) * 10u + before.x][component]);
   return .5 * (a + b);
 }
 
@@ -50,9 +52,13 @@ fn computeCurl(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id
   let cell = listedCell(group, local, vec3u(8, 4, 4));
   if cell.listed {
     let first = cell.id - vec3i(local) - 1;
+    let side = brickSize();
+    let limit = vec3u(min(side, 8u) + 2u, min(side, 4u) + 2u, min(side, 4u) + 2u);
     for (var i = lane; i < 360u; i += 128u) {
-      let offset = vec3i(vec3u(i % 10u, (i / 10u) % 6u, i / 60u));
-      curlTile[i] = load(velocity, first + offset);
+      let q = vec3u(i % 10u, (i / 10u) % 6u, i / 60u);
+      if all(q < limit) {
+        curlTile[i] = vec4h(load(velocity, first + vec3i(q)));
+      }
     }
   }
   workgroupBarrier();
@@ -118,7 +124,8 @@ fn cellForce(p: vec3i) -> vec3f {
 }
 
 // The tile's forces and those of the cells after it on each axis, which its faces average.
-var<workgroup> forceTile: array<vec3f, 225>;
+// cellForce already truncates to half precision; storing vec3h halves LDS (3.6 KB -> 1.8 KB).
+var<workgroup> forceTile: array<vec3h, 225>;
 fn sourceVelocity(value: f32, face: vec3f, component: u32) -> f32 {
   var result = value;
   let list = tileList(EMITTERS);
@@ -154,11 +161,14 @@ fn applyForces(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id
   let cell = listedCell(group, local, vec3u(8, 4, 4));
   if cell.listed {
     let origin = cell.id - vec3i(local);
+    let side = brickSize();
+    let span = vec3u(min(side, 8u), min(side, 4u), min(side, 4u));
+    let limit = span + 1u;
     for (var i = lane; i < 225u; i += 128u) {
       let q = vec3u(i % 9u, (i / 9u) % 5u, i / 45u);
-      // Only cells past the tile on one axis are read.
-      if dot(vec3u(q >= vec3u(8u, 4u, 4u)), vec3u(1u)) < 2u {
-        forceTile[i] = cellForce(origin + vec3i(q));
+      // Only cells past the active brick span on at most one axis are read.
+      if all(q < limit) && dot(vec3u(q >= span), vec3u(1u)) < 2u {
+        forceTile[i] = vec3h(cellForce(origin + vec3i(q)));
       }
     }
   }
@@ -170,10 +180,10 @@ fn applyForces(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id
   let pos = center(p);
   let halfCell = .5 * u.grid.xyz;
   let t = local.x + 9u * (local.y + 5u * local.z);
-  let centered = forceTile[t];
-  let force = .5 * (centered + vec3f(forceTile[t + 1u].x,
-      forceTile[t + 9u].y,
-      forceTile[t + 45u].z));
+  let centered = vec3f(forceTile[t]);
+  let force = .5 * (centered + vec3f(f32(forceTile[t + 1u].x),
+      f32(forceTile[t + 9u].y),
+      f32(forceTile[t + 45u].z)));
   let v = cellVelocity(p) * exp(-u.forces.w * u.grid.w) + u.grid.w * force;
   let sourced = vec3f(sourceVelocity(v.x, pos + vec3f(halfCell.x, 0, 0), 0u),
     sourceVelocity(v.y, pos + vec3f(0, halfCell.y, 0), 1u),

@@ -144,7 +144,13 @@ impl MeshRasterizer {
     pub fn bounds(&mut self, source: &Source) -> Result<Bounds> {
         match &source.shape {
             SourceShape::Sphere { radius } => {
-                Ok(Bounds::centered(source.position, [radius.max(0.03); 3]))
+                let current = Bounds::centered(source.position, [radius.max(0.03); 3]);
+                if let Some(prev) = source.previous_position {
+                    let prev_r = source.previous_radius.unwrap_or(*radius).max(0.03);
+                    Ok(current.union(Bounds::centered(prev, [prev_r; 3])))
+                } else {
+                    Ok(current)
+                }
             }
             SourceShape::Mesh { samples, .. } => Ok(self.mesh(samples)?.bounds),
         }

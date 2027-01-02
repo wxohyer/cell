@@ -42,6 +42,8 @@ pub const FLUID_SOURCE: &str = concat!(
     "\n",
     include_str!("shaders/force-fields.wgsl"),
     "\n",
+    include_str!("shaders/fluid-trail-seed.wgsl"),
+    "\n",
 );
 
 /// 关闭标量修正时，仅速度对流使用供体缓冲。

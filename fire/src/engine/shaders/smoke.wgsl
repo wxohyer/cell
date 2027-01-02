@@ -24,6 +24,9 @@ fn smokeVelocityAverage(p: vec3i) -> f32 {
 fn smokeProduction(cell: vec3i) -> vec4f {
   let ratio = u32(u.noise.z);
   let first = vec3f(cell) * f32(ratio);
+  if ratio == 2u {
+    return sampleCells(fields, first + vec3f(1.0), u.fieldGrid.xyz);
+  }
   var sum = vec4f(0);
   for (var z = 0u; z < ratio; z += 2u) {
     for (var y = 0u; y < ratio; y += 2u) {
@@ -111,13 +114,41 @@ fn advectSmoke(@builtin(workgroup_id) group: vec3u,
     var trace = cellTrace(id);
     var density = 0.0;
     if !solidAt(center(id)) {
-      let departure = traceBack(&trace);
-      density = sampleAt(smokeDensity, departure, u.grid.xyz).x;
-      if SCALAR_MACCORMACK {
-        let base = vec3i(floor(departure / u.grid.xyz - .5));
-        let bounds = smokeDonorBounds(base);
-        textureStore(outputScalarDonors, donorTexel(id, 0u),
-          vec4u(pack2x16float(bounds), 0u, 0u, 0u));
+      let vel = traceVelocity(&trace);
+      if dot(vel, vel) < 1e-6 {
+        density = load(smokeDensity, id).x;
+        if SCALAR_MACCORMACK {
+          textureStore(outputScalarDonors, donorTexel(id, 0u),
+            vec4u(pack2x16float(vec2f(density, density)), 0u, 0u, 0u));
+        }
+      } else {
+        let departure = traceBack(&trace);
+        let departureCell = vec3f(id) + (departure - trace.position) / u.grid.xyz;
+        let base = vec3i(floor(departureCell));
+        let f = fract(departureCell);
+        if SCALAR_MACCORMACK {
+          let donors = blockAt(base, vec3i(1));
+          if donors.mode != BLOCK_EMPTY {
+            var lo = 1e30;
+            var hi = 0.0;
+            var sum = 0.0;
+            for (var k = 0u; k < 8u; k++) {
+              let offset = vec3i(vec3u(k, k >> 1u, k >> 2u) & vec3u(1u));
+              let val = blockLoad(smokeDensity, donors, base, offset).x;
+              lo = min(lo, val);
+              hi = max(hi, val);
+              let w = mix(1.0 - f, f, vec3f(offset));
+              sum += val * w.x * w.y * w.z;
+            }
+            density = sum;
+            textureStore(outputScalarDonors, donorTexel(id, 0u),
+              vec4u(pack2x16float(vec2f(lo, hi)), 0u, 0u, 0u));
+          } else {
+            textureStore(outputScalarDonors, donorTexel(id, 0u), vec4u(0u));
+          }
+        } else {
+          density = sampleAt(smokeDensity, departure, u.grid.xyz).x;
+        }
       }
     }
     storeExpansion(id, density);

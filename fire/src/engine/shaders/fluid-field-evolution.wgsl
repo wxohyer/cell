@@ -41,12 +41,16 @@ fn evolvedFields(id: vec3i, trace: ptr<function, CellTrace>) -> FieldEvolution {
   var remaining = 0.0;
   var burned = 0.0;
   if u.fuel.z > .5 {
-    remaining = transported.w + injectedFuel;
-    if transported.y + sourceProducts.y >= u.fuel.x {
-      lifetime = max(lifetime, min(remaining, 1.0));
-      let unburned = remaining * exp(-u.fuel.y * timeStep);
-      burned = remaining - unburned;
-      remaining = unburned;
+    remaining = min(transported.w + injectedFuel, 4.0);
+    if u.fuel.y > 0.0 {
+      let ignition = smoothstep(u.fuel.x * 0.9, u.fuel.x * 1.05, transported.y + sourceProducts.y);
+      if ignition > 0.0 {
+        let unburned = remaining * exp(-u.fuel.y * ignition * timeStep);
+        burned = remaining - unburned;
+        remaining = unburned;
+        // Preserve full flame lifetime above the 0.5 expansion curve knee during ignition.
+        lifetime = max(lifetime, min(remaining + burned, 1.0));
+      }
     }
   }
   let flame = evaluateFlame(clamp(lifetime, 0.0, 1.0));
@@ -64,9 +68,10 @@ fn evolvedFields(id: vec3i, trace: ptr<function, CellTrace>) -> FieldEvolution {
 fn evolveFields(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) local: vec3u,
   @builtin(local_invocation_index) lane: u32) {
   let cell = listedCell(group, local, vec3u(8, 4, 4));
+  let hasVelCache = loadVelCache(cell, local, lane);
   var support = 0u;
   if cell.listed {
-    var trace = cellTrace(cell.id);
+    var trace = cachedCellTrace(cell, local, hasVelCache);
     let result = evolvedFields(cell.id, &trace);
     let value = clearDormant(result.value, result.injected);
     storeVector(cell.id, value);

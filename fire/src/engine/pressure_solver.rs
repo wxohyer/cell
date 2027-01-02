@@ -73,7 +73,8 @@ pub struct PressureSolver {
     fine_topology: wgpu::Buffer,
     levels: Vec<Level>,
     dimensions: HashMap<[u32; 12], wgpu::Buffer>,
-    plan: Option<Plan>,
+    plans: [Option<Plan>; 2],
+    warm_slot: usize,
     rebuild_topology: bool,
 }
 
@@ -141,7 +142,8 @@ impl PressureSolver {
             fine_topology,
             levels,
             dimensions: HashMap::new(),
-            plan: None,
+            plans: [None, None],
+            warm_slot: 0,
             rebuild_topology: true,
         })
     }
@@ -157,7 +159,8 @@ impl PressureSolver {
         }
         self.bricks = bricks;
         self.dimensions.clear();
-        self.plan = None;
+        self.plans = [None, None];
+        self.warm_slot = 0;
         self.invalidate_geometry();
         Ok(())
     }
@@ -351,7 +354,7 @@ impl PressureSolver {
 
     fn dispatch_size(&self, name: &str, level: usize) -> Workgroups {
         match name {
-            "initializePressure" | "relaxBricks" | "prolongateBricks" => {
+            "initializePressure" | "warmStartPressure" | "relaxBricks" | "prolongateBricks" => {
                 Workgroups::Indirect(self.bricks.fine_offset)
             }
             "relaxCoarse" => Workgroups::Direct([1, 1, 1]),
@@ -436,7 +439,8 @@ impl PressureSolver {
                 && pressure.iter().all(|buffer| buffer != rhs),
             "细层压力和散度缓冲无效"
         );
-        let needs_plan = self.plan.as_ref().is_none_or(|plan| {
+        let start_slot = self.warm_slot & 1;
+        let needs_plan = self.plans[start_slot].as_ref().is_none_or(|plan| {
             plan.fine_pressure != *pressure || plan.fine_rhs != *rhs || plan.cycles != cycles
         });
         let levels = if needs_plan || self.rebuild_topology {
@@ -459,10 +463,12 @@ impl PressureSolver {
         };
         if needs_plan {
             let levels = levels.as_ref().context("需要构建压力计划")?;
+            let mut current = vec![0; levels.len()];
+            current[0] = start_slot;
             let mut builder = Cycle {
                 solver: self,
                 levels,
-                current: vec![0; levels.len()],
+                current,
                 commands: Vec::new(),
                 initialize: true,
             };
@@ -471,7 +477,7 @@ impl PressureSolver {
                 builder.run(0)?;
             }
             let output = builder.current[0];
-            self.plan = Some(Plan {
+            self.plans[start_slot] = Some(Plan {
                 fine_pressure: pressure.clone(),
                 fine_rhs: rhs.clone(),
                 cycles,
@@ -484,12 +490,17 @@ impl PressureSolver {
         } else {
             Vec::new()
         };
-        let plan = self.plan.as_ref().context("压力计划已建立")?;
+        let plan = self.plans[start_slot].as_ref().context("压力计划已建立")?;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("压力多重网格 V 循环"),
             timestamp_writes,
         });
-        for command in topology.iter().chain(&plan.commands) {
+        let skip_zeroed = if self.rebuild_topology {
+            self.brick_levels
+        } else {
+            0
+        };
+        for command in topology.iter().chain(plan.commands.iter().skip(skip_zeroed)) {
             pass.set_pipeline(&command.pipeline);
             pass.set_bind_group(0, &command.group, &[]);
             match command.workgroups {
@@ -499,8 +510,10 @@ impl PressureSolver {
                 }
             }
         }
+        let output_slot = plan.output;
+        self.warm_slot = output_slot;
         self.rebuild_topology = false;
-        Ok(pressure[plan.output].clone())
+        Ok(pressure[output_slot].clone())
     }
 }
 
@@ -518,13 +531,17 @@ impl Cycle<'_> {
         let next = index + 1;
         if next == self.levels.len() {
             if self.solver.bricks.tile_count <= 256 {
-                self.relax(index, "relaxCoarse", 19)?;
+                self.relax(index, "relaxCoarse", 11)?;
             } else {
-                self.smooth(index, 19)?;
+                self.smooth(index, 11)?;
             }
             return Ok(());
         }
-        self.smooth(index, if index == 0 { 1 } else { 2 })?;
+        // Coarse levels already received their first Jacobi iterate (coarseFirst) inside
+        // restrictBricks/restrictTiles; only level 0 needs an explicit pre-smooth dispatch.
+        if index == 0 {
+            self.smooth(index, 1)?;
+        }
         let coarse = &self.levels[next];
         let restrict = if next < self.solver.brick_levels {
             "restrictBricks"
@@ -564,14 +581,14 @@ impl Cycle<'_> {
             ],
         )?;
         self.current[index] ^= 1;
-        self.smooth(index, 3)
+        self.smooth(index, 1)
     }
 
     fn smooth(&mut self, index: usize, passes: usize) -> Result<()> {
         for _ in 0..passes {
             let name = if index == 0 && self.initialize {
                 self.initialize = false;
-                "initializePressure"
+                "warmStartPressure"
             } else if index == 0 {
                 "relaxBricks"
             } else if index < self.solver.brick_levels {

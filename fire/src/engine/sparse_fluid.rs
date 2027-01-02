@@ -29,7 +29,7 @@ use super::{
 use crate::gpu_timing::GpuTiming;
 use crate::library::{
     fire_simulation::{SimulationBackend, SimulationFrame, SolverStats},
-    handles::{ColliderFrame, Source, SourceShape, SurfaceSample},
+    handles::{ColliderFrame, Source, SourceShape, SurfaceSample, TrailSegment},
     options::{DebugField, Emission, ForceField, SimulationGrid, Vec3},
 };
 
@@ -44,8 +44,8 @@ const ACTIVE: u64 = 60;
 const ZEROED: u64 = 72;
 const OCTETS: u64 = 84;
 const SMOKE_RENDER: u64 = 144;
-const SCENE_BUFFER_SIZES: [(u32, u64); 8] = [
-    (9, 80),
+const SCENE_BUFFER_SIZES: [(u32, u64); 9] = [
+    (9, 96),
     (10, 144),
     (25, 4),
     (26, 4),
@@ -53,6 +53,7 @@ const SCENE_BUFFER_SIZES: [(u32, u64); 8] = [
     (30, 80),
     (31, 4),
     (70, 4),
+    (80, 96),
 ];
 
 #[derive(Clone, Copy)]
@@ -194,6 +195,7 @@ pub struct SparseFluid {
     growth_params: wgpu::Buffer,
     velocity_params: wgpu::Buffer,
     smoke_params: wgpu::Buffer,
+    trail_params: wgpu::Buffer,
     flame_params: wgpu::Buffer,
     flame_knots: wgpu::Buffer,
     flame_settings: Option<[f32; 5]>,

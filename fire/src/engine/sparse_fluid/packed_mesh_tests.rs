@@ -21,6 +21,8 @@ mod packed_mesh_tests {
                 samples: samples.clone(),
             },
             position: [0.0, 1.0, 0.0],
+            previous_position: None,
+            previous_radius: None,
             emission: Emission {
                 flame: 1.0,
                 heat: 2.0,

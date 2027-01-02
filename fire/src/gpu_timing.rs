@@ -63,11 +63,27 @@ fn enqueue(target: &'static str, line: String) {
     }
 }
 
+pub fn interval() -> u64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        *EVERY.get_or_init(|| {
+            std::env::var("CELL_FIRE_LAB_PROFILE_EVERY")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|&n| n >= 1)
+                .unwrap_or(60)
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    60
+}
+
 pub struct GpuTiming {
     queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
-    pending: Option<std::sync::mpsc::Receiver<bool>>,
+    pending: Option<(std::sync::mpsc::Receiver<bool>, u64, u32)>,
     frame: u64,
     sample: bool,
     written: Cell<u32>,
@@ -125,7 +141,7 @@ impl GpuTiming {
     pub fn begin(&mut self) {
         self.frame += 1;
         self.collect();
-        self.sample = self.frame.is_multiple_of(60) && self.pending.is_none();
+        self.sample = self.frame.is_multiple_of(interval()) && self.pending.is_none();
         self.written.set(0);
     }
 
@@ -155,7 +171,7 @@ impl GpuTiming {
     }
 
     pub fn finish(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        self.sample &= self.written.get() == (1 << self.labels.len()) - 1;
+        self.sample &= self.written.get() != 0;
         if self.sample {
             let end = self.labels.len() as u32 * 2;
             encoder.resolve_query_set(&self.queries, 0..end, &self.resolve, 0);
@@ -177,15 +193,16 @@ impl GpuTiming {
                 .map_async(wgpu::MapMode::Read, move |result| {
                     let _ = sender.send(result.is_ok());
                 });
-            self.pending = Some(receiver);
+            self.pending = Some((receiver, self.frame, self.written.get()));
             self.sample = false;
         }
     }
 
     fn collect(&mut self) {
-        let Some(receiver) = &self.pending else {
+        let Some((receiver, sample_frame, written_mask)) = &self.pending else {
             return;
         };
+        let (sample_frame, written_mask) = (*sample_frame, *written_mask);
         let ready = match receiver.try_recv() {
             Ok(ready) => ready,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
@@ -197,18 +214,24 @@ impl GpuTiming {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     use std::fmt::Write;
-                    let mut row = format!("GPU {}", self.frame - 1);
-                    for (pair, label) in bytemuck::cast_slice::<u8, u64>(&bytes)
+                    let mut row = format!("GPU {sample_frame}");
+                    for (index, (pair, label)) in bytemuck::cast_slice::<u8, u64>(&bytes)
                         .chunks_exact(2)
                         .zip(self.labels)
+                        .enumerate()
                     {
-                        let ms = pair[1].saturating_sub(pair[0]) as f64 * self.ns_per_tick / 1e6;
-                        let _ = write!(row, " · {label} {ms:.3} ms");
+                        if (written_mask & (1 << index)) != 0 {
+                            let ms =
+                                pair[1].saturating_sub(pair[0]) as f64 * self.ns_per_tick / 1e6;
+                            let _ = write!(row, " · {label} {ms:.3} ms");
+                        } else {
+                            let _ = write!(row, " · {label} skip");
+                        }
                     }
                     report(&row);
                 }
                 #[cfg(target_arch = "wasm32")]
-                let _ = (&bytes, self.ns_per_tick);
+                let _ = (&bytes, self.ns_per_tick, sample_frame, written_mask);
             }
             self.readback.unmap();
         }

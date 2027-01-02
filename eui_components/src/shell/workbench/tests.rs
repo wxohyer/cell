@@ -1980,7 +1980,7 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
     assert_eq!(workbench.style().splitter_hit_extend, 2.0);
     assert_eq!(
         workbench.style().splitter_style,
-        WorkbenchSplitterStyle::Line
+        WorkbenchSplitterStyle::Dots
     );
     assert_eq!(
         workbench.style().region_corner_radius,
@@ -2006,19 +2006,41 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         }
     }
 
-    // 默认 Line 样式在 idle 状态下透明不绘制（分割条内部区域无任何背景填充或手柄顶点）。
+    // 默认 Dots 样式绘制三点手柄。
     let handle_color = workbench.style().text;
     let hover_color = workbench.style().splitter_hover;
-    let mut font = FontAtlas::default();
-    let mut renderer = Renderer::new(&mut font, None);
-    workbench.render(&mut renderer);
-    let idle_mesh = renderer.into_mesh();
     let primary_sash = workbench
         .splitters
         .iter()
         .find(|s| s.kind == SplitterKind::Primary)
         .unwrap()
         .visual;
+    let expected_centers: Vec<_> = workbench
+        .splitters
+        .iter()
+        .flat_map(|splitter| splitter_handle_centers(splitter.visual, splitter.cursor))
+        .collect();
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    let dots_mesh = renderer.into_mesh();
+    assert!(expected_centers.iter().all(|center| {
+        dots_mesh.vertices.iter().any(|vertex| {
+            vertex.color == handle_color
+                && (vertex.pos.x - center.x).abs() <= 1.0
+                && (vertex.pos.y - center.y).abs() <= 1.0
+                && vertex.clip_min.x <= center.x
+                && vertex.clip_min.y <= center.y
+                && vertex.clip_max.x >= center.x
+                && vertex.clip_max.y >= center.y
+        })
+    }));
+
+    // 显式切换到 Line 样式在 idle 状态下透明不绘制，悬停高亮时绘制居中的 1px 高亮线。
+    workbench.style.splitter_style = WorkbenchSplitterStyle::Line;
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    let idle_mesh = renderer.into_mesh();
     let saved_splitters = std::mem::take(&mut workbench.splitters);
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
@@ -2027,10 +2049,9 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
     assert_eq!(
         idle_mesh.vertices.len(),
         without_splitters_mesh.vertices.len(),
-        "default Line splitters must not emit any vertices when idle"
+        "Line splitters must not emit any vertices when idle"
     );
 
-    // Line 样式悬停高亮时绘制居中的 1px 高亮线。
     workbench.splitter_hover_highlighted = Some(SplitterKind::Primary);
     let mut renderer = Renderer::new(&mut font, None);
     workbench.render(&mut renderer);
@@ -2055,29 +2076,6 @@ fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
         "rounded 1px Line bar should stay narrower than the 4px Dots gutter, got {}",
         max_x - min_x
     );
-
-    // 显式切换到 Dots 样式时绘制三点手柄。
-    workbench.splitter_hover_highlighted = None;
-    workbench.style.splitter_style = WorkbenchSplitterStyle::Dots;
-    let expected_centers: Vec<_> = workbench
-        .splitters
-        .iter()
-        .flat_map(|splitter| splitter_handle_centers(splitter.visual, splitter.cursor))
-        .collect();
-    let mut renderer = Renderer::new(&mut font, None);
-    workbench.render(&mut renderer);
-    let dots_mesh = renderer.into_mesh();
-    assert!(expected_centers.iter().all(|center| {
-        dots_mesh.vertices.iter().any(|vertex| {
-            vertex.color == handle_color
-                && (vertex.pos.x - center.x).abs() <= 1.0
-                && (vertex.pos.y - center.y).abs() <= 1.0
-                && vertex.clip_min.x <= center.x
-                && vertex.clip_min.y <= center.y
-                && vertex.clip_max.x >= center.x
-                && vertex.clip_max.y >= center.y
-        })
-    }));
 }
 
 #[test]
@@ -2199,7 +2197,7 @@ fn theme_managed_style_tracks_light_theme_without_dark_chrome_residue() {
     let mut workbench = workbench();
     workbench.apply_theme(&light);
 
-    assert_eq!(workbench.style().background, light.palette.canvas);
+    assert_eq!(workbench.style().background, light.palette.surface);
     assert_eq!(workbench.style().title_background, light.palette.surface);
     assert_eq!(workbench.style().activity_background, light.palette.surface);
     assert_eq!(workbench.style().status_background, light.palette.surface);
@@ -2223,7 +2221,7 @@ fn style_patch_survives_theme_changes_while_unspecified_fields_inherit() {
 
     assert_eq!(workbench.style().title_background, custom_title);
     assert_eq!(workbench.style().splitter_size, 3.0);
-    assert_eq!(workbench.style().background, light.palette.canvas);
+    assert_eq!(workbench.style().background, light.palette.surface);
     assert_eq!(workbench.style().muted_text, light.palette.muted);
 }
 

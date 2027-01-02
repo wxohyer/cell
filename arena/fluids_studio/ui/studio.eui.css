@@ -3,7 +3,7 @@ Label {
 }
 
 .fluids-workbench {
-  background: token(color.canvas);
+  background: token(color.surface);
   title-background: token(color.surface);
   activity-background: token(color.surface);
   side-bar-background: token(color.surface);

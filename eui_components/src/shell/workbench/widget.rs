@@ -409,7 +409,7 @@ impl Widget for Workbench {
                 renderer.draw_surface(inst);
             }
         }
-        // 按 splitter_style 绘制分割条：默认 Line 样式在空闲时完全透明不绘制，仅悬停/拖拽时绘制 1px 高亮线；Dots 样式绘制三点手柄。
+        // 按 splitter_style 绘制分割条：默认 Dots 样式绘制三点手柄；Line 样式在空闲时透明不绘制，仅悬停/拖拽时绘制 1px 高亮线。
         for splitter in &self.splitters {
             let active = self
                 .dragging_splitter

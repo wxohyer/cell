@@ -105,9 +105,9 @@ impl Default for WorkbenchChrome {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum WorkbenchSplitterStyle {
     /// 3-dot grip handle inside the gutter.
+    #[default]
     Dots,
     /// Transparent when idle; minimal VS Code-style 1px hairline accent on hover or active drag.
-    #[default]
     Line,
 }
 
@@ -263,10 +263,10 @@ impl WorkbenchStyle {
             splitter_size: 4.0,
             splitter_hit_extend: 2.0,
             splitter_collapse_threshold: 72.0,
-            splitter_style: WorkbenchSplitterStyle::Line,
+            splitter_style: WorkbenchSplitterStyle::Dots,
             region_border_width: 1.0,
             region_corner_radius,
-            background: theme.palette.canvas,
+            background: theme.palette.surface,
             title_background: theme.palette.surface,
             activity_background: theme.palette.surface,
             side_bar_background: theme.palette.surface,

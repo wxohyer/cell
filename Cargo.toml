@@ -87,6 +87,7 @@ members = [
     "examples/graph_studio",
     "arena/fire_lab",
     "arena/fire_editor",
+    "arena/fluids_studio",
 ]
 resolver = "3"
 

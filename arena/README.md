@@ -14,6 +14,7 @@
 | `fluid_lab/` | 独立浅水试验场，含五个场景、交互扰动、液面与网格诊断。 | `cargo run --locked -p cell_fluid_lab` | [Fluid Lab](fluid_lab/README.md) |
 | `fire_lab/` | 营火、烟雾的 GPU 体积演化与 EUI 交互试炼。 | `cargo run --locked -p cell_fire_lab` | [火焰试炼](fire_lab/README.md) |
 | `fire_editor/` | 基于 EUI Workbench 的营火预设、层级、属性和 3D 预览。 | `cargo run --locked -p fire_editor` | [火焰编辑器](fire_editor/README.md) |
+| `fluids_studio/` | 基于 EUI Workbench 的流体模拟与可视化工作台原型。 | `cargo run --locked -p fluids_studio` | [Fluids Studio](fluids_studio/README.md) |
 
 火焰试炼和火焰编辑器都使用工作区根目录的 [Fire 引擎](../fire/README.md)。
 

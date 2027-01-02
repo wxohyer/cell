@@ -1,0 +1,14 @@
+[package]
+name = "fluids_studio"
+version = "0.1.0"
+edition = "2024"
+description = "Fluids Studio — 流体模拟与可视化工作台原型"
+
+[dependencies]
+anyhow = { workspace = true }
+cell_icons = { workspace = true, features = ["builtin"] }
+eui = { path = "../../eui" }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+math = { path = "../../math" }
+wgpu = { workspace = true }

@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Workbench id="workbench" class="fluids-workbench"
+           primary-side="left" panel-position="bottom"
+           primary-size="250" secondary-size="290" panel-size="200">
+  <ActivityBarSlot>
+    <ActivityBar class="fs-activity-bar" selected-key="scenes">
+      <ActivityItem key="scenes" label="场景预设"
+                    icon-path="M3 5 H10 L12 7 H21 V19 H3 Z M3 9 H21" icon-stroke-width="1.7"/>
+      <ActivityItem key="emitters" label="发射器与边界"
+                    icon-path="M12 3 C12 3 6 10 6 14 A6 6 0 0 0 18 14 C18 10 12 3 12 3 Z" icon-stroke-width="1.7"/>
+      <ActivityItem key="solver" label="求解器"
+                    icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7"/>
+      <ActivityItem key="render" label="渲染视图"
+                    icon-path="M2 12 C5 7 9 5 12 5 C15 5 19 7 22 12 C19 17 15 19 12 19 C9 19 5 17 2 12 Z M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9" icon-stroke-width="1.7"/>
+      <ActivityItem key="settings" label="工作台设置" group="global"
+                    icon-path="M12 4 A8 8 0 1 0 12 20 A8 8 0 1 0 12 4 M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9" icon-stroke-width="1.6"/>
+    </ActivityBar>
+  </ActivityBarSlot>
+
+  <TitleBar>
+    <CenterSlot>
+      <AutoComplete id="studio-command" class="fs-command-input"
+                    placeholder="Fluids Studio · 搜索或执行命令" bind="studio.command"
+                    select-on-enter="false"/>
+    </CenterSlot>
+  </TitleBar>
+  <BottomBar/>
+
+  <PrimarySideBar>
+    <SideBarHost selected-key="scenes">
+      <SideBarPage key="scenes" title="SCENES"
+                   icon-path="M3 5 H10 L12 7 H21 V19 H3 Z M3 9 H21" icon-stroke-width="1.7">
+        <Frame class="fs-sidebar-page">
+          <VBox class="fs-sidebar-content">
+            <Label class="fs-section-title">FLUID SCENES</Label>
+            <ListView id="scene-list" class="fs-list" selected="dam-break">
+              <ListItem key="dam-break" label="Dam Break" secondary="经典溃坝场景（占位）"/>
+              <ListItem key="splash-tank" label="Splash Tank" secondary="水箱落体飞溅（占位）"/>
+              <ListItem key="channel-flow" label="Channel Flow" secondary="绕流与涡街（占位）"/>
+            </ListView>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+
+      <SideBarPage key="emitters" title="EMITTERS"
+                   icon-path="M12 3 C12 3 6 10 6 14 A6 6 0 0 0 18 14 C18 10 12 3 12 3 Z" icon-stroke-width="1.7">
+        <Frame class="fs-sidebar-page">
+          <VBox class="fs-sidebar-content">
+            <Label class="fs-section-title">SOURCES &amp; COLLIDERS</Label>
+            <TreeView class="fs-tree">
+              <TreeNode label="Fluid Volume" expanded="true">
+                <TreeNode label="Initial Block"/>
+                <TreeNode label="Inflow Jet"/>
+              </TreeNode>
+              <TreeNode label="Boundaries" expanded="true">
+                <TreeNode label="Tank Container"/>
+                <TreeNode label="Obstacle Box"/>
+              </TreeNode>
+            </TreeView>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+
+      <SideBarPage key="solver" title="SOLVER"
+                   icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7">
+        <Frame class="fs-sidebar-page">
+          <VBox class="fs-sidebar-content">
+            <Label class="fs-section-title">SOLVER PIPELINE</Label>
+            <Label class="fs-empty-hint">等待接入独立流体求解器配置。</Label>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+
+      <SideBarPage key="render" title="RENDER"
+                   icon-path="M2 12 C5 7 9 5 12 5 C15 5 19 7 22 12 C19 17 15 19 12 19 C9 19 5 17 2 12 Z" icon-stroke-width="1.7">
+        <Frame class="fs-sidebar-page">
+          <VBox class="fs-sidebar-content">
+            <Label class="fs-section-title">SHADING &amp; CHANNELS</Label>
+            <Label class="fs-empty-hint">等待接入液面与速度场可视化通道。</Label>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+
+      <SideBarPage key="settings" title="SETTINGS"
+                   icon-path="M12 4 A8 8 0 1 0 12 20 A8 8 0 1 0 12 4" icon-stroke-width="1.6">
+        <Frame class="fs-sidebar-page">
+          <VBox class="fs-sidebar-content">
+            <Label class="fs-section-title">WORKBENCH</Label>
+            <Label class="fs-empty-hint">可通过顶部标题栏或系统菜单调整布局。</Label>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+    </SideBarHost>
+  </PrimarySideBar>
+
+  <EditorArea>
+    <WorkbenchViewGrid id="view-grid">
+      <ViewGroup key="main" selected-key="viewport">
+        <View key="viewport" title="3D Viewport" pinned="true">
+          <DockPanel class="fs-viewport-host" padding="0">
+            <Center><ImageViewport id="viewport" alt="Fluids Studio 3D 视口"/></Center>
+          </DockPanel>
+        </View>
+      </ViewGroup>
+    </WorkbenchViewGrid>
+  </EditorArea>
+
+  <SecondarySideBar>
+    <SideBarHost selected-key="inspector">
+      <SideBarPage key="inspector" title="INSPECTOR"
+                   icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7">
+        <Frame class="fs-sidebar-page">
+          <VBox class="fs-sidebar-content">
+            <Label class="fs-section-title">PROPERTIES</Label>
+            <Label class="fs-section-caption">选中场景或对象后在此编辑参数。</Label>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+
+      <SideBarPage key="hierarchy" title="HIERARCHY"
+                   icon-path="M5 5 H19 M5 12 H19 M5 19 H19" icon-stroke-width="1.7">
+        <Frame class="fs-sidebar-page">
+          <VBox class="fs-sidebar-content">
+            <Label class="fs-section-title">SCENE OUTLINER</Label>
+            <TreeView class="fs-tree">
+              <TreeNode label="Simulation Domain" expanded="true">
+                <TreeNode label="Camera"/>
+                <TreeNode label="Lighting"/>
+              </TreeNode>
+            </TreeView>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+    </SideBarHost>
+  </SecondarySideBar>
+
+  <PanelRegion>
+    <SideBarHost id="panel-tabs" selected-key="diagnostics">
+      <SideBarPage key="diagnostics" title="DIAGNOSTICS"
+                   icon-path="M4 5 H20 V19 H4 Z M8 9 H16 M8 13 H14" icon-stroke-width="1.6">
+        <Frame class="fs-panel-page">
+          <VBox class="fs-output-lines">
+            <Label class="fs-panel-text">[fluids_studio] Workbench 布局已就绪</Label>
+            <Label class="fs-panel-text">[fluids_studio] 尚未挂载流体求解器与渲染管线</Label>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+      <SideBarPage key="output" title="OUTPUT"
+                   icon-path="M4 5 H20 V19 H4 Z M7 9 L10 12 L7 15 M12 15 H17" icon-stroke-width="1.6">
+        <Frame class="fs-panel-page">
+          <VBox class="fs-output-lines">
+            <Label class="fs-panel-text">Fluids Studio · Output Log</Label>
+          </VBox>
+        </Frame>
+      </SideBarPage>
+    </SideBarHost>
+  </PanelRegion>
+</Workbench>

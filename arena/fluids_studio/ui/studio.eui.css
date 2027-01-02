@@ -1,0 +1,143 @@
+Label {
+  font-family: system-ui, sans-serif;
+}
+
+.fluids-workbench {
+  background: token(color.canvas);
+  title-background: token(color.surface);
+  activity-background: token(color.surface);
+  side-bar-background: token(color.surface);
+  editor-background: token(color.canvas);
+  panel-background: token(color.surface);
+  status-background: token(color.surface);
+  command-center-background: token(color.field);
+  border-color: token(color.border);
+  color: token(color.text);
+  muted-color: token(color.muted);
+  splitter-hover-color: token(color.accent);
+  splitter-active-color: token(color.accent);
+  layout-control-hover-background: token(color.elevated);
+  layout-control-icon-color: token(color.muted);
+
+  title-bar-height: 35;
+  title-bar-leading-inset: 78;
+  activity-bar-width: 48;
+  status-bar-height: 22;
+  editor-min-width: 360;
+  editor-min-height: 200;
+  splitter-size: 4;
+  splitter-hit-extend: 3;
+  splitter-collapse-threshold: 72;
+  region-border-width: 1;
+  layout-control-width: 26;
+  layout-control-gap: 2;
+  layout-control-inset: 6;
+  layout-control-corner-radius: token(metric.corner-radius);
+}
+
+.fs-activity-bar {
+  width: 48;
+  item-height: 48;
+  icon-size: 22;
+}
+
+.fs-command-input {
+  min-size: 240 23;
+  background: token(color.field);
+  color: token(color.text);
+  placeholder-color: token(color.muted);
+  selection-color: token(color.accent);
+  caret-color: token(color.text);
+  border-color: token(color.border);
+  focus-border-color: token(color.accent);
+  border-width: 1;
+  corner-radius: 5;
+  padding: 3 12;
+  font-size: 10;
+}
+
+.fs-sidebar-page,
+.fs-sidebar-content {
+  background: token(color.surface);
+  border-color: none;
+}
+
+.fs-sidebar-page {
+  padding: 0;
+}
+
+.fs-sidebar-content {
+  padding: 10 12;
+  spacing: 8;
+}
+
+.fs-section-title {
+  color: token(color.text);
+  font-size: 11;
+  padding: 4 0;
+}
+
+.fs-section-caption,
+.fs-empty-hint {
+  color: token(color.muted);
+  font-size: 11;
+}
+
+.fs-section-caption {
+  padding: 4 0;
+}
+
+.fs-empty-hint {
+  padding: 12 0;
+}
+
+.fs-tree {
+  min-width: 180;
+  padding: 4;
+  row-height: 25;
+  row-spacing: 0;
+  background: token(color.surface);
+  color: token(color.text);
+  border-color: none;
+  hover-background: token(color.elevated);
+  selected-background: token(color.field);
+}
+
+.fs-list {
+  min-width: 180;
+  padding: 4;
+  row-height: 36;
+  row-spacing: 0;
+  background: token(color.surface);
+  color: token(color.text);
+  secondary-color: token(color.muted);
+  border-color: none;
+  hover-background: token(color.elevated);
+  selected-background: token(color.field);
+  selection-indicator-color: token(color.accent);
+}
+
+.fs-viewport-host {
+  background: token(color.canvas);
+  border-color: none;
+  corner-radius: 0;
+}
+
+.fs-panel-page {
+  padding: 12 16;
+  background: token(color.surface);
+  border-color: none;
+}
+
+.fs-output-lines {
+  padding: 0;
+  spacing: 6;
+  background: none;
+  border-color: none;
+}
+
+.fs-panel-text {
+  padding: 0;
+  color: token(color.text);
+  font-size: 11;
+}

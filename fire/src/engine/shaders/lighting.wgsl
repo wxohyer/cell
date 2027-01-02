@@ -152,7 +152,7 @@ fn smoothSmoke(
         + textureLoad(smokeDensity, t + vec3i(0, 0, -1), 0).x
         + textureLoad(smokeDensity, t + vec3i(0, 0, 1), 0).x
       ) * .125;
-    } else if original.x > 1e-4 {
+    } else {
       let cf = vec3f(cell);
       density = (
         fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(0.0, 0.0, 0.0)).x
@@ -201,20 +201,13 @@ fn smoothCoarseSmoke(
         + textureLoad(smokeDensity, t + vec3i(0, 0, 1), 0).x
       ) * .125;
     } else {
-      let c0 = select(
-        fireProLoad(smokeDensity, pages, work.box, shift, clamp(cell, boxLo, boxHi)).x,
-        textureLoad(smokeDensity, origin + local, 0).x,
-        inside,
-      );
-      if c0 > 1e-4 {
-        let cf = vec3f(cell);
-        density = (
-          fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(0.0, 0.0, 0.0)).x
-          + fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(1.0, 1.0, 0.0)).x
-          + fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(1.0, 0.0, 1.0)).x
-          + fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(0.0, 1.0, 1.0)).x
-        ) * .25;
-      }
+      let cf = vec3f(cell);
+      density = (
+        fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(0.0, 0.0, 0.0)).x
+        + fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(1.0, 1.0, 0.0)).x
+        + fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(1.0, 0.0, 1.0)).x
+        + fireProField(smokeDensity, linearSampler, pages, work.box, shift, cf + vec3f(0.0, 1.0, 1.0)).x
+      ) * .25;
     }
     textureStore(renderSmokeOutput, origin + local, vec4f(flowDensity(work.box, shift, cell, max(0.0, density)), 0, 0, 0));
   }

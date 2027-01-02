@@ -13,11 +13,11 @@
   },
   "simulation": {
     "brickSize": 8,
-    "voxelSize": 0.08,
+    "voxelSize": 0.065,
     "velocityDivisor": 2,
     "smokeDivisor": 1,
     "grid": {
-      "maxVoxels": 393216,
+      "maxVoxels": 524288,
       "ground": true
     },
     "flame": {

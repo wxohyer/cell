@@ -57,7 +57,7 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
   }
   let count = size.z;
   let spacing = max(span.y - span.x, 0.0) / f32(count);
-  let stepSize = max(grid.x * 0.65, span.z / params.sampling.x);
+  let stepSize = fireProStep(grid, span.z, params.sampling.x);
   let jitter = fireProJitter(coord, params.sampling.y);
   let rd = ray.direction;
   let moving = abs(rd) > vec3f(.000001);
@@ -65,14 +65,10 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
   let exitSide = select(vec3f(0), vec3f(1), rd > vec3f(0));
   let voxel = grid.x;
   let shift = u32(grid.y);
-  let brickCells = f32(1u << shift);
-  let fieldDim = textureDimensions(fields);
-  let fieldDimX = fieldDim.x;
-  let invFieldDim = 1.0 / vec3f(fieldDim);
+  let fieldDimX = textureDimensions(fields).x;
   let lightShift = fireProPoolShift(fieldDimX, textureDimensions(lighting).x, shift);
   let lightRatio = f32(1u << (shift - lightShift));
-  let smokeDim = textureDimensions(smokeField);
-  let smokeShift = fireProPoolShift(fieldDimX, smokeDim.x, shift);
+  let smokeShift = fireProPoolShift(fieldDimX, textureDimensions(smokeField).x, shift);
   let smokeRatio = f32(1u << (shift - smokeShift));
   let hasCoarseSmoke = smokeShift < shift;
   let brickSize = voxel * exp2(grid.y);
@@ -83,25 +79,19 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
   var recorded = 0u;
   var depth = span.x + spacing;
   var cursor = FireProCursor(FireProBox(vec3i(0), 0, vec3i(0)), t);
-  // Keep VGPR footprint lean for high Apple Silicon SIMD occupancy: cache page,
-  // field pool origin, and 8-cell occupancy across steps inside a brick.
+  // Keep VGPR footprint lean for high Apple Silicon SIMD occupancy alongside B-spline reconstruction.
   var cachedBrick = vec3i(0x7fffffff);
   var cachedBlock = vec3i(0x7fffffff);
   var cachedPage = -1;
-  var cachedPoolBase = vec3f(0.0);
   var cachedFlags = vec2f(0.0);
-  var boxLo = vec3f(0.0);
-  var boxHi = vec3f(0.0);
   loop {
-    if recorded >= count || t >= end || max(transmittance.x, max(transmittance.y, transmittance.z)) < .012 {
+    if recorded >= count || t >= end || max(transmittance.x, max(transmittance.y, transmittance.z)) < .008 {
       break;
     }
     if t >= cursor.exit {
       if !fireProEnter(&cursor, &t, ray, boxes, grid) {
         break;
       }
-      boxLo = vec3f(cursor.box.origin) * brickCells + .5;
-      boxHi = vec3f(cursor.box.origin + cursor.box.size) * brickCells - .5;
       cachedBrick = vec3i(0x7fffffff);
       cachedBlock = vec3i(0x7fffffff);
     } else {
@@ -120,9 +110,6 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
         cachedBlock = vec3i(0x7fffffff);
         cachedPage = fireProPage(pages, cursor.box, brick);
         cachedFlags = vec2f(0.0);
-        if cachedPage >= 0 {
-          cachedPoolBase = vec3f(poolOrigin(cachedPage, shift)) - vec3f(brick << vec3u(shift));
-        }
       }
       var size = brickSize;
       if cachedPage >= 0 {
@@ -141,21 +128,15 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
         let skipSteps = max(1.0, floor(dist / stepSize) + 1.0);
         t = min(t + skipSteps * stepSize, cursor.exit);
       } else {
-        // Single 3D fetch (avoiding WGSL select() double evaluation) with direct slot
-        // addressing inside the cached brick (zero page-table lookups for >85% of steps).
-        var sampleCell = cell;
-        if cachedFlags.x > 0.0 && params.sampling.z > 0.5 {
-          let q = cell - .5;
-          let fr = fract(q);
-          sampleCell = floor(q) + fr * fr * (3.0 - 2.0 * fr) + .5;
-        }
-        let clamped = clamp(sampleCell, boxLo, boxHi);
-        let sBase = vec3i(floor(clamped - .5));
+        // True C1/C2 B-spline reconstruction on burning flame blocks eliminates cubic
+        // voxel-grid granulation; smoke-only blocks use 1-tap hardware trilinear.
         var f: vec4f;
-        if all((sBase >> vec3u(shift)) == cachedBrick) {
-          f = textureSampleLevel(fields, linearSampler, (cachedPoolBase + clamped) * invFieldDim, 0);
+        if cachedFlags.x > 0.0 && params.sampling.z > 0.5 {
+          f = fireProReconstruct(
+            fields, linearSampler, pages, cursor.box, shift, cell, params.sampling.z,
+          );
         } else {
-          f = fireProSample(fields, linearSampler, pages, cursor.box, shift, clamped);
+          f = fireProField(fields, linearSampler, pages, cursor.box, shift, cell);
         }
         if hasCoarseSmoke {
           f.x = fireProField(smokeField, linearSampler, pages, cursor.box, smokeShift, cell / smokeRatio).x;

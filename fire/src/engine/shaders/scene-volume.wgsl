@@ -53,7 +53,7 @@ fn fireProSceneVolume(
     let count = f32(textureDimensions(slices).z);
     return textureSampleLevel(slices, linearSampler, vec3f(uv, 1.0 - .5 / count), 0);
   }
-  let stepSize = max(grid.x * 0.65, span.z / sampling.x);
+  let stepSize = fireProStep(grid, span.z, sampling.x);
   let jitter = fireProJitter(vec2u(uv * viewport), sampling.y);
   if displayField > .5 {
     let shift = u32(grid.y);

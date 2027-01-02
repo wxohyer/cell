@@ -101,26 +101,6 @@ fn fireProField(
   return fireProSample(fields, linearSampler, pages, box, shift, clamp(position, lo, hi));
 }
 
-// 1-tap Hermite smoothstep-warped trilinear filter: eliminates trilinear C0 grid corners
-// and diamond Mach-band facets on flames with zero extra 3D texture fetches.
-fn fireProFieldSmooth(
-  fields: texture_3d<f32>,
-  linearSampler: sampler,
-  pages: texture_2d<f32>,
-  box: FireProBox,
-  shift: u32,
-  position: vec3f
-) -> vec4f {
-  let size = f32(1 << shift);
-  let lo = vec3f(box.origin) * size + .5;
-  let hi = vec3f(box.origin + box.size) * size - .5;
-  let clamped = clamp(position, lo, hi);
-  let q = clamped - .5;
-  let f = fract(q);
-  let warped = floor(q) + f * f * (3.0 - 2.0 * f) + .5;
-  return fireProSample(fields, linearSampler, pages, box, shift, warped);
-}
-
 // Field and smoke pools share slots. Their dimensions identify the smoke lattice.
 fn fireProPoolShift(fieldWidth: u32, width: u32, shift: u32) -> u32 {
   let slots = fieldWidth / ((1u << shift) + 1u);

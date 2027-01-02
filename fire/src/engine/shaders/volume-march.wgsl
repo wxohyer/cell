@@ -241,10 +241,7 @@ fn fireProMarch(
   let exitSide = select(vec3f(0), vec3f(1), rd > vec3f(0));
   let voxel = grid.x;
   let shift = u32(grid.y);
-  let brickCells = f32(1u << shift);
-  let fieldDim = textureDimensions(fields);
-  let fieldDimX = fieldDim.x;
-  let invFieldDim = 1.0 / vec3f(fieldDim);
+  let fieldDimX = textureDimensions(fields).x;
   let lightShift = fireProPoolShift(fieldDimX, textureDimensions(lighting).x, shift);
   let lightRatio = f32(1u << (shift - lightShift));
   let smokeShift = fireProPoolShift(fieldDimX, textureDimensions(smokeField).x, shift);
@@ -259,10 +256,7 @@ fn fireProMarch(
   var cachedBrick = vec3i(0x7fffffff);
   var cachedBlock = vec3i(0x7fffffff);
   var cachedPage = -1;
-  var cachedPoolBase = vec3f(0.0);
   var cachedFlags = vec2f(0.0);
-  var boxLo = vec3f(0.0);
-  var boxHi = vec3f(0.0);
   loop {
     if t >= end || max(transmittance.x, max(transmittance.y, transmittance.z)) < .008 {
       break;
@@ -271,8 +265,6 @@ fn fireProMarch(
       if !fireProEnter(&cursor, &t, ray, boxes, grid) {
         break;
       }
-      boxLo = vec3f(cursor.box.origin) * brickCells + .5;
-      boxHi = vec3f(cursor.box.origin + cursor.box.size) * brickCells - .5;
       cachedBrick = vec3i(0x7fffffff);
       cachedBlock = vec3i(0x7fffffff);
       continue;
@@ -293,9 +285,6 @@ fn fireProMarch(
       cachedBlock = vec3i(0x7fffffff);
       cachedPage = fireProPage(pages, cursor.box, brick);
       cachedFlags = vec2f(0.0);
-      if cachedPage >= 0 {
-        cachedPoolBase = vec3f(poolOrigin(cachedPage, shift)) - vec3f(brick << vec3u(shift));
-      }
     }
     var size = brickSize;
     if cachedPage >= 0 {
@@ -314,22 +303,15 @@ fn fireProMarch(
       t = min(t + skipSteps * stepSize, cursor.exit);
       continue;
     }
-    // Match buildSlices exactly: 1-tap Hermite smoothstep-warped trilinear with direct
-    // slot addressing inside the cached brick (8x fewer fetches than quadratic B-spline
-    // and zero radiometric seam against half-res slices).
-    var sampleCell = cell;
-    if cachedFlags.x > 0.0 && reconstructionFilter > 0.5 {
-      let q = cell - .5;
-      let fr = fract(q);
-      sampleCell = floor(q) + fr * fr * (3.0 - 2.0 * fr) + .5;
-    }
-    let clamped = clamp(sampleCell, boxLo, boxHi);
-    let sBase = vec3i(floor(clamped - .5));
+    // Match buildSlices exactly: true B-spline reconstruction on burning flame blocks,
+    // 1-tap hardware trilinear on smoke-only blocks or trilinear mode.
     var f: vec4f;
-    if all((sBase >> vec3u(shift)) == cachedBrick) {
-      f = textureSampleLevel(fields, linearSampler, (cachedPoolBase + clamped) * invFieldDim, 0);
+    if cachedFlags.x > 0.0 && reconstructionFilter > 0.5 {
+      f = fireProReconstruct(
+        fields, linearSampler, pages, cursor.box, shift, cell, reconstructionFilter,
+      );
     } else {
-      f = fireProSample(fields, linearSampler, pages, cursor.box, shift, clamped);
+      f = fireProField(fields, linearSampler, pages, cursor.box, shift, cell);
     }
     if hasCoarseSmoke {
       f.x = fireProField(smokeField, linearSampler, pages, cursor.box, smokeShift, cell / smokeRatio).x;

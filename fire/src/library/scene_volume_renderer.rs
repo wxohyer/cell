@@ -607,10 +607,9 @@ impl SceneVolumeRenderer {
         let viewport = view.size;
         let limit = self.device.limits().max_texture_dimension_3d;
         ensure!(viewport.iter().all(|&value| value > 0), "体积视口不能为空");
-        // 720p 及以下视口保持 1/2 切片，>=1080p 超大视口用 1/3 切片（保留 8 层深度与 Hermite 平滑火焰），
-        // 搭配紧包围盒裁剪派发兼顾全高清吞吐与细节清晰度。
-        let large_viewport = viewport[0].max(viewport[1]) >= 1920;
-        let divisor = (5 - self.scene_orders).max(if large_viewport { 3 } else { 2 });
+        // 统一保持最高 1/2 切片分辨率（配合紧包围盒屏幕裁剪派发），避免高分屏/Retina
+        // 下 1/3 切片将逐纹素随机抖动放大为 3×3 颗粒噪点块。
+        let divisor = (5 - self.scene_orders).max(2);
         let half = (options.rendering.half_resolution || self.scene_orders < 3)
             && self.debug == DebugField::Beauty
             && viewport.iter().all(|edge| edge.div_ceil(divisor) <= limit);

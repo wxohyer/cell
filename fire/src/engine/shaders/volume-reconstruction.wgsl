@@ -40,57 +40,85 @@ fn fireProReconstruct(
     positions[0] = base - .5 + w1 / weights[0];
     positions[1] = base + 1.5 + w3 / weights[1];
   }
+  let size = f32(1 << shift);
+  let lo = vec3f(box.origin) * size + .5;
+  let hi = vec3f(box.origin + box.size) * size - .5;
+  let p0 = clamp(positions[0], lo, hi);
+  let p1 = clamp(positions[1], lo, hi);
+  let b0 = vec3i(floor(p0 - .5)) >> vec3u(shift);
+  let b1 = vec3i(floor(p1 - .5)) >> vec3u(shift);
   var value = vec4f(0);
-  // Constant indices let the compiler keep positions/weights in registers.
-  // Preserve the original accumulation order and all eight filtered samples.
-  value += weights[0].x * weights[0].y * weights[0].z * fireProField(fields,
+  if all(b0 == b1) {
+    let page = fireProPage(pages, box, b0);
+    if page >= 0 {
+      let invDim = 1.0 / vec3f(textureDimensions(fields));
+      let baseTex = vec3f(poolOrigin(page, shift)) - vec3f(b0 * (1 << shift));
+      let u0 = (baseTex + p0) * invDim;
+      let u1 = (baseTex + p1) * invDim;
+      value += weights[0].x * weights[0].y * weights[0].z * textureSampleLevel(fields, linearSampler, vec3f(u0.x, u0.y, u0.z), 0);
+      value += weights[0].x * weights[0].y * weights[1].z * textureSampleLevel(fields, linearSampler, vec3f(u0.x, u0.y, u1.z), 0);
+      value += weights[0].x * weights[1].y * weights[0].z * textureSampleLevel(fields, linearSampler, vec3f(u0.x, u1.y, u0.z), 0);
+      value += weights[0].x * weights[1].y * weights[1].z * textureSampleLevel(fields, linearSampler, vec3f(u0.x, u1.y, u1.z), 0);
+      value += weights[1].x * weights[0].y * weights[0].z * textureSampleLevel(fields, linearSampler, vec3f(u1.x, u0.y, u0.z), 0);
+      value += weights[1].x * weights[0].y * weights[1].z * textureSampleLevel(fields, linearSampler, vec3f(u1.x, u0.y, u1.z), 0);
+      value += weights[1].x * weights[1].y * weights[0].z * textureSampleLevel(fields, linearSampler, vec3f(u1.x, u1.y, u0.z), 0);
+      value += weights[1].x * weights[1].y * weights[1].z * textureSampleLevel(fields, linearSampler, vec3f(u1.x, u1.y, u1.z), 0);
+      return max(value, vec4f(0));
+    }
+    let last = (1 << shift) - 1;
+    if all((vec3i(floor(p1 - .5)) & vec3i(last)) < vec3i(last)) {
+      return vec4f(0);
+    }
+  }
+  // Cross-brick fallback: resolve each sample through the page table.
+  value += weights[0].x * weights[0].y * weights[0].z * fireProSample(fields,
     linearSampler,
     pages,
     box,
     shift,
-    vec3f(positions[0].x, positions[0].y, positions[0].z));
-  value += weights[0].x * weights[0].y * weights[1].z * fireProField(fields,
+    vec3f(p0.x, p0.y, p0.z));
+  value += weights[0].x * weights[0].y * weights[1].z * fireProSample(fields,
     linearSampler,
     pages,
     box,
     shift,
-    vec3f(positions[0].x, positions[0].y, positions[1].z));
-  value += weights[0].x * weights[1].y * weights[0].z * fireProField(fields,
+    vec3f(p0.x, p0.y, p1.z));
+  value += weights[0].x * weights[1].y * weights[0].z * fireProSample(fields,
     linearSampler,
     pages,
     box,
     shift,
-    vec3f(positions[0].x, positions[1].y, positions[0].z));
-  value += weights[0].x * weights[1].y * weights[1].z * fireProField(fields,
+    vec3f(p0.x, p1.y, p0.z));
+  value += weights[0].x * weights[1].y * weights[1].z * fireProSample(fields,
     linearSampler,
     pages,
     box,
     shift,
-    vec3f(positions[0].x, positions[1].y, positions[1].z));
-  value += weights[1].x * weights[0].y * weights[0].z * fireProField(fields,
+    vec3f(p0.x, p1.y, p1.z));
+  value += weights[1].x * weights[0].y * weights[0].z * fireProSample(fields,
     linearSampler,
     pages,
     box,
     shift,
-    vec3f(positions[1].x, positions[0].y, positions[0].z));
-  value += weights[1].x * weights[0].y * weights[1].z * fireProField(fields,
+    vec3f(p1.x, p0.y, p0.z));
+  value += weights[1].x * weights[0].y * weights[1].z * fireProSample(fields,
     linearSampler,
     pages,
     box,
     shift,
-    vec3f(positions[1].x, positions[0].y, positions[1].z));
-  value += weights[1].x * weights[1].y * weights[0].z * fireProField(fields,
+    vec3f(p1.x, p0.y, p1.z));
+  value += weights[1].x * weights[1].y * weights[0].z * fireProSample(fields,
     linearSampler,
     pages,
     box,
     shift,
-    vec3f(positions[1].x, positions[1].y, positions[0].z));
-  value += weights[1].x * weights[1].y * weights[1].z * fireProField(fields,
+    vec3f(p1.x, p1.y, p0.z));
+  value += weights[1].x * weights[1].y * weights[1].z * fireProSample(fields,
     linearSampler,
     pages,
     box,
     shift,
-    vec3f(positions[1].x, positions[1].y, positions[1].z));
+    vec3f(p1.x, p1.y, p1.z));
   return max(value, vec4f(0));
 }
 

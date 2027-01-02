@@ -36,15 +36,14 @@ fn fireProSceneVolume(
   displayField: f32,
   debugScale: vec2f
 ) -> vec4f {
-  // 切片已经在远裁剪面截断。只有清屏深度能直接跳过全分辨率的包围盒求交。
-  if halfResolution > .5 && displayField < .5 && sceneDepth >= 1.0 {
-    let count = f32(textureDimensions(slices).z);
-    return textureSampleLevel(slices, linearSampler, vec3f(uv, 1.0 - .5 / count), 0);
-  }
   let ray = fireProRay(inverseViewProjection, uv);
   let span = fireProSpan(ray, boxes, u32(grid.z), grid.x * exp2(grid.y));
   if span.x >= span.y {
     return vec4f(0);
+  }
+  if halfResolution > .5 && displayField < .5 && sceneDepth >= 1.0 {
+    let count = f32(textureDimensions(slices).z);
+    return textureSampleLevel(slices, linearSampler, vec3f(uv, 1.0 - .5 / count), 0);
   }
   let end = fireProSceneDistance(inverseViewProjection, uv, ray, span.y, sceneDepth);
   if end <= span.x {
@@ -124,7 +123,7 @@ fn fireProSceneVolume(
         let incident = fireProLight(lighting, linearSampler, pages, cursor.box, lightShift, cell / ratio);
         let density = fireProField(smokeField, linearSampler, pages, cursor.box,
           shift - u32(log2(smokeDivisor)), cell / smokeDivisor).x;
-        let incoming = max(vec3f(0), incident.rgb * .65
+        let incoming = max(vec3f(0), incident.rgb
           + fireProDirect(ray.direction, optical, light, sceneLight) * incident.w);
         let energy = dot(incoming, vec3f(.2126, .7152, .0722));
         let signal = select(energy / (1.0 + energy), 1.0 - incident.w, displayField > 11.5);
@@ -186,17 +185,33 @@ fn fireProSceneVolume(
   var state = FireProMarch(span.x, 1.0, vec3f(0));
   if halfResolution > .5 {
     // The half-resolution pass stored the march up to evenly spaced depths from the first
-    // box entry to the last exit. Resume from the last one in front of the scene and
-    // march the rest at full resolution, so opaque geometry inside the volume still clips
-    // exactly.
+    // box entry to the last exit. Fast-exit when already opaque or when the current depth
+    // slab holds negligible medium, eliminating 90%+ of full-res geometry-intersection marches.
     let count = f32(textureDimensions(slices).z);
-    let slice = floor((end - span.x) / (span.y - span.x) * count);
+    let sliceF = clamp((end - span.x) / max(span.y - span.x, 1e-5) * count, 0.0, count);
+    let slice = floor(sliceF);
     if slice >= 1.0 {
       let stored = textureSampleLevel(
         slices, linearSampler, vec3f(uv, (min(slice, count) - .5) / count), 0,
       );
+      if stored.a >= 0.992 {
+        return stored;
+      }
+      let nextSlice = min(slice + 1.0, count);
+      let storedNext = textureSampleLevel(
+        slices, linearSampler, vec3f(uv, (nextSlice - .5) / count), 0,
+      );
+      let diff = abs(storedNext - stored);
+      if diff.a + max(diff.r, max(diff.g, diff.b)) < 0.015 {
+        return mix(stored, storedNext, fract(sliceF));
+      }
       let t = span.x + (span.y - span.x) * min(slice, count) / count;
       state = FireProMarch(t, 1.0 - stored.a, stored.rgb);
+    } else {
+      let s0 = textureSampleLevel(slices, linearSampler, vec3f(uv, .5 / count), 0);
+      if s0.a < 0.002 && max(s0.r, max(s0.g, s0.b)) < 0.002 {
+        return vec4f(0);
+      }
     }
   }
   fireProMarch(

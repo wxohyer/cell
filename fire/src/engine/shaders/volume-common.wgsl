@@ -38,16 +38,24 @@ fn brickOfId(id: u32, tile: vec3i) -> vec3i {
 }
 
 // A filtered field sample at world point `p`, or zero outside `box`.
-fn sampleWorld(box: FireProBox, p: vec3f) -> vec4f {
+fn sampleWorldFast(box: FireProBox, p: vec3f, shift: u32, smokeShift: u32, smokeRatio: f32) -> vec4f {
   let size = brickSize();
   if any(p < vec3f(box.origin) * size) || any(p > vec3f(box.origin + box.size) * size) {
     return vec4f(0);
   }
-  var f = fireProField(fields, linearSampler, pages, box, fieldShift(), p / u.grid.x);
-  if renderSmokeShift() < fieldShift() {
-    f.x = renderSmokeAt(box, p / u.grid.x);
+  let cell = p / u.grid.x;
+  var f = fireProField(fields, linearSampler, pages, box, shift, cell);
+  if smokeShift < shift {
+    f.x = fireProField(smokeDensity, linearSampler, pages, box, smokeShift, cell / smokeRatio).x;
   }
   return f;
+}
+
+fn sampleWorld(box: FireProBox, p: vec3f) -> vec4f {
+  let shift = fieldShift();
+  let smokeShift = renderSmokeShift();
+  let ratio = f32(1u << (shift - smokeShift));
+  return sampleWorldFast(box, p, shift, smokeShift, ratio);
 }
 
 // Integral of Beer transmission over a homogeneous segment. The series handles

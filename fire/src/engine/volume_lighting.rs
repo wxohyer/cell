@@ -685,7 +685,9 @@ impl VolumeLighting {
             pass.dispatch_workgroups_indirect(source.dispatch, source.dispatch_offsets[2]);
         }
         if fields_only {
-            self.last_lit = None;
+            // Do not invalidate self.last_lit here: keep the cached lighting step
+            // valid so the subsequent camera pass only re-runs full buildLighting
+            // when lighting is actually stale, changed, or dynamic.
         } else if relight {
             set_pipeline(&mut pass, "buildLighting");
             pass.dispatch_workgroups_indirect(source.dispatch, source.dispatch_offsets[2]);
@@ -728,11 +730,20 @@ impl VolumeLighting {
     }
 
     pub fn memory_bytes(&self) -> u64 {
-        let bytes = |texture: &wgpu::Texture, channels| {
+        let bpp = |format: wgpu::TextureFormat| -> u64 {
+            match format {
+                wgpu::TextureFormat::R16Float => 2,
+                wgpu::TextureFormat::Rg16Float | wgpu::TextureFormat::R32Float => 4,
+                wgpu::TextureFormat::Rgba16Float => 8,
+                wgpu::TextureFormat::Rgba32Float => 16,
+                _ => 4,
+            }
+        };
+        let bytes = |texture: &wgpu::Texture| {
             u64::from(texture.width())
                 * u64::from(texture.height())
                 * u64::from(texture.depth_or_array_layers())
-                * channels
+                * bpp(texture.format())
         };
         // Only the two 1³ fallback views belong to this solver. The host
         // owns one shared transport atlas set for the whole scene view.
@@ -741,13 +752,14 @@ impl VolumeLighting {
             + self.empty_transport.params.size()
             + 2
             + 8
-            + self.directory.as_ref().map_or(0, |d| {
-                bytes(&d.pages, 4) + bytes(&d.boxes, 16) + d.tiles.size()
-            })
+            + self
+                .directory
+                .as_ref()
+                .map_or(0, |d| bytes(&d.pages) + bytes(&d.boxes) + d.tiles.size())
             + self
                 .pools
                 .as_ref()
-                .map_or(0, |p| bytes(&p.occupancy, 4) + bytes(&p.incident, 8))
+                .map_or(0, |p| bytes(&p.occupancy) + bytes(&p.incident))
     }
 
     pub(crate) fn tiles(&self) -> Option<&wgpu::Buffer> {

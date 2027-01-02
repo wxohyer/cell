@@ -33,11 +33,17 @@ fn fireProRay(inverseViewProjection: mat4x4f, uv: vec2f) -> FireProRay {
 // Where the ray enters and leaves a box of bricks `brickSize` meters wide, from t = 0. The
 // exit comes before the entry when the ray misses.
 fn fireProHit(ray: FireProRay, box: FireProBox, brickSize: f32) -> vec2f {
-  let safeRay = select(vec3f(.000001), ray.direction, abs(ray.direction) > vec3f(.000001));
-  let a = (vec3f(box.origin) * brickSize - ray.origin) / safeRay;
-  let b = (vec3f(box.origin + box.size) * brickSize - ray.origin) / safeRay;
-  let lo = min(a, b);
-  let hi = max(a, b);
+  let moving = abs(ray.direction) > vec3f(.000001);
+  let invDir = select(vec3f(0.0), 1.0 / select(vec3f(1.0), ray.direction, moving), moving);
+  let loBound = vec3f(box.origin) * brickSize;
+  let hiBound = vec3f(box.origin + box.size) * brickSize;
+  if any((!moving) & ((ray.origin < loBound) | (ray.origin > hiBound))) {
+    return vec2f(1e30, 0.0);
+  }
+  let a = (loBound - ray.origin) * invDir;
+  let b = (hiBound - ray.origin) * invDir;
+  let lo = select(vec3f(-1e30), min(a, b), moving);
+  let hi = select(vec3f(1e30), max(a, b), moving);
   return vec2f(max(0.0, max(lo.x, max(lo.y, lo.z))), min3(hi));
 }
 
@@ -95,9 +101,10 @@ fn fireProSceneDistance(
   return min(exit, dot(hit.xyz / hit.w - ray.origin, ray.direction));
 }
 
-// Per-pixel noise in [0, 1) that offsets each sample inside its interval.
+// High-frequency uncorrelated per-pixel hash in [0, 1) that breaks up slice banding
+// without introducing diagonal Interleaved Gradient Noise patterns (no TAA pass).
 fn fireProJitter(pixel: vec2u, time: f32) -> f32 {
-  var seed = vec3u(pixel, u32(time * 60.0)) * 1664525u + 1013904223u;
+  var seed = vec3u(pixel, u32(max(0.0, time) * 60.0)) * 1664525u + 1013904223u;
   seed.x += seed.y * seed.z;
   seed.y += seed.z * seed.x;
   seed.z += seed.x * seed.y;
@@ -130,28 +137,42 @@ fn fireProShade(
   let material = volumeMaterial(f, smoke.xyz, position, materialParams);
   let field = material.field;
   let albedo = material.albedo;
-  let glow = fireProEmission(field,
-    vec4f(albedo, sootGlow),
-    fire,
-    optical,
-    smoke.w,
-    lut,
-    linearSampler);
+  var glow = vec3f(0);
+  if field.z > 0.001 || sootGlow > 0.0 {
+    glow = fireProEmission(field,
+      vec4f(albedo, sootGlow),
+      fire,
+      optical,
+      smoke.w,
+      lut,
+      linearSampler);
+  }
   let density = max(0.0, field.x) * optical.x;
   var scattering = vec3f(0);
   if density > 0.0 {
     let incident = fireProLight(lighting, linearSampler, pages, box, lightShift, cell / lightRatio);
-    scattering = albedo * (ambientLight.xyz + direct * incident.w + incident.rgb * .65) * density;
+    // 3-octave Wrenninge multiple-scattering approximation on the single shadow fetch:
+    // sharp backlit silver-lining (t0) plus warm deep pillow in-scattering (t1, t2).
+    let t0 = incident.w;
+    let t1 = select(0.0, pow(t0, 0.38), t0 > 1e-5);
+    let t2 = select(0.0, pow(t0, 0.14), t0 > 1e-5);
+    let msTrans = t0 + 0.22 * (t1 - t0) + 0.08 * (t2 - t0);
+    scattering = albedo * (ambientLight.xyz + direct * msTrans + incident.rgb * 0.68) * density;
   }
   return vec4f(scattering + glow, fireProExtinction(field, optical, smoke.w));
 }
 
 // The sun term's sample-independent factors, applied once per ray.
+// Forward-dominant dual-lobe Henyey-Greenstein phase for sculpted silver-lining
+// and strong lit-vs-shadow contrast in smoke plumes.
 fn fireProDirect(direction: vec3f, optical: vec4f, light: vec4f, sceneLight: vec4f) -> vec3f {
-  let g = optical.w;
+  let g = clamp(optical.w, -0.85, 0.85);
   let mu = dot(direction, normalize(light.xyz));
-  let phase = (1 - g * g) / pow(max(.05, 1 + g * g - 2 * g * mu), 1.5);
-  return sceneLight.xyz * light.w * (.35 + phase * .3);
+  let forward = (1.0 - g * g) / (4.0 * 3.14159265 * pow(max(0.05, 1.0 + g * g - 2.0 * g * mu), 1.5));
+  let gBack = -0.3 * g;
+  let back = (1.0 - gBack * gBack) / (4.0 * 3.14159265 * pow(max(0.05, 1.0 + gBack * gBack - 2.0 * gBack * mu), 1.5));
+  let phase = mix(back, forward, 0.85) * 5.2;
+  return sceneLight.xyz * light.w * (0.16 + phase * 0.84);
 }
 
 // Radiance and transmittance accumulated from the ray start up to `t`.
@@ -215,26 +236,37 @@ fn fireProMarch(
   materialParams: vec4f
 ) {
   let rd = ray.direction;
-  let safeRay = select(vec3f(.000001), rd, abs(rd) > vec3f(.000001));
+  let moving = abs(rd) > vec3f(.000001);
+  let invRay = select(vec3f(1e30), 1.0 / select(vec3f(1.0), rd, moving), moving);
   let exitSide = select(vec3f(0), vec3f(1), rd > vec3f(0));
   let voxel = grid.x;
   let shift = u32(grid.y);
-  let lightShift = fireProPoolShift(textureDimensions(fields).x, textureDimensions(lighting).x, shift);
+  let fieldDimX = textureDimensions(fields).x;
+  let lightShift = fireProPoolShift(fieldDimX, textureDimensions(lighting).x, shift);
   let lightRatio = f32(1u << (shift - lightShift));
+  let smokeShift = fireProPoolShift(fieldDimX, textureDimensions(smokeField).x, shift);
+  let smokeRatio = f32(1u << (shift - smokeShift));
+  let hasCoarseSmoke = smokeShift < shift;
   let brickSize = voxel * exp2(grid.y);
   let direct = fireProDirect(rd, optical, light, sceneLight);
   var t = (*state).t;
-  var transmittance = (*state).transmittance;
+  var transmittance = vec3f((*state).transmittance);
   var radiance = (*state).radiance;
   var cursor = FireProCursor(FireProBox(vec3i(0), 0, vec3i(0)), t);
+  var cachedBrick = vec3i(0x7fffffff);
+  var cachedBlock = vec3i(0x7fffffff);
+  var cachedPage = -1;
+  var cachedFlags = vec2f(0.0);
   loop {
-    if t >= end || transmittance < .008 {
+    if t >= end || max(transmittance.x, max(transmittance.y, transmittance.z)) < .008 {
       break;
     }
     if t >= cursor.exit {
       if !fireProEnter(&cursor, &t, ray, boxes, grid) {
         break;
       }
+      cachedBrick = vec3i(0x7fffffff);
+      cachedBlock = vec3i(0x7fffffff);
       continue;
     }
     let ds = min(stepSize, min(end, cursor.exit) - t);
@@ -247,43 +279,62 @@ fn fireProMarch(
     // A brick without a slot holds nothing. In one with a slot, the sample's 8-cell
     // block says whether it can find anything, and flame.
     let c = vec3i(floor(cell));
-    let page = fireProPage(pages, cursor.box, c >> vec3u(shift));
-    var size = brickSize;
-    var flags = vec2f(0);
-    if page >= 0 {
-      flags = fireProOccupancy(occupancy, page, shift, c);
-      size = voxel * 8.0;
+    let brick = c >> vec3u(shift);
+    if any(brick != cachedBrick) {
+      cachedBrick = brick;
+      cachedBlock = vec3i(0x7fffffff);
+      cachedPage = fireProPage(pages, cursor.box, brick);
+      cachedFlags = vec2f(0.0);
     }
-    if flags.y == 0.0 {
-      // Skip whole steps past the empty block, keeping the lattice.
+    var size = brickSize;
+    if cachedPage >= 0 {
+      size = voxel * 8.0;
+      let block = c >> vec3u(3u);
+      if any(block != cachedBlock) {
+        cachedBlock = block;
+        cachedFlags = fireProOccupancy(occupancy, cachedPage, shift, c);
+      }
+    }
+    if cachedFlags.y == 0.0 {
+      // Skip whole steps past the empty block to preserve the per-pixel jitter lattice.
       let edge = (floor(p / size) + exitSide) * size;
-      let distance = min3((edge - p) / safeRay);
-      t = min(t + max(1.0, floor(distance / stepSize) + 1.0) * stepSize, cursor.exit);
+      let dist = max(0.0, min3(select(vec3f(1e30), (edge - p) * invRay, moving)));
+      let skipSteps = max(1.0, floor(dist / stepSize) + 1.0);
+      t = min(t + skipSteps * stepSize, cursor.exit);
       continue;
     }
     // Smoke was smoothed once on its own lattice. Flame keeps the authored filter.
-    let f = fireProRenderField(
-      fields, smokeField, linearSampler, pages, cursor.box, shift, cell,
-      select(0.0, reconstructionFilter, flags.x > 0.0),
+    var f = fireProReconstruct(
+      fields, linearSampler, pages, cursor.box, shift, cell,
+      select(0.0, reconstructionFilter, cachedFlags.x > 0.0),
     );
+    if hasCoarseSmoke {
+      f.x = fireProField(smokeField, linearSampler, pages, cursor.box, smokeShift, cell / smokeRatio).x;
+    }
     if f.x + fireProGlow(f.z) > .002 {
       let sample = fireProShade(
         f, cell, direct, lighting, linearSampler, pages, cursor.box, lightShift, lightRatio, lut, optical, smoke,
         fire, sootGlow, ambientLight, p, materialParams,
       );
-      let tau = sample.w * ds;
-      var integral = ds * (1 - .5 * tau + tau * tau / 6);
-      if tau >= .001 {
-        integral = (1 - exp(-tau)) / sample.w;
-      }
+      // Wavelength-dispersive soot extinction: blue absorbs slightly faster than red,
+      // naturally tinting bright cores deep amber-gold through thin foreground smoke.
+      let smokeFrac = clamp(max(0.0, f.x) * optical.x / max(sample.w, 1e-5), 0.0, 1.0);
+      let extVec = sample.w * mix(vec3f(1.0), vec3f(0.86, 1.0, 1.18), smokeFrac);
+      let tauVec = extVec * ds;
+      let atten = exp(-tauVec);
+      let integral = select(
+        ds * (1.0 - .5 * tauVec + tauVec * tauVec / 6.0),
+        (1.0 - atten) / max(extVec, vec3f(1e-5)),
+        tauVec >= vec3f(.001),
+      );
       radiance += transmittance * sample.rgb * integral;
-      transmittance *= 1 - min(1.0, sample.w * integral);
+      transmittance *= atten;
     }
     // A step cut short by `end` stops exactly there, so a later call resumes
     // without a gap.
     t += ds;
   }
-  *state = FireProMarch(t, transmittance, radiance);
+  *state = FireProMarch(t, dot(transmittance, vec3f(0.2126, 0.7152, 0.0722)), radiance);
 }
 
 // Debug views' colors, as linear radiance: a heat map of 0 to 1 (Google's Turbo, fitted by

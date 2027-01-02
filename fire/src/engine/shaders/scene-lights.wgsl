@@ -22,9 +22,17 @@ fn anchorDistance(p: vec3f, anchor: vec3f) -> f32 {
 }
 
 fn addFloat(index: u32, value: f32) {
+  if !(value != 0.0 && abs(value) < 1e30) {
+    return;
+  }
   var old = atomicLoad(&sums[index]);
-  loop {
-    let sum = bitcast<u32>(bitcast<f32>(old) + value);
+  for (var iter = 0u; iter < 64u; iter++) {
+    let current = bitcast<f32>(old);
+    let next = select(value, current + value, abs(current) < 1e30);
+    if !(abs(next) < 1e30) {
+      break;
+    }
+    let sum = bitcast<u32>(next);
     let exchange = atomicCompareExchangeWeak(&sums[index], old, sum);
     if exchange.exchanged {
       break;

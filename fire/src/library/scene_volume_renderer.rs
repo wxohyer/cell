@@ -87,6 +87,13 @@ struct SliceUniform {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct SliceDispatchUniform {
+    slice: SliceUniform,
+    rect: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct FrameUniform {
     slice: SliceUniform,
     viewport: [f32; 4],
@@ -121,6 +128,7 @@ pub struct SceneVolumeRenderer {
     frame_uniform: wgpu::Buffer,
     slice_uniform: wgpu::Buffer,
     slices: Option<wgpu::Texture>,
+    prev_slice_rect: Option<[u32; 4]>,
     groups: Vec<VolumeGroups>,
     lighting: VolumeLighting,
     lights: SceneLights,
@@ -305,8 +313,9 @@ impl SceneVolumeRenderer {
             slice_pipeline,
             smoke_params: None,
             frame_uniform: uniform(size_of::<FrameUniform>() as u64, "体积帧参数"),
-            slice_uniform: uniform(size_of::<SliceUniform>() as u64, "体积切片参数"),
+            slice_uniform: uniform(size_of::<SliceDispatchUniform>() as u64, "体积切片参数"),
             slices: None,
+            prev_slice_rect: None,
             groups: Vec::with_capacity(2),
             lighting: VolumeLighting::new(device, queue)?,
             lights: SceneLights::new(device)?,
@@ -589,6 +598,7 @@ impl SceneVolumeRenderer {
         if source.boxes.is_empty() {
             // No march will consume the pending light slots on this frame.
             self.lighting.invalidate();
+            self.prev_slice_rect = None;
             return Ok(());
         }
         if let Some(timing) = &mut self.timing {
@@ -597,8 +607,10 @@ impl SceneVolumeRenderer {
         let viewport = view.size;
         let limit = self.device.limits().max_texture_dimension_3d;
         ensure!(viewport.iter().all(|&value| value > 0), "体积视口不能为空");
-        // 大视口可能超过三维切片上限，此时直接在最终像素上积分。
-        let divisor = 5 - self.scene_orders;
+        // 720p 及以下视口保持 1/2 切片，>=1080p 超大视口用 1/3 切片（保留 8 层深度与 Hermite 平滑火焰），
+        // 搭配紧包围盒裁剪派发兼顾全高清吞吐与细节清晰度。
+        let large_viewport = viewport[0].max(viewport[1]) >= 1920;
+        let divisor = (5 - self.scene_orders).max(if large_viewport { 3 } else { 2 });
         let half = (options.rendering.half_resolution || self.scene_orders < 3)
             && self.debug == DebugField::Beauty
             && viewport.iter().all(|edge| edge.div_ceil(divisor) <= limit);
@@ -619,6 +631,7 @@ impl SceneVolumeRenderer {
             ] != [width, height, depth]
         }) {
             self.groups.clear();
+            self.prev_slice_rect = None;
             self.slices = Some(self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("体积深度切片"),
                 size: wgpu::Extent3d {
@@ -702,14 +715,35 @@ impl SceneVolumeRenderer {
             self.groups.last().expect("体积资源绑定已创建")
         };
         if let Some(group) = &groups.slices {
-            queue.write_buffer(&self.slice_uniform, 0, bytemuck::bytes_of(&slice));
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("体积射线切片"),
-                timestamp_writes: self.timing.as_ref().and_then(|timer| timer.compute(1)),
-            });
-            pass.set_pipeline(&self.slice_pipeline);
-            pass.set_bind_group(0, group, &[]);
-            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+            let brick_size = grid.voxel_size * source.brick_cells as f32;
+            let curr_rect = project_boxes_slice_rect(
+                view.inverse_view_projection,
+                source.boxes,
+                brick_size,
+                width,
+                height,
+            );
+            let dispatch_rect = match self.prev_slice_rect {
+                Some(prev) => union_slice_rect(prev, curr_rect, width, height),
+                None => [0, 0, width, height],
+            };
+            self.prev_slice_rect = Some(curr_rect);
+            let dispatch_w = dispatch_rect[2].saturating_sub(dispatch_rect[0]);
+            let dispatch_h = dispatch_rect[3].saturating_sub(dispatch_rect[1]);
+            if dispatch_w > 0 && dispatch_h > 0 {
+                let slice_dispatch = SliceDispatchUniform {
+                    slice,
+                    rect: dispatch_rect,
+                };
+                queue.write_buffer(&self.slice_uniform, 0, bytemuck::bytes_of(&slice_dispatch));
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("体积射线切片"),
+                    timestamp_writes: self.timing.as_ref().and_then(|timer| timer.compute(1)),
+                });
+                pass.set_pipeline(&self.slice_pipeline);
+                pass.set_bind_group(0, group, &[]);
+                pass.dispatch_workgroups(dispatch_w.div_ceil(8), dispatch_h.div_ceil(8), 1);
+            }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("合成烟火体积"),
@@ -829,4 +863,135 @@ impl SceneVolumeRenderer {
             options.lighting.intensity,
         )
     }
+}
+
+fn union_slice_rect(a: [u32; 4], b: [u32; 4], width: u32, height: u32) -> [u32; 4] {
+    if a[0] >= a[2] || a[1] >= a[3] {
+        return b;
+    }
+    if b[0] >= b[2] || b[1] >= b[3] {
+        return a;
+    }
+    [
+        a[0].min(b[0]).min(width),
+        a[1].min(b[1]).min(height),
+        a[2].max(b[2]).min(width),
+        a[3].max(b[3]).min(height),
+    ]
+}
+
+fn project_boxes_slice_rect(
+    inv_vp: [[f32; 4]; 4],
+    boxes: &[crate::engine::volume_lighting::BrickBox],
+    brick_size: f32,
+    width: u32,
+    height: u32,
+) -> [u32; 4] {
+    let full = [0, 0, width, height];
+    let Some(vp) = invert_mat4(inv_vp) else {
+        return full;
+    };
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for b in boxes {
+        let lo = [
+            b.min[0] as f32 * brick_size,
+            b.min[1] as f32 * brick_size,
+            b.min[2] as f32 * brick_size,
+        ];
+        let hi = [
+            (b.max[0] + 1) as f32 * brick_size,
+            (b.max[1] + 1) as f32 * brick_size,
+            (b.max[2] + 1) as f32 * brick_size,
+        ];
+        for corner in 0..8 {
+            let x = if (corner & 1) == 0 { lo[0] } else { hi[0] };
+            let y = if (corner & 2) == 0 { lo[1] } else { hi[1] };
+            let z = if (corner & 4) == 0 { lo[2] } else { hi[2] };
+            let cx = vp[0][0] * x + vp[1][0] * y + vp[2][0] * z + vp[3][0];
+            let cy = vp[0][1] * x + vp[1][1] * y + vp[2][1] * z + vp[3][1];
+            let cw = vp[0][3] * x + vp[1][3] * y + vp[2][3] * z + vp[3][3];
+            if !cw.is_finite() || cw <= 1e-4 {
+                return full;
+            }
+            let u = 0.5 * (cx / cw) + 0.5;
+            let v = 0.5 - 0.5 * (cy / cw);
+            if !u.is_finite() || !v.is_finite() {
+                return full;
+            }
+            min_x = min_x.min(u * width as f32);
+            max_x = max_x.max(u * width as f32);
+            min_y = min_y.min(v * height as f32);
+            max_y = max_y.max(v * height as f32);
+        }
+    }
+    if min_x > max_x || min_y > max_y {
+        return [0, 0, 0, 0];
+    }
+    let pad = 3.0;
+    let x0 = (min_x - pad).floor().max(0.0) as u32;
+    let y0 = (min_y - pad).floor().max(0.0) as u32;
+    let x1 = (max_x + pad).ceil().max(0.0).min(width as f32) as u32;
+    let y1 = (max_y + pad).ceil().max(0.0).min(height as f32) as u32;
+    if x0 >= x1 || y0 >= y1 {
+        [0, 0, 0, 0]
+    } else {
+        [x0, y0, x1, y1]
+    }
+}
+
+fn invert_mat4(m: [[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
+    let a = [
+        m[0][0] as f64, m[0][1] as f64, m[0][2] as f64, m[0][3] as f64,
+        m[1][0] as f64, m[1][1] as f64, m[1][2] as f64, m[1][3] as f64,
+        m[2][0] as f64, m[2][1] as f64, m[2][2] as f64, m[2][3] as f64,
+        m[3][0] as f64, m[3][1] as f64, m[3][2] as f64, m[3][3] as f64,
+    ];
+    let mut inv = [0.0_f64; 16];
+    inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15]
+        + a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
+    inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15]
+        - a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
+    inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15]
+        + a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
+    inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14]
+        - a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+    inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15]
+        - a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
+    inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15]
+        + a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
+    inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15]
+        - a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
+    inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14]
+        + a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
+    inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15]
+        + a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
+    inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15]
+        - a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
+    inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15]
+        + a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
+    inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14]
+        - a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
+    inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11]
+        - a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
+    inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11]
+        + a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
+    inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11]
+        - a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
+    inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10]
+        + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
+    let det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+    if !det.is_finite() || det.abs() < 1e-18 {
+        return None;
+    }
+    let scale = 1.0 / det;
+    let mut out = [[0.0_f32; 4]; 4];
+    for c in 0..4 {
+        for r in 0..4 {
+            out[c][r] = (inv[c * 4 + r] * scale) as f32;
+        }
+    }
+    Some(out)
 }

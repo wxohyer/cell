@@ -255,10 +255,41 @@ fn jointReduced(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
 fn jointComposite(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
     let uv = pixel.xy / frame.viewport.xy;
     let depth = textureLoad(opaqueDepth, vec2i(pixel.xy), 0);
-    if frame.info.y > 1u && depth >= 1.0 {
-        return textureSampleLevel(reduced, linearSampler, uv, 0);
+    if frame.info.y > 1u {
+        if depth >= 1.0 {
+            return textureSampleLevel(reduced, linearSampler, uv, 0);
+        }
+        // Reuse the reduced-resolution integral whenever opaque geometry lies behind
+        // every participating volume box (or misses all boxes completely).
+        let scene = fireProRay(frame.clipToScene, uv);
+        let end = fireProSceneDistance(frame.clipToScene, uv, scene, 1e30, depth);
+        if end <= 0.0 {
+            return vec4f(0);
+        }
+        let count = frame.info.x;
+        var maxExit = 0.0;
+        for (var i = 0u; i < count; i++) {
+            let d = frame.domains[i];
+            let v = (d.toLocal * vec4f(scene.direction, 0)).xyz;
+            let ratio = length(v);
+            let local = FireProRay((d.toLocal * vec4f(scene.origin, 1)).xyz, v / ratio);
+            let ray = DomainRay(local, ratio, 0.0, 0.0, vec3f(0));
+            let side = d.grid.x * exp2(d.grid.y);
+            for (var j = d.indices.x; j < d.indices.x + d.indices.y; j++) {
+                let hit = jointHit(ray, boxes[j], side);
+                if hit.y > hit.x {
+                    maxExit = max(maxExit, hit.y);
+                }
+            }
+        }
+        if maxExit <= 0.0 {
+            return vec4f(0);
+        }
+        if end >= maxExit {
+            return textureSampleLevel(reduced, linearSampler, uv, 0);
+        }
     }
-    // At any opaque pixel re-integrate up to its exact full-resolution
-    // depth. Never interpolate across a foreground depth discontinuity.
+    // Only pixels where opaque geometry genuinely intersects a volume box re-integrate
+    // at full resolution up to their exact scene depth.
     return jointIntegrate(uv, vec2u(pixel.xy), depth);
 }

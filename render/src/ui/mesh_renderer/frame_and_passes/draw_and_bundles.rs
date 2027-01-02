@@ -24,6 +24,7 @@ impl UiMeshRenderer {
             let debug = WireframeResources::new(
                 &self.scope,
                 self.target_format,
+                &self.uniform_layout,
                 self.wireframe_supported,
                 self.logical_size,
                 self.translation,
@@ -40,6 +41,8 @@ impl UiMeshRenderer {
             let debug = OverlayResources::new(
                 &self.scope,
                 self.target_format,
+                &self.uniform_layout,
+                &self.vertex_tables_layout,
                 self.logical_size,
                 self.translation,
             )?;
@@ -471,6 +474,7 @@ impl UiMeshRenderer {
             &self.debug_wireframe,
         ) {
             pass.set_pipeline(&debug.pipeline);
+            pass.set_bind_group(1, &self.uniform_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             let mut current_kind: Option<UiPrimitiveKind> = None;
@@ -502,6 +506,8 @@ impl UiMeshRenderer {
         {
             pass.set_pipeline(&debug.pipeline);
             pass.set_bind_group(0, &debug.bind_group, &[]);
+            pass.set_bind_group(1, &self.uniform_bind_group, &[]);
+            pass.set_bind_group(2, &self.vertex_tables_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             pass.draw_indexed(0..self.num_indices, 0, 0..1);

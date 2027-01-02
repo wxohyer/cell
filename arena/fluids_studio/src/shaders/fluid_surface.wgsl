@@ -49,12 +49,16 @@ struct ShadowUniform {
 
 fn load_depth(uv: vec2<f32>) -> f32 {
     let dims = vec2<i32>(textureDimensions(scene_depth_tex));
-    let p = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
+    let p = clamp(vec2<i32>(floor(uv * vec2<f32>(dims))), vec2<i32>(0), dims - vec2<i32>(1));
     return textureLoad(scene_depth_tex, p, 0);
 }
 
 fn world_from_depth(uv: vec2<f32>, z: f32) -> vec3<f32> {
-    let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, z, 1.0);
+    let dims = vec2<i32>(textureDimensions(scene_depth_tex));
+    let dims_f = max(vec2<f32>(dims), vec2<f32>(1.0));
+    let p = clamp(vec2<i32>(floor(uv * dims_f)), vec2<i32>(0), dims - vec2<i32>(1));
+    let c_uv = (vec2<f32>(p) + vec2<f32>(0.5)) / dims_f;
+    let ndc = vec4<f32>(c_uv.x * 2.0 - 1.0, 1.0 - c_uv.y * 2.0, z, 1.0);
     let world = cam.inv_view_proj * ndc;
     return world.xyz / max(abs(world.w), 1e-6);
 }

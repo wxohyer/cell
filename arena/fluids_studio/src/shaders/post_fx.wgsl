@@ -30,15 +30,9 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     return out;
 }
 
-// --- Pass 1: 半分辨率 SSAO 计算 ---
+// --- Pass 1: 半分辨率 SSAO 计算（严格整数深度像素坐标 + 中心对齐 UV，彻底消除横纹/竖纹） ---
 @group(0) @binding(0) var<uniform> cam_ao: Camera;
 @group(0) @binding(1) var depth_ao: texture_depth_2d;
-
-fn load_depth_norm(depth_tex: texture_depth_2d, uv: vec2<f32>) -> f32 {
-    let dims = vec2<i32>(textureDimensions(depth_tex));
-    let p = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
-    return textureLoad(depth_tex, p, 0);
-}
 
 fn view_pos(cam: Camera, uv: vec2<f32>, z: f32) -> vec3<f32> {
     let ndc = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, z, 1.0);
@@ -47,18 +41,32 @@ fn view_pos(cam: Camera, uv: vec2<f32>, z: f32) -> vec3<f32> {
     return (cam.view * vec4<f32>(wp, 1.0)).xyz;
 }
 
+fn view_pos_px(cam: Camera, depth_tex: texture_depth_2d, p: vec2<i32>, dims: vec2<i32>, dims_f: vec2<f32>) -> vec4<f32> {
+    let cp = clamp(p, vec2<i32>(0), dims - vec2<i32>(1));
+    let z = textureLoad(depth_tex, cp, 0);
+    let uv = (vec2<f32>(cp) + vec2<f32>(0.5)) / dims_f;
+    return vec4<f32>(view_pos(cam, uv, z), z);
+}
+
 @fragment
 fn fs_ssao(in: VsOut) -> @location(0) f32 {
-    let dims_f = vec2<f32>(textureDimensions(depth_ao));
-    let texel = 1.0 / max(dims_f, vec2<f32>(1.0));
-    let z0 = load_depth_norm(depth_ao, in.uv);
-    if (z0 >= 0.9999) {
+    let dims = vec2<i32>(textureDimensions(depth_ao));
+    let dims_f = max(vec2<f32>(dims), vec2<f32>(1.0));
+    let p0_i = clamp(vec2<i32>(floor(in.uv * dims_f)), vec2<i32>(0), dims - vec2<i32>(1));
+    let s0 = view_pos_px(cam_ao, depth_ao, p0_i, dims, dims_f);
+    if (s0.w >= 0.9999) {
         return 1.0;
     }
-    let p0 = view_pos(cam_ao, in.uv, z0);
-    let px = view_pos(cam_ao, in.uv + vec2<f32>(texel.x, 0.0), load_depth_norm(depth_ao, in.uv + vec2<f32>(texel.x, 0.0)));
-    let py = view_pos(cam_ao, in.uv + vec2<f32>(0.0, texel.y), load_depth_norm(depth_ao, in.uv + vec2<f32>(0.0, texel.y)));
-    let n_raw = cross(px - p0, py - p0);
+    let p0 = s0.xyz;
+
+    // 严格 ±1 整数像素步长并取深度更连续的一侧，既彻底消除横/竖条纹又防止物体边缘黑晕
+    let px_r = view_pos_px(cam_ao, depth_ao, p0_i + vec2<i32>(1, 0), dims, dims_f);
+    let px_l = view_pos_px(cam_ao, depth_ao, p0_i - vec2<i32>(1, 0), dims, dims_f);
+    let py_d = view_pos_px(cam_ao, depth_ao, p0_i + vec2<i32>(0, 1), dims, dims_f);
+    let py_u = view_pos_px(cam_ao, depth_ao, p0_i - vec2<i32>(0, 1), dims, dims_f);
+    let dx = select(p0 - px_l.xyz, px_r.xyz - p0, abs(px_r.z - p0.z) <= abs(px_l.z - p0.z));
+    let dy = select(p0 - py_u.xyz, py_d.xyz - p0, abs(py_d.z - p0.z) <= abs(py_u.z - p0.z));
+    let n_raw = cross(dx, dy);
     let n_len = length(n_raw);
     if (n_len < 1e-7) {
         return 1.0;
@@ -71,7 +79,7 @@ fn fs_ssao(in: VsOut) -> @location(0) f32 {
         vec2<f32>(-1.0, 0.0), vec2<f32>(-0.866, -0.5), vec2<f32>(-0.5, -0.866),
         vec2<f32>(0.0, -1.0), vec2<f32>(0.5, -0.866), vec2<f32>(0.866, -0.5),
     );
-    let px_pos = in.uv * dims_f;
+    let px_pos = vec2<f32>(p0_i);
     let jitter = fract(sin(dot(px_pos, vec2<f32>(12.9898, 78.233))) * 43758.5453) * 6.28318;
     let c = cos(jitter);
     let s = sin(jitter);
@@ -83,19 +91,21 @@ fn fs_ssao(in: VsOut) -> @location(0) f32 {
         let d = dirs[i];
         let rd = vec2<f32>(d.x * c - d.y * s, d.x * s + d.y * c);
         let frac = select(0.55, 1.0, (i & 1) == 0);
-        let suv = clamp(in.uv + rd * texel * (radius_px * frac), vec2<f32>(0.001), vec2<f32>(0.999));
-        let sz = load_depth_norm(depth_ao, suv);
-        if (sz >= 0.9999) {
+        let off_i = vec2<i32>(round(rd * (radius_px * frac)));
+        if (off_i.x == 0 && off_i.y == 0) {
             continue;
         }
-        let sp = view_pos(cam_ao, suv, sz);
-        let diff = sp - p0;
+        let ss = view_pos_px(cam_ao, depth_ao, p0_i + off_i, dims, dims_f);
+        if (ss.w >= 0.9999) {
+            continue;
+        }
+        let diff = ss.xyz - p0;
         let dist = length(diff);
         if (dist < 1e-4 || dist > radius_world * 1.45) {
             continue;
         }
         let range_w = smoothstep(radius_world * 1.45, 0.0, dist);
-        occ += max(dot(n, diff / dist) - 0.10, 0.0) * range_w;
+        occ += max(dot(n, diff / dist) - 0.12, 0.0) * range_w;
     }
     return clamp(1.0 - (occ / 12.0) * 1.85, 0.42, 1.0);
 }
@@ -108,12 +118,15 @@ fn fs_ssao(in: VsOut) -> @location(0) f32 {
 @fragment
 fn fs_ao_denoise(in: VsOut) -> @location(0) f32 {
     let ao_dims = vec2<i32>(textureDimensions(ao_raw_tex));
-    let center_px = clamp(vec2<i32>(in.uv * vec2<f32>(ao_dims)), vec2<i32>(0), ao_dims - vec2<i32>(1));
-    let z_c = load_depth_norm(depth_dn, in.uv);
-    if (z_c >= 0.9999) {
+    let depth_dims = vec2<i32>(textureDimensions(depth_dn));
+    let depth_dims_f = max(vec2<f32>(depth_dims), vec2<f32>(1.0));
+    let center_px = clamp(vec2<i32>(floor(in.uv * vec2<f32>(ao_dims))), vec2<i32>(0), ao_dims - vec2<i32>(1));
+    let center_dpx = clamp(vec2<i32>(floor(in.uv * depth_dims_f)), vec2<i32>(0), depth_dims - vec2<i32>(1));
+    let sc = view_pos_px(cam_dn, depth_dn, center_dpx, depth_dims, depth_dims_f);
+    if (sc.w >= 0.9999) {
         return 1.0;
     }
-    let p_c = view_pos(cam_dn, in.uv, z_c).z;
+    let p_c = sc.z;
     let inv_ao_dims = 1.0 / max(vec2<f32>(ao_dims), vec2<f32>(1.0));
     var sum = 0.0;
     var w_sum = 0.0;
@@ -121,8 +134,8 @@ fn fs_ao_denoise(in: VsOut) -> @location(0) f32 {
         for (var dx = -2; dx <= 2; dx++) {
             let sp = clamp(center_px + vec2<i32>(dx, dy), vec2<i32>(0), ao_dims - vec2<i32>(1));
             let suv = (vec2<f32>(sp) + vec2<f32>(0.5)) * inv_ao_dims;
-            let sz = load_depth_norm(depth_dn, suv);
-            let pz = view_pos(cam_dn, suv, sz).z;
+            let sdpx = clamp(vec2<i32>(floor(suv * depth_dims_f)), vec2<i32>(0), depth_dims - vec2<i32>(1));
+            let pz = view_pos_px(cam_dn, depth_dn, sdpx, depth_dims, depth_dims_f).z;
             let d_diff = abs(pz - p_c);
             let w_depth = exp(-(d_diff * d_diff) / (0.045 * 0.045));
             let w_spat = exp(-f32(dx * dx + dy * dy) / 5.5);

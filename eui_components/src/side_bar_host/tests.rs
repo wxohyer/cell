@@ -608,9 +608,12 @@ fn collapsed_host_leaves_no_hit_testable_geometry() {
 #[test]
 fn hidden_host_settles_layout_during_host_updates_and_reflows_retained_content_on_show() {
     use crate::{Workbench, WorkbenchRegion};
+    use eui::WidgetDecorationsExt;
 
-    let content =
-        eui::FrameContainer::new(eui::Frame::none(), Box::new(Label::new("retained content")));
+    let mut content_panel = eui::DockPanel::new();
+    content_panel.set_padding(eui::Insets::default()).unwrap();
+    content_panel.set_center(Label::new("retained content"));
+    let content = content_panel.surface(eui::SurfaceStyle::default());
     let content_id = content.id();
     let mut primary = SideBarHost::new();
     primary.add_page("explorer", "EXPLORER", Box::new(content));

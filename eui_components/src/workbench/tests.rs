@@ -1869,32 +1869,65 @@ fn side_bar_drag_ghost_is_painted_after_splitter_chrome() {
     let mesh = renderer.into_mesh();
     let splitter_bounds =
         Rect::from_min_max(splitter.min - Vec2::splat(1.5), splitter.max + Vec2::splat(1.5));
-    let splitter_last = mesh
+    let splitter_vertex_last = mesh
         .vertices
         .iter()
         .enumerate()
         .filter(|(_, vertex)| {
             vertex.color == splitter_color && rect_contains(splitter_bounds, vertex.pos)
         })
-        .map(|(index, _)| index)
+        .map(|(index, _)| index as u32)
         .max()
         .unwrap();
-    let ghost_bounds = Rect::from_min_max(ghost.min - Vec2::splat(1.0), ghost.max + Vec2::splat(1.0));
-    let ghost_bg = Color32::from_rgba_unmultiplied(
-        workbench.style.side_bar_background.r(),
-        workbench.style.side_bar_background.g(),
-        workbench.style.side_bar_background.b(),
-        235,
-    );
-    let ghost_first = mesh
-        .vertices
+    let splitter_index_pos = mesh
+        .indices
         .iter()
-        .enumerate()
-        .skip(splitter_last + 1)
-        .find(|(_, vertex)| vertex.color == ghost_bg && rect_contains(ghost_bounds, vertex.pos))
-        .map(|(index, _)| index)
+        .rposition(|&idx| idx == splitter_vertex_last)
+        .unwrap() as u32;
+    let splitter_range_pos = mesh
+        .draw_ranges
+        .iter()
+        .position(|range| {
+            range.kind == cell_graphics::UiDrawKind::Geometry
+                && splitter_index_pos >= range.start
+                && splitter_index_pos < range.start + range.count
+        })
         .unwrap();
-    assert!(ghost_first > splitter_last);
+    let ghost_center = (ghost.min + ghost.max) * 0.5;
+    let ghost_half = ghost.size() * 0.5;
+    let expected_ghost_fill = [
+        f32::from(workbench.style.side_bar_background.r()) / 255.0,
+        f32::from(workbench.style.side_bar_background.g()) / 255.0,
+        f32::from(workbench.style.side_bar_background.b()) / 255.0,
+        235.0 / 255.0,
+    ];
+    let ghost_surface_idx = mesh
+        .surfaces
+        .iter()
+        .position(|entry| {
+            let r = entry.instance.rect;
+            (r[0] - ghost_center.x).abs() < 0.5
+                && (r[1] - ghost_center.y).abs() < 0.5
+                && (r[2] - ghost_half.x).abs() < 0.5
+                && (r[3] - ghost_half.y).abs() < 0.5
+                && entry
+                    .instance
+                    .fill_color
+                    .iter()
+                    .zip(expected_ghost_fill)
+                    .all(|(a, b)| (a - b).abs() < 1e-3)
+        })
+        .expect("drag ghost must be emitted as an SDF Surface") as u32;
+    let ghost_range_pos = mesh
+        .draw_ranges
+        .iter()
+        .position(|range| {
+            range.kind == cell_graphics::UiDrawKind::Surface
+                && ghost_surface_idx >= range.start
+                && ghost_surface_idx < range.start + range.count
+        })
+        .unwrap();
+    assert!(ghost_range_pos > splitter_range_pos);
 }
 
 #[test]
@@ -4930,4 +4963,89 @@ fn status_bar_exposes_tooltip_on_hover() {
         },
     );
     assert_eq!(bar.hovered_tooltip(), Some("Select Encoding"));
+}
+
+#[test]
+fn workbench_panels_render_via_surface_with_synced_radii_and_borders() {
+    let mut wb = workbench();
+    wb.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+    let expected_radius = eui::TabStyle::from_theme(&Theme::default())
+        .tab_corner_radii
+        .top_left;
+    assert_eq!(wb.style().region_corner_radius, expected_radius);
+
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    wb.render(&mut renderer);
+    let mesh = renderer.into_mesh();
+
+    // 4 visible panels emit 4 backing fill Surfaces + 4 border-only Surfaces.
+    assert_eq!(mesh.surfaces.len(), 8);
+    let regions = [
+        (
+            wb.region_bounds(WorkbenchRegion::PrimarySideBar),
+            wb.style().side_bar_background,
+        ),
+        (
+            wb.region_bounds(WorkbenchRegion::Editor),
+            wb.style().editor_background,
+        ),
+        (
+            wb.region_bounds(WorkbenchRegion::SecondarySideBar),
+            wb.style().side_bar_background,
+        ),
+        (
+            wb.region_bounds(WorkbenchRegion::Panel),
+            wb.style().panel_background,
+        ),
+    ];
+    let to_rgba = |c: Color32| {
+        [
+            f32::from(c.r()) / 255.0,
+            f32::from(c.g()) / 255.0,
+            f32::from(c.b()) / 255.0,
+            f32::from(c.a()) / 255.0,
+        ]
+    };
+    for (idx, (rect, fill)) in regions.iter().enumerate() {
+        let center = (rect.min + rect.max) * 0.5;
+        let half = rect.size() * 0.5;
+        let backing = &mesh.surfaces[idx].instance;
+        assert_eq!(backing.rect, [center.x, center.y, half.x, half.y]);
+        assert_eq!(backing.corner_radii, [expected_radius; 4]);
+        assert_eq!(backing.fill_color, to_rgba(*fill));
+        assert_eq!(backing.shape_cfg[1], 0.0);
+
+        let border = &mesh.surfaces[idx + 4].instance;
+        assert_eq!(border.rect, [center.x, center.y, half.x, half.y]);
+        assert_eq!(border.corner_radii, [expected_radius; 4]);
+        assert_eq!(border.fill_color, [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(border.shape_cfg[1], wb.style().region_border_width);
+        assert_eq!(border.stroke_color, to_rgba(wb.style().border));
+    }
+
+    // Hiding a panel removes its backing and border Surfaces.
+    wb.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
+    wb.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+    let mut renderer = Renderer::new(&mut font, None);
+    wb.render(&mut renderer);
+    assert_eq!(renderer.into_mesh().surfaces.len(), 6);
+
+    // Zero border width emits only backing fill Surfaces.
+    wb.apply_style_patch(WorkbenchStylePatch {
+        region_border_width: Some(0.0),
+        ..WorkbenchStylePatch::default()
+    });
+    let mut renderer = Renderer::new(&mut font, None);
+    wb.render(&mut renderer);
+    assert_eq!(renderer.into_mesh().surfaces.len(), 3);
+
+    // Switching theme updates panel_surface theme colors and light-theme flag.
+    let light = Theme::light();
+    wb.apply_theme(&light);
+    assert!(wb.style().panel_surface.shadow.is_light_theme);
+    assert_eq!(
+        wb.style().panel_surface.fill_color,
+        to_rgba(light.palette.surface)
+    );
 }

@@ -151,9 +151,70 @@ pub struct WorkbenchStyle {
     pub layout_control_gap: f32,
     pub layout_control_inset: f32,
     pub layout_control_corner_radius: f32,
+    /// Single-pass SDF `SurfaceStyle` backing Workbench content panels.
+    pub panel_surface: eui::SurfaceStyle,
+}
+
+pub(super) fn color32_to_rgba(color: Color32) -> [f32; 4] {
+    [
+        f32::from(color.r()) / 255.0,
+        f32::from(color.g()) / 255.0,
+        f32::from(color.b()) / 255.0,
+        f32::from(color.a()) / 255.0,
+    ]
 }
 
 impl WorkbenchStyle {
+    /// Builds the default docked-panel `SurfaceStyle` from the active `Theme`.
+    pub fn default_panel_surface(theme: &Theme, corner_radius: f32) -> eui::SurfaceStyle {
+        let mut surface = eui::SurfaceStyle::from_theme(theme);
+        surface.radii = eui::SurfaceCornerRadii::all(corner_radius.max(0.0));
+        surface.squircle = 0.0;
+        surface.fill_color = color32_to_rgba(theme.palette.surface);
+        surface.fill_grad_strength = 0.0;
+        surface.glass_frost = 0.0;
+        surface.stroke = eui::SurfaceStroke {
+            width: 1.0,
+            align: eui::StrokeAlign::Inside,
+            color: color32_to_rgba(theme.palette.border),
+            gradient_strength: 0.0,
+        };
+        surface.inner_glow.intensity = 0.0;
+        surface.inner_glow.hairline_strength = 0.0;
+        surface.outer_glow.intensity = 0.0;
+        surface.shadow.offset = [0.0, 0.0];
+        surface.shadow.blur_radius = 1.0;
+        surface.shadow.strength = 0.0;
+        surface.dither_strength = 0.0;
+        surface
+    }
+
+    /// Resolves the backing `SurfaceStyle` (fill pass, no stroke) for a panel region.
+    pub fn panel_surface_style(&self, fill: Color32) -> eui::SurfaceStyle {
+        let mut surface = self.panel_surface;
+        surface.radii = eui::SurfaceCornerRadii::all(self.region_corner_radius.max(0.0));
+        surface.fill_color = color32_to_rgba(fill);
+        surface.stroke.width = 0.0;
+        surface
+    }
+
+    /// Resolves the border-only `SurfaceStyle` drawn above panel children so borders stay crisp.
+    pub fn panel_border_surface_style(&self) -> eui::SurfaceStyle {
+        let mut surface = self.panel_surface;
+        surface.radii = eui::SurfaceCornerRadii::all(self.region_corner_radius.max(0.0));
+        surface.fill_color = [0.0, 0.0, 0.0, 0.0];
+        surface.fill_grad_strength = 0.0;
+        surface.glass_frost = 0.0;
+        surface.inner_glow.intensity = 0.0;
+        surface.inner_glow.hairline_strength = 0.0;
+        surface.outer_glow.intensity = 0.0;
+        surface.shadow.strength = 0.0;
+        surface.stroke.width = self.region_border_width.max(0.0);
+        surface.stroke.align = eui::StrokeAlign::Inside;
+        surface.stroke.color = color32_to_rgba(self.border);
+        surface
+    }
+
     pub(super) fn same_layout(&self, other: &Self) -> bool {
         self.preferred_size == other.preferred_size
             && self.title_bar_height == other.title_bar_height
@@ -181,6 +242,7 @@ impl WorkbenchStyle {
     }
 
     pub fn from_theme(theme: &Theme) -> Self {
+        let region_corner_radius = eui::TabStyle::from_theme(theme).tab_corner_radii.top_left;
         Self {
             preferred_size: Vec2::new(1440.0, 900.0),
             title_bar_height: 35.0,
@@ -203,7 +265,7 @@ impl WorkbenchStyle {
             splitter_collapse_threshold: 72.0,
             splitter_style: WorkbenchSplitterStyle::Line,
             region_border_width: 1.0,
-            region_corner_radius: eui::TabStyle::from_theme(theme).tab_corner_radii.top_left,
+            region_corner_radius,
             background: theme.palette.canvas,
             title_background: theme.palette.surface,
             activity_background: theme.palette.surface,
@@ -228,6 +290,7 @@ impl WorkbenchStyle {
             layout_control_gap: 2.0,
             layout_control_inset: 5.0,
             layout_control_corner_radius: theme.metrics.corner_radius.min(4.0),
+            panel_surface: Self::default_panel_surface(theme, region_corner_radius),
         }
     }
 

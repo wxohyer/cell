@@ -4,15 +4,15 @@ use eui::widgets::widget::text_measure::active_font_measurement_stamp;
 use eui::{
     CursorIcon, EventContext, EventState, IconRequestCollector, OverlayDescriptor,
     OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind,
-    Renderer, StrokeStyle, Theme, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
-    UiKey, Widget, WidgetId, WidgetInvalidation,
+    Renderer, Theme, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiKey,
+    Widget, WidgetId, WidgetInvalidation,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
 use crate::{ActivityBar, SideBarHeaderAction, SideBarHost};
 use super::types::{
     SideBarPageDragCandidate, SideBarPageDragOutcome, SideBarSlot, WorkbenchGeometry,
-    WorkbenchRegion, WorkbenchStyle, rect_contains, rect_xywh, zero_at,
+    WorkbenchRegion, WorkbenchStyle, color32_to_rgba, rect_contains, rect_xywh, zero_at,
 };
 use super::{Workbench, arrange_region};
 
@@ -60,6 +60,71 @@ impl Workbench {
             slots[8] = self.modal.is_some().then_some(Modal);
         }
         slots.into_iter().flatten().nth(index)
+    }
+
+    fn render_panel_surface(&self, renderer: &mut Renderer, rect: Rect, fill: Color32) {
+        if rect.width() > 0.0 && rect.height() > 0.0 {
+            let inst = self
+                .style
+                .panel_surface_style(fill)
+                .build_instance(rect, 1.0, 0.0, Vec2::ZERO, 0.0, 0.0, 0.0, 1.0, false, 0.0);
+            renderer.draw_surface(inst);
+        }
+    }
+
+    fn render_panel_child(&self, renderer: &mut Renderer, rect: Rect, child: &dyn Widget) {
+        let radius = self.style.region_corner_radius.max(0.0);
+        if rect.width() > 0.0 && rect.height() > 0.0 && radius > 0.0 {
+            renderer.render_clipped_rounded(rect, radius, |r| r.render_widget(child));
+        } else {
+            renderer.render_widget(child);
+        }
+    }
+
+    fn render_panel_border_surface(&self, renderer: &mut Renderer, rect: Rect) {
+        if rect.width() > 0.0 && rect.height() > 0.0 && self.style.region_border_width > 0.0 {
+            let inst = self
+                .style
+                .panel_border_surface_style()
+                .build_instance(rect, 1.0, 0.0, Vec2::ZERO, 0.0, 0.0, 0.0, 1.0, false, 0.0);
+            renderer.draw_surface(inst);
+        }
+    }
+
+    fn drop_target_surface_style(&self, accent: Color32) -> eui::SurfaceStyle {
+        let fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 38);
+        let mut surface = self.style.panel_surface;
+        surface.radii = eui::SurfaceCornerRadii::all(self.style.region_corner_radius.max(0.0));
+        surface.fill_color = color32_to_rgba(fill);
+        surface.stroke = eui::SurfaceStroke {
+            width: 2.0,
+            align: eui::StrokeAlign::Inside,
+            color: color32_to_rgba(accent),
+            gradient_strength: 0.0,
+        };
+        surface
+    }
+
+    fn drag_ghost_surface_style(&self) -> eui::SurfaceStyle {
+        let bg = Color32::from_rgba_unmultiplied(
+            self.style.side_bar_background.r(),
+            self.style.side_bar_background.g(),
+            self.style.side_bar_background.b(),
+            235,
+        );
+        let mut surface = self.style.panel_surface;
+        surface.radii = eui::SurfaceCornerRadii::all(6.0);
+        surface.fill_color = color32_to_rgba(bg);
+        surface.stroke = eui::SurfaceStroke {
+            width: 1.0,
+            align: eui::StrokeAlign::Inside,
+            color: color32_to_rgba(self.style.border),
+            gradient_strength: 0.0,
+        };
+        surface.shadow.offset = [0.0, 6.0];
+        surface.shadow.blur_radius = 16.0;
+        surface.shadow.strength = 88.0 / 255.0;
+        surface
     }
 }
 impl Widget for Workbench {
@@ -230,10 +295,11 @@ impl Widget for Workbench {
                     } else {
                         self.style.side_bar_background
                     };
-                    renderer.draw_rect(bounds, Some(color), None);
+                    self.render_panel_surface(renderer, bounds, color);
                     if let Some(widget) = self.exclusive_auxiliary_widget(region) {
-                        renderer.render_widget(widget);
+                        self.render_panel_child(renderer, bounds, widget);
                     }
+                    self.render_panel_border_surface(renderer, bounds);
                 }
             }
             renderer.render_widget(&self.title_bar);
@@ -268,43 +334,34 @@ impl Widget for Workbench {
             ),
             (self.geometry.panel, self.style.panel_background),
         ] {
-            if rect.width() > 0.0 && rect.height() > 0.0 {
-                renderer.draw_rounded_rect(
-                    rect,
-                    CornerRadii::same(self.style.region_corner_radius.max(0.0)),
-                    Some(color),
-                    None,
-                );
-            }
+            self.render_panel_surface(renderer, rect, color);
         }
         renderer.render_widget(&self.title_bar);
         renderer.render_widget(&self.bottom_bar);
         if let Some(child) = &self.activity_bar {
             renderer.render_widget(child.as_ref());
         }
-        renderer.render_widget(self.primary_side_bar.as_ref());
-        renderer.render_widget(self.editor.as_ref());
-        renderer.render_widget(self.secondary_side_bar.as_ref());
-        renderer.render_widget(self.panel.as_ref());
+        self.render_panel_child(
+            renderer,
+            self.geometry.primary_side_bar,
+            self.primary_side_bar.as_ref(),
+        );
+        self.render_panel_child(renderer, self.geometry.editor, self.editor.as_ref());
+        self.render_panel_child(
+            renderer,
+            self.geometry.secondary_side_bar,
+            self.secondary_side_bar.as_ref(),
+        );
+        self.render_panel_child(renderer, self.geometry.panel, self.panel.as_ref());
         // Activity Bar and Status Bar deliberately remain frameless. The four
-        // content surfaces use the compact rounded outline seen in VS Code.
+        // content panels draw their crisp rounded border via SDF Surface.
         for rect in [
             self.geometry.primary_side_bar,
             self.geometry.editor,
             self.geometry.secondary_side_bar,
             self.geometry.panel,
         ] {
-            if rect.width() > 0.0 && rect.height() > 0.0 && self.style.region_border_width > 0.0 {
-                renderer.draw_rounded_rect(
-                    rect,
-                    CornerRadii::same(self.style.region_corner_radius.max(0.0)),
-                    None,
-                    Some(StrokeStyle::new(
-                        self.style.border,
-                        self.style.region_border_width,
-                    )),
-                );
-            }
+            self.render_panel_border_surface(renderer, rect);
         }
         if let Some(target) = &self.side_bar_drop_target {
             let accent = self.style.splitter_active;
@@ -337,13 +394,19 @@ impl Widget for Workbench {
                     None,
                 );
             } else {
-                let fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 38);
-                renderer.draw_rounded_rect(
+                let inst = self.drop_target_surface_style(accent).build_instance(
                     target.bounds,
-                    CornerRadii::same(self.style.region_corner_radius.max(0.0)),
-                    Some(fill),
-                    Some(StrokeStyle::new(accent, 2.0)),
+                    1.0,
+                    0.0,
+                    Vec2::ZERO,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    false,
+                    0.0,
                 );
+                renderer.draw_surface(inst);
             }
         }
         // 按 splitter_style 绘制分割条：默认 Line 样式在空闲时完全透明不绘制，仅悬停/拖拽时绘制 1px 高亮线；Dots 样式绘制三点手柄。
@@ -871,25 +934,19 @@ impl eui::OverlayWidget for Workbench {
             return;
         };
         let ghost = descriptor.bounds;
-        let shadow = eui::Shadow {
-            offset: Vec2::new(0.0, 6.0),
-            spread: 0.0,
-            blur: 16.0,
-            color: Color32::from_rgba_unmultiplied(0, 0, 0, 88),
-        };
-        let bg = Color32::from_rgba_unmultiplied(
-            self.style.side_bar_background.r(),
-            self.style.side_bar_background.g(),
-            self.style.side_bar_background.b(),
-            235,
-        );
-        renderer.draw_rounded_rect_with_shadow(
+        let inst = self.drag_ghost_surface_style().build_instance(
             ghost,
-            CornerRadii::same(6.0),
-            Some(bg),
-            Some(StrokeStyle::new(self.style.border, 1.0)),
-            Some(shadow),
+            1.0,
+            0.0,
+            Vec2::ZERO,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            false,
+            0.0,
         );
+        renderer.draw_surface(inst);
         let text_x = if let Some(icon) = &drag.icon {
             let icon_bounds = rect_xywh(
                 ghost.min.x + 8.0,

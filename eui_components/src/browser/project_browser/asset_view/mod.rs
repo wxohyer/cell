@@ -23,33 +23,33 @@ impl ProjectAssetThumbnail {
     }
 }
 
-pub(in crate::project_browser) struct ProjectAssetView {
-    pub(in crate::project_browser) id: WidgetId,
-    pub(in crate::project_browser) items: Vec<ProjectExplorerItem>,
-    pub(in crate::project_browser) mode: ProjectBrowserViewMode,
-    pub(in crate::project_browser) style: ProjectBrowserStyle,
-    pub(in crate::project_browser) bounds: Rect,
-    pub(in crate::project_browser) hovered: Option<usize>,
-    pub(in crate::project_browser) selected_key: Option<String>,
-    pub(in crate::project_browser) editing_key: Option<String>,
-    pub(in crate::project_browser) selected_keys: BTreeSet<String>,
-    pub(in crate::project_browser) selection_anchor: Option<usize>,
-    pub(in crate::project_browser) toggle_selection: bool,
-    pub(in crate::project_browser) range_selection: bool,
-    pub(in crate::project_browser) focused_index: Option<usize>,
-    pub(in crate::project_browser) pressed_index: Option<usize>,
-    pub(in crate::project_browser) last_click: Option<(String, Instant)>,
-    pub(in crate::project_browser) thumbnails: BTreeMap<String, ProjectAssetThumbnail>,
-    pub(in crate::project_browser) dirty: bool,
-    pub(in crate::project_browser) layout_dirty: bool,
-    pub(in crate::project_browser) dark_palette: Option<eui::ThemePalette>,
+pub(in crate::browser::project_browser) struct ProjectAssetView {
+    pub(in crate::browser::project_browser) id: WidgetId,
+    pub(in crate::browser::project_browser) items: Vec<ProjectExplorerItem>,
+    pub(in crate::browser::project_browser) mode: ProjectBrowserViewMode,
+    pub(in crate::browser::project_browser) style: ProjectBrowserStyle,
+    pub(in crate::browser::project_browser) bounds: Rect,
+    pub(in crate::browser::project_browser) hovered: Option<usize>,
+    pub(in crate::browser::project_browser) selected_key: Option<String>,
+    pub(in crate::browser::project_browser) editing_key: Option<String>,
+    pub(in crate::browser::project_browser) selected_keys: BTreeSet<String>,
+    pub(in crate::browser::project_browser) selection_anchor: Option<usize>,
+    pub(in crate::browser::project_browser) toggle_selection: bool,
+    pub(in crate::browser::project_browser) range_selection: bool,
+    pub(in crate::browser::project_browser) focused_index: Option<usize>,
+    pub(in crate::browser::project_browser) pressed_index: Option<usize>,
+    pub(in crate::browser::project_browser) last_click: Option<(String, Instant)>,
+    pub(in crate::browser::project_browser) thumbnails: BTreeMap<String, ProjectAssetThumbnail>,
+    pub(in crate::browser::project_browser) dirty: bool,
+    pub(in crate::browser::project_browser) layout_dirty: bool,
+    pub(in crate::browser::project_browser) dark_palette: Option<eui::ThemePalette>,
     semantic_context: String,
     semantic_epoch: Uuid,
     last_clip: std::cell::Cell<Option<Rect>>,
 }
 
 impl ProjectAssetView {
-    pub(in crate::project_browser) fn new(style: ProjectBrowserStyle) -> Self {
+    pub(in crate::browser::project_browser) fn new(style: ProjectBrowserStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
             items: Vec::new(),
@@ -101,7 +101,7 @@ impl ProjectAssetView {
         eui::ThemePalette::blend(ink, p.text, if selected { 0.24 } else { 0.08 })
     }
 
-    pub(in crate::project_browser) fn set_items(&mut self, mut items: Vec<ProjectExplorerItem>) {
+    pub(in crate::browser::project_browser) fn set_items(&mut self, mut items: Vec<ProjectExplorerItem>) {
         items.sort_by(|left, right| item_sort_key(left).cmp(&item_sort_key(right)));
         if self.items != items {
             self.semantic_epoch = Uuid::new_v4();
@@ -128,7 +128,7 @@ impl ProjectAssetView {
         self.dirty = true;
     }
 
-    pub(in crate::project_browser) fn set_semantics_context(&mut self, context: String) -> bool {
+    pub(in crate::browser::project_browser) fn set_semantics_context(&mut self, context: String) -> bool {
         if self.semantic_context != context {
             self.semantic_context = context;
             self.semantic_epoch = Uuid::new_v4();
@@ -157,7 +157,7 @@ impl ProjectAssetView {
                 ))
     }
 
-    pub(in crate::project_browser) fn thumbnail_would_change(
+    pub(in crate::browser::project_browser) fn thumbnail_would_change(
         &self,
         key: &str,
         thumbnail: &ProjectAssetThumbnail,
@@ -172,7 +172,7 @@ impl ProjectAssetView {
         })
     }
 
-    pub(in crate::project_browser) fn set_thumbnail(
+    pub(in crate::browser::project_browser) fn set_thumbnail(
         &mut self,
         key: impl Into<String>,
         thumbnail: ProjectAssetThumbnail,
@@ -189,14 +189,14 @@ impl ProjectAssetView {
         self.dirty = true;
     }
 
-    pub(in crate::project_browser) fn thumbnails_would_be_removed(&self, entry_keys: &[String]) -> bool {
+    pub(in crate::browser::project_browser) fn thumbnails_would_be_removed(&self, entry_keys: &[String]) -> bool {
         let retained: BTreeSet<&str> = entry_keys.iter().map(String::as_str).collect();
         self.thumbnails
             .keys()
             .any(|key| !retained.contains(key.as_str()))
     }
 
-    pub(in crate::project_browser) fn retain_thumbnails(&mut self, entry_keys: &[String]) {
+    pub(in crate::browser::project_browser) fn retain_thumbnails(&mut self, entry_keys: &[String]) {
         let retained: BTreeSet<&str> = entry_keys.iter().map(String::as_str).collect();
         let previous_len = self.thumbnails.len();
         self.thumbnails
@@ -204,7 +204,7 @@ impl ProjectAssetView {
         self.dirty |= previous_len != self.thumbnails.len();
     }
 
-    pub(in crate::project_browser) fn set_mode(&mut self, mode: ProjectBrowserViewMode) {
+    pub(in crate::browser::project_browser) fn set_mode(&mut self, mode: ProjectBrowserViewMode) {
         if self.mode != mode {
             self.mode = mode;
             self.layout_dirty = true;
@@ -212,7 +212,7 @@ impl ProjectAssetView {
         }
     }
 
-    pub(in crate::project_browser) fn set_selected_key(&mut self, key: Option<&str>) {
+    pub(in crate::browser::project_browser) fn set_selected_key(&mut self, key: Option<&str>) {
         let next = key.filter(|key| self.items.iter().any(|item| item.key == *key));
         let selection_matches = match next {
             Some(key) => self.selected_keys.len() == 1 && self.selected_keys.contains(key),
@@ -230,7 +230,7 @@ impl ProjectAssetView {
         }
     }
 
-    pub(in crate::project_browser) fn set_selected_keys(
+    pub(in crate::browser::project_browser) fn set_selected_keys(
         &mut self,
         keys: impl IntoIterator<Item = String>,
         primary: Option<&str>,
@@ -250,7 +250,7 @@ impl ProjectAssetView {
         self.dirty = true;
     }
 
-    pub(in crate::project_browser) fn item_at(&self, position: Vec2) -> Option<usize> {
+    pub(in crate::browser::project_browser) fn item_at(&self, position: Vec2) -> Option<usize> {
         if !rect_contains(self.bounds, position) || self.items.is_empty() {
             return None;
         }
@@ -280,14 +280,14 @@ impl ProjectAssetView {
         (index < self.items.len()).then_some(index)
     }
 
-    pub(in crate::project_browser) fn selection_value(&self, index: usize) -> UiActionValue {
+    pub(in crate::browser::project_browser) fn selection_value(&self, index: usize) -> UiActionValue {
         UiActionValue::Selection {
             index,
             key: Some(UiSelectionKey::Text(self.items[index].key.clone())),
         }
     }
 
-    pub(in crate::project_browser) fn emit_selection(&mut self, index: usize, output: &mut WidgetUpdate) {
+    pub(in crate::browser::project_browser) fn emit_selection(&mut self, index: usize, output: &mut WidgetUpdate) {
         let key = self.items[index].key.clone();
         if self.range_selection
             && let Some(anchor) = self.selection_anchor
@@ -335,20 +335,20 @@ impl ProjectAssetView {
         self.dirty = true;
     }
 
-    pub(in crate::project_browser) fn emit_activation(&self, index: usize, output: &mut WidgetUpdate) {
+    pub(in crate::browser::project_browser) fn emit_activation(&self, index: usize, output: &mut WidgetUpdate) {
         output.actions.push(
             UiAction::new(self.id, UiActionKind::Activated).with_value(self.selection_value(index)),
         );
     }
 
-    pub(in crate::project_browser) fn tile_columns(&self, width: f32) -> usize {
+    pub(in crate::browser::project_browser) fn tile_columns(&self, width: f32) -> usize {
         let available = (width - self.style.padding * 2.0).max(self.style.tile_width);
         ((available + self.style.gap) / (self.style.tile_width + self.style.gap))
             .floor()
             .max(1.0) as usize
     }
 
-    pub(in crate::project_browser) fn item_bounds(&self, index: usize) -> Option<Rect> {
+    pub(in crate::browser::project_browser) fn item_bounds(&self, index: usize) -> Option<Rect> {
         if index >= self.items.len() {
             return None;
         }
@@ -473,7 +473,7 @@ impl ProjectAssetView {
         renderer.pop_clip();
     }
 
-    pub(in crate::project_browser) fn label_bounds(&self, index: usize) -> Option<Rect> {
+    pub(in crate::browser::project_browser) fn label_bounds(&self, index: usize) -> Option<Rect> {
         let bounds = self.item_bounds(index)?;
         Some(match self.mode {
             ProjectBrowserViewMode::List => rect_xywh(
@@ -491,7 +491,7 @@ impl ProjectAssetView {
         })
     }
 
-    pub(in crate::project_browser) fn icon_bounds(&self, bounds: Rect) -> Rect {
+    pub(in crate::browser::project_browser) fn icon_bounds(&self, bounds: Rect) -> Rect {
         match self.mode {
             ProjectBrowserViewMode::List => rect_xywh(
                 bounds.min.x + 8.0,
@@ -510,7 +510,7 @@ impl ProjectAssetView {
         }
     }
 
-    pub(in crate::project_browser) fn visible_range(&self, clip: Rect, overscan_rows: usize) -> std::ops::Range<usize> {
+    pub(in crate::browser::project_browser) fn visible_range(&self, clip: Rect, overscan_rows: usize) -> std::ops::Range<usize> {
         if self.items.is_empty()
             || clip.width() <= 0.0
             || clip.height() <= 0.0
@@ -616,7 +616,7 @@ impl ProjectAssetView {
 }
 
 /// Fit against actual glyph metrics so CJK and proportional names keep the suffix visible.
-pub(in crate::project_browser) fn fit_asset_label(
+pub(in crate::browser::project_browser) fn fit_asset_label(
     renderer: &mut Renderer,
     text: &str,
     size: f32,

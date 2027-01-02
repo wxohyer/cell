@@ -1,6 +1,6 @@
 //! 可直接挂载的虚拟化列表（`VirtualList`）与虚拟化网格（`VirtualGrid`）控件。
 //!
-//! 复用 [`crate::virtual_viewport`] 完成 $O(1)$ / $O(\log N)$ 可见切片裁剪、滚动钳制与
+//! 复用 [`crate::browser::virtual_viewport`] 完成 $O(1)$ / $O(\log N)$ 可见切片裁剪、滚动钳制与
 //! 一维/二维键盘导航；绘制阶段仅遍历当前视口内的可见条目。
 
 mod grid;
@@ -22,7 +22,7 @@ use eui::{
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-use crate::virtual_viewport::{VirtualGridViewport, VirtualListViewport, VirtualRowLayout};
+use crate::browser::virtual_viewport::{VirtualGridViewport, VirtualListViewport, VirtualRowLayout};
 
 pub(super) fn multiply_alpha(color: Color32, factor: f32) -> Color32 {
     let [r, g, b, a] = color.to_rgba();

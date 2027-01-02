@@ -8,7 +8,7 @@ use math::Color32;
 
 use super::types::splitter_handle_centers;
 use super::*;
-use crate::workbench_bar::{WorkbenchBarEdge, layout_control_icon_geometry};
+use crate::shell::workbench_bar::{WorkbenchBarEdge, layout_control_icon_geometry};
 use crate::{ActivityIcon, ActivityItem};
 
 fn workbench() -> Workbench {

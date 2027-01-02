@@ -20,8 +20,8 @@ use uuid::Uuid;
 use web_time::{Duration, Instant};
 
 use crate::SideBarPage;
-use crate::activity_bar::ActivityTarget;
-use crate::workbench_bar::{
+use crate::shell::activity_bar::ActivityTarget;
+use crate::shell::workbench_bar::{
     WorkbenchBarEdge, WorkbenchBottomBar, WorkbenchBottomBarStyle, WorkbenchTitleBar,
     WorkbenchTitleBarControl, WorkbenchTitleBarStyle,
 };

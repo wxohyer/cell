@@ -430,7 +430,7 @@ impl Widget for ImageViewport {
             return;
         }
         if self.emit_transform_keys {
-            crate::viewport_transform_input::emit_transform_key(event, ctx, self.id());
+            crate::viewport::viewport_transform_input::emit_transform_key(event, ctx, self.id());
         }
         match &event.kind {
             UiEventKind::Pointer(pointer) => {

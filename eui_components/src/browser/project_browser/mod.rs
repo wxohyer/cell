@@ -24,7 +24,7 @@ use crate::{
     ProjectExplorerModel, ProjectExplorerState,
 };
 #[cfg(test)]
-use crate::project_explorer::ProjectExplorerItemState;
+use crate::browser::project_explorer::ProjectExplorerItemState;
 
 const DEFAULT_SOURCE_ID: &str = "project";
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(450);
@@ -779,7 +779,7 @@ fn build_source_node(
     node
 }
 
-use crate::project_explorer::helpers::item_sort_key;
+use crate::browser::project_explorer::helpers::item_sort_key;
 
 fn item_kind_icon(kind: &ProjectExplorerItemKind) -> IconRef {
     // References do not load the builtin pack; the application owns registration.
@@ -833,7 +833,7 @@ fn item_kind_label(kind: &ProjectExplorerItemKind) -> &'static str {
     }
 }
 
-use crate::project_explorer::helpers::{item_badge, selection_key};
+use crate::browser::project_explorer::helpers::{item_badge, selection_key};
 
 fn configure_splitter_style(splitter: &mut Splitter, theme: &Theme) {
     let mut style = SplitterStyle::from_theme(theme);
@@ -843,7 +843,7 @@ fn configure_splitter_style(splitter: &mut Splitter, theme: &Theme) {
     splitter.set_style(style);
 }
 
-use crate::project_explorer::helpers::{configure_scroll_style, configure_tree_style};
+use crate::browser::project_explorer::helpers::{configure_scroll_style, configure_tree_style};
 use crate::support::{rect_contains, rect_xywh, zero_at, zero_rect};
 
 #[cfg(test)]

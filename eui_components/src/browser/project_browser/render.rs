@@ -151,7 +151,7 @@ impl ProjectBrowser {
     }
 }
 
-pub(super) use crate::project_explorer::helpers::drag_icon_bounds;
+pub(super) use crate::browser::project_explorer::helpers::drag_icon_bounds;
 
 pub(super) fn toolbar_icon(index: usize) -> Option<IconRef> {
     Some(IconRef::from_static(match index {

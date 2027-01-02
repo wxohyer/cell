@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     CommandInput, CommandSuggestion, LogEntry, LogKind, LogView,
-    theme::{srgb, srgb_alpha},
+    support::{srgb, srgb_alpha},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

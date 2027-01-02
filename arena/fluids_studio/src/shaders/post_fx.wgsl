@@ -1,4 +1,4 @@
-// 三通道后处理：半分辨率 SSAO → 半分辨率深度引导双边滤波去噪 → 全分辨率合成 + FXAA + 微弱暗角。
+// 三通道后处理：半分辨率 SSAO → 半分辨率深度引导双边滤波去噪 → 单次 ACES Filmic + FXAA + AO 合成 + 微弱暗角。
 
 struct Camera {
     view_proj: mat4x4<f32>,
@@ -134,21 +134,35 @@ fn fs_ao_denoise(in: VsOut) -> @location(0) f32 {
     return select(1.0, sum / w_sum, w_sum > 1e-5);
 }
 
-// --- Pass 3: 全分辨率双线性上采样 AO 合成 + FXAA + 微弱影棚暗角 ---
+// --- Pass 3: 全分辨率单次 ACES Filmic + FXAA + 双线性上采样 AO 合成 + 微弱影棚暗角 ---
 @group(0) @binding(0) var color_tex: texture_2d<f32>;
 @group(0) @binding(1) var ao_smooth_tex: texture_2d<f32>;
 @group(0) @binding(2) var lin_sampler: sampler;
+
+fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    let v = max(x, vec3<f32>(0.0));
+    return clamp((v * (a * v + b)) / (v * (c * v + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn sample_hdr_tonemapped(uv: vec2<f32>) -> vec3<f32> {
+    return aces_filmic(textureSampleLevel(color_tex, lin_sampler, uv, 0.0).rgb);
+}
 
 fn luma(rgb: vec3<f32>) -> f32 {
     return dot(rgb, vec3<f32>(0.299, 0.587, 0.114));
 }
 
 fn sample_fxaa(uv: vec2<f32>, texel: vec2<f32>) -> vec3<f32> {
-    let rgb_m = textureSampleLevel(color_tex, lin_sampler, uv, 0.0).rgb;
-    let rgb_nw = textureSampleLevel(color_tex, lin_sampler, uv + vec2<f32>(-1.0, -1.0) * texel, 0.0).rgb;
-    let rgb_ne = textureSampleLevel(color_tex, lin_sampler, uv + vec2<f32>(1.0, -1.0) * texel, 0.0).rgb;
-    let rgb_sw = textureSampleLevel(color_tex, lin_sampler, uv + vec2<f32>(-1.0, 1.0) * texel, 0.0).rgb;
-    let rgb_se = textureSampleLevel(color_tex, lin_sampler, uv + vec2<f32>(1.0, 1.0) * texel, 0.0).rgb;
+    let rgb_m = sample_hdr_tonemapped(uv);
+    let rgb_nw = sample_hdr_tonemapped(uv + vec2<f32>(-1.0, -1.0) * texel);
+    let rgb_ne = sample_hdr_tonemapped(uv + vec2<f32>(1.0, -1.0) * texel);
+    let rgb_sw = sample_hdr_tonemapped(uv + vec2<f32>(-1.0, 1.0) * texel);
+    let rgb_se = sample_hdr_tonemapped(uv + vec2<f32>(1.0, 1.0) * texel);
 
     let luma_m = luma(rgb_m);
     let luma_nw = luma(rgb_nw);
@@ -171,12 +185,12 @@ fn sample_fxaa(uv: vec2<f32>, texel: vec2<f32>) -> vec3<f32> {
     dir = clamp(dir * rcp_dir_min, vec2<f32>(-6.0), vec2<f32>(6.0)) * texel;
 
     let rgb_a = 0.5 * (
-        textureSampleLevel(color_tex, lin_sampler, uv + dir * (1.0 / 3.0 - 0.5), 0.0).rgb +
-        textureSampleLevel(color_tex, lin_sampler, uv + dir * (2.0 / 3.0 - 0.5), 0.0).rgb
+        sample_hdr_tonemapped(uv + dir * (1.0 / 3.0 - 0.5)) +
+        sample_hdr_tonemapped(uv + dir * (2.0 / 3.0 - 0.5))
     );
     let rgb_b = rgb_a * 0.5 + 0.25 * (
-        textureSampleLevel(color_tex, lin_sampler, uv + dir * -0.5, 0.0).rgb +
-        textureSampleLevel(color_tex, lin_sampler, uv + dir * 0.5, 0.0).rgb
+        sample_hdr_tonemapped(uv + dir * -0.5) +
+        sample_hdr_tonemapped(uv + dir * 0.5)
     );
     let luma_b = luma(rgb_b);
     return select(rgb_b, rgb_a, luma_b < luma_min || luma_b > luma_max);

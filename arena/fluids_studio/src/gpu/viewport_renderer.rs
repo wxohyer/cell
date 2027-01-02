@@ -8,6 +8,7 @@ use render::ui::external_image::ExternalImageTarget;
 use crate::gpu::camera::{CameraUniform, MAT4_IDENTITY, OrbitCamera};
 
 pub const VIEWPORT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+pub const SCENE_HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const SHADOW_MAP_SIZE: u32 = 2048;
 
@@ -250,6 +251,10 @@ pub struct ViewportRenderer {
     depth_size: (u32, u32),
     pub depth_texture: Option<wgpu::Texture>,
     pub depth_view: Option<wgpu::TextureView>,
+    pub bg_depth_texture: Option<wgpu::Texture>,
+    pub bg_depth_view: Option<wgpu::TextureView>,
+    pub scene_hdr_texture: Option<wgpu::Texture>,
+    pub scene_hdr_view: Option<wgpu::TextureView>,
     pub bg_color_texture: Option<wgpu::Texture>,
     pub bg_color_view: Option<wgpu::TextureView>,
     pub ao_enabled: bool,
@@ -437,7 +442,7 @@ impl ViewportRenderer {
                 module: &stage_shader,
                 entry_point: Some("fs_sky"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: VIEWPORT_FORMAT,
+                    format: SCENE_HDR_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -469,7 +474,7 @@ impl ViewportRenderer {
                 module: &stage_shader,
                 entry_point: Some("fs_floor"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: VIEWPORT_FORMAT,
+                    format: SCENE_HDR_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -516,7 +521,7 @@ impl ViewportRenderer {
                 module: &stage_shader,
                 entry_point: Some("fs_line"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: VIEWPORT_FORMAT,
+                    format: SCENE_HDR_FORMAT,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -602,7 +607,7 @@ impl ViewportRenderer {
                     module: &mesh_shader,
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: VIEWPORT_FORMAT,
+                        format: SCENE_HDR_FORMAT,
                         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -835,7 +840,7 @@ impl ViewportRenderer {
                 module: &sb_mesh_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: VIEWPORT_FORMAT,
+                    format: SCENE_HDR_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -959,7 +964,7 @@ impl ViewportRenderer {
                 module: &particle_shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: VIEWPORT_FORMAT,
+                    format: SCENE_HDR_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -1234,6 +1239,10 @@ impl ViewportRenderer {
             depth_size: (0, 0),
             depth_texture: None,
             depth_view: None,
+            bg_depth_texture: None,
+            bg_depth_view: None,
+            scene_hdr_texture: None,
+            scene_hdr_view: None,
             bg_color_texture: None,
             bg_color_view: None,
             ao_enabled: true,
@@ -1257,10 +1266,44 @@ impl ViewportRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let bg_depth = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fluids_studio.bg_depth"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let bg_depth_view = bg_depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let scene_hdr = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fluids_studio.scene_hdr"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SCENE_HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let scene_hdr_view = scene_hdr.create_view(&wgpu::TextureViewDescriptor::default());
         let bg = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("fluids_studio.bg_color"),
             size: wgpu::Extent3d {
@@ -1271,7 +1314,7 @@ impl ViewportRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: VIEWPORT_FORMAT,
+            format: SCENE_HDR_FORMAT,
             usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -1294,6 +1337,10 @@ impl ViewportRenderer {
         let ao_smooth_view = ao_smooth.create_view(&wgpu::TextureViewDescriptor::default());
         self.depth_texture = Some(depth);
         self.depth_view = Some(depth_view);
+        self.bg_depth_texture = Some(bg_depth);
+        self.bg_depth_view = Some(bg_depth_view);
+        self.scene_hdr_texture = Some(scene_hdr);
+        self.scene_hdr_view = Some(scene_hdr_view);
         self.bg_color_texture = Some(bg);
         self.bg_color_view = Some(bg_view);
         self.ao_raw_tex = Some(ao_raw);
@@ -1608,23 +1655,25 @@ impl ViewportRenderer {
     pub fn render_stage_and_opaque(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        target: &ExternalImageTarget,
+        _target: &ExternalImageTarget,
         meshes: &[&GpuMesh],
     ) {
-        let Some(depth_view) = self.depth_view.as_ref() else {
+        let (Some(depth_view), Some(hdr_view)) =
+            (self.depth_view.as_ref(), self.scene_hdr_view.as_ref())
+        else {
             return;
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("fluids_studio.opaque_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.render_view(),
+                view: hdr_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.05,
-                        g: 0.06,
-                        b: 0.08,
+                        r: 0.005,
+                        g: 0.008,
+                        b: 0.013,
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,
@@ -1757,19 +1806,21 @@ impl ViewportRenderer {
     pub fn render_softbody_meshes(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        target: &ExternalImageTarget,
+        _target: &ExternalImageTarget,
         meshes: &[GpuSoftbodyMesh],
     ) {
         if meshes.is_empty() {
             return;
         }
-        let Some(depth_view) = self.depth_view.as_ref() else {
+        let (Some(depth_view), Some(hdr_view)) =
+            (self.depth_view.as_ref(), self.scene_hdr_view.as_ref())
+        else {
             return;
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("fluids_studio.sb_mesh_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.render_view(),
+                view: hdr_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -1805,19 +1856,21 @@ impl ViewportRenderer {
     pub fn render_transparent_meshes(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        target: &ExternalImageTarget,
+        _target: &ExternalImageTarget,
         meshes: &[&GpuMesh],
     ) {
         if !meshes.iter().any(|m| m.transparent && m.index_count > 0) {
             return;
         }
-        let Some(depth_view) = self.depth_view.as_ref() else {
+        let (Some(depth_view), Some(hdr_view)) =
+            (self.depth_view.as_ref(), self.scene_hdr_view.as_ref())
+        else {
             return;
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("fluids_studio.glass_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.render_view(),
+                view: hdr_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -1854,7 +1907,7 @@ impl ViewportRenderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
-        target: &ExternalImageTarget,
+        _target: &ExternalImageTarget,
         particle_bg: &wgpu::BindGroup,
         params: ParticleRenderParams,
         count: u32,
@@ -1862,14 +1915,16 @@ impl ViewportRenderer {
         if count == 0 {
             return;
         }
-        let Some(depth_view) = self.depth_view.as_ref() else {
+        let (Some(depth_view), Some(hdr_view)) =
+            (self.depth_view.as_ref(), self.scene_hdr_view.as_ref())
+        else {
             return;
         };
         queue.write_buffer(&self.particle_params_buf, 0, bytemuck::bytes_of(&params));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("fluids_studio.particle_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.render_view(),
+                view: hdr_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -1894,19 +1949,19 @@ impl ViewportRenderer {
         pass.draw(0..6, 0..count);
     }
 
-    /// 三通道后处理：半分辨率 SSAO → 半分辨率深度引导双边滤波去噪 → 全分辨率合成 + FXAA + 微弱暗角。
+    /// 三通道后处理：半分辨率 SSAO → 半分辨率深度引导双边滤波去噪 → 单次 ACES + FXAA + AO + 微弱暗角输出至 sRGB 视口。
     pub fn render_post_fx(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &ExternalImageTarget,
     ) {
         let (
-            Some(bg_view),
+            Some(hdr_view),
             Some(depth_view),
             Some(ao_raw_view),
             Some(ao_smooth_view),
         ) = (
-            self.bg_color_view.as_ref(),
+            self.scene_hdr_view.as_ref(),
             self.depth_view.as_ref(),
             self.ao_raw_view.as_ref(),
             self.ao_smooth_view.as_ref(),
@@ -1982,13 +2037,12 @@ impl ViewportRenderer {
                 multiview_mask: None,
             });
         }
-        // Pass 3: 拷贝颜色并执行 AO 双线性上采样合成 + FXAA + 微弱暗角
-        self.copy_background_color(encoder, target);
+        // Pass 3: 直接读取线性 HDR 场景缓冲执行单次 ACES Filmic + FXAA + AO 双线性上采样合成 + 微弱暗角
         let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("fluids_studio.post_fx_bg"),
             layout: &self.post_fx_bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(bg_view) },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(hdr_view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(ao_smooth_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.post_fx_sampler) },
             ],
@@ -2000,7 +2054,7 @@ impl ViewportRenderer {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -2014,25 +2068,26 @@ impl ViewportRenderer {
         pass.draw(0..3, 0..1);
     }
 
-    /// 拷贝不透明背景颜色供 3D 液面光线步进折射与 SSR 采样。
-    pub fn copy_background_color(
+    /// 拷贝线性 HDR 不透明背景颜色与深度，供 3D 液面光线步进折射、深度早退与 SSR 采样。
+    pub fn copy_background_color_and_depth(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        target: &ExternalImageTarget,
     ) {
-        let Some(bg_tex) = self.bg_color_texture.as_ref() else {
+        let (w, h) = self.depth_size;
+        if w == 0 || h == 0 {
             return;
+        }
+        let extent = wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
         };
-        let (w, h) = target.size();
-        encoder.copy_texture_to_texture(
-            target.texture().as_image_copy(),
-            bg_tex.as_image_copy(),
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
+        if let (Some(src), Some(dst)) = (self.scene_hdr_texture.as_ref(), self.bg_color_texture.as_ref()) {
+            encoder.copy_texture_to_texture(src.as_image_copy(), dst.as_image_copy(), extent);
+        }
+        if let (Some(src), Some(dst)) = (self.depth_texture.as_ref(), self.bg_depth_texture.as_ref()) {
+            encoder.copy_texture_to_texture(src.as_image_copy(), dst.as_image_copy(), extent);
+        }
     }
 }
 

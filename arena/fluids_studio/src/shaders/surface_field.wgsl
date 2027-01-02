@@ -8,14 +8,50 @@ const FIXED: f32 = 65536.0;
 const FIELD_BAND: f32 = 6.0;
 
 struct FieldUniform {
-    dims: vec4<u32>,        // nx, ny, nz, total_voxels
-    bricks: vec4<u32>,      // bx, by, bz, total_bricks
-    range: vec4<u32>,       // fluid_start, fluid_count, blur_taps, _pad
-    origin_voxel: vec4<f32>,// min.xyz, voxel_size
-    params: vec4<f32>,      // x=surface_radius_voxels, y=sigma_voxels, z=stretch_dt, w=max_stretch
-    meniscus: vec4<f32>,    // x=meniscus_height_voxels, y=meniscus_width_voxels, z=inv_mass_ref, w=0
-    bounds_max: vec4<f32>,  // container_max.xyz, closed_top
+    dims: vec4<u32>,          // nx, ny, nz, total_voxels
+    bricks: vec4<u32>,        // bx, by, bz, total_bricks
+    range: vec4<u32>,         // fluid_start, fluid_count, blur_taps, collider_count
+    origin_voxel: vec4<f32>,  // grid_origin.xyz, voxel_size
+    params: vec4<f32>,        // x=surface_radius_voxels, y=sigma_voxels, z=stretch_dt, w=max_stretch
+    meniscus: vec4<f32>,      // x=meniscus_height_m, y=meniscus_width_m, z=vol_scale, w=0
+    container_min: vec4<f32>, // xyz=container_min, w=container_enabled
+    container_max: vec4<f32>, // xyz=container_max, w=closed_top
 };
+
+struct PrimitiveCollider {
+    kind_and_pad: vec4<u32>, // x = kind (0=Plane, 1=Sphere, 2=OBB, 3=Capsule)
+    p0: vec4<f32>,
+    p1: vec4<f32>,
+    quat: vec4<f32>,
+    vel_and_fric: vec4<f32>,
+    ang_vel: vec4<f32>,
+};
+
+fn quat_rotate(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    let t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
+
+fn collider_sdf(p: vec3<f32>, c: PrimitiveCollider) -> f32 {
+    let kind = c.kind_and_pad.x;
+    if (kind == 0u) {
+        return dot(c.p0.xyz, p) - c.p0.w;
+    } else if (kind == 1u) {
+        return length(p - c.p0.xyz) - c.p0.w;
+    } else if (kind == 2u) {
+        let q_inv = vec4<f32>(-c.quat.xyz, c.quat.w);
+        let local = quat_rotate(q_inv, p - c.p0.xyz);
+        let q = abs(local) - c.p1.xyz;
+        return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+    } else if (kind == 3u) {
+        let a = c.p0.xyz;
+        let b = c.p1.xyz;
+        let ab = b - a;
+        let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
+        return length(p - (a + ab * t)) - c.p0.w;
+    }
+    return 1e3;
+}
 
 fn v_idx(x: u32, y: u32, z: u32, d: vec3<u32>) -> u32 {
     return (z * d.y + y) * d.x + x;
@@ -237,11 +273,13 @@ fn blur_y(@builtin(global_invocation_id) gid: vec3<u32>) {
     by_out[idx] = acc / max(w_norm, 1e-6);
 }
 
-// ---------- Pass 3c & 4: Blur Z + 写入 3D HalfFloat 纹理 ----------
+// ---------- Pass 3c & 4: Blur Z + 全碰撞体/隔板弯月面 + 实体雕刻 + 写入 3D HalfFloat 纹理 ----------
+// 本 pass 共 3 个 storage buffer + 1 个 storage texture，严守 max_storage_buffers_per_shader_stage <= 8
 @group(0) @binding(0) var<uniform> bz_fu: FieldUniform;
 @group(0) @binding(1) var<storage, read> bz_in: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> bz_active: array<u32>;
 @group(0) @binding(3) var field_tex: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(4) var<storage, read> bz_colliders: array<PrimitiveCollider>;
 
 @compute @workgroup_size(64)
 fn blur_z_and_finalize(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -256,18 +294,8 @@ fn blur_z_and_finalize(@builtin(global_invocation_id) gid: vec3<u32>) {
     let coord = vec3<i32>(i32(x), i32(y), i32(z));
     let b = b_idx(x >> 3u, y >> 3u, z >> 3u, bz_fu.bricks.xyz);
 
-    // 计算到容器墙壁的距离（用于弯月面润湿）
-    let voxel = bz_fu.origin_voxel.w;
-    let wp = bz_fu.origin_voxel.xyz + (vec3<f32>(f32(x), f32(y), f32(z)) + vec3<f32>(0.5)) * voxel;
-    let d_min = wp - bz_fu.origin_voxel.xyz;
-    let d_max = bz_fu.bounds_max.xyz - wp;
-    let wall_dist_x = min(d_min.x, d_max.x);
-    let wall_dist_z = min(d_min.z, d_max.z);
-    let wall_dist = min(wall_dist_x, wall_dist_z) / voxel;
-    let wall_prox = clamp(1.0 - wall_dist / max(bz_fu.meniscus.y, 0.01), 0.0, 1.0);
-
     if (bz_active[b] == 0u) {
-        textureStore(field_tex, coord, vec4<f32>(FIELD_BAND, 0.0, wall_prox, 1.0));
+        textureStore(field_tex, coord, vec4<f32>(FIELD_BAND, 0.0, 0.0, 1.0));
         return;
     }
 
@@ -289,14 +317,41 @@ fn blur_z_and_finalize(@builtin(global_invocation_id) gid: vec3<u32>) {
     acc = acc / max(w_norm, 1e-6);
 
     var phi = FIELD_BAND;
-    let vol_frac = clamp(acc.x * bz_fu.meniscus.z, 0.0, 1.0);
-    if (acc.x > 1e-4) {
+    if (acc.x > 1e-5) {
         let mean_off = acc.yzw / acc.x;
-        let dist_voxels = length(mean_off);
-        // 弯月面润湿：靠近容器竖墙时略微放大有效液面半径
-        let meniscus_boost = wall_prox * wall_prox * bz_fu.meniscus.x * 0.28;
-        phi = clamp(dist_voxels - (bz_fu.params.x + meniscus_boost), -FIELD_BAND, FIELD_BAND);
+        phi = min(length(mean_off) - bz_fu.params.x, FIELD_BAND);
     }
 
-    textureStore(field_tex, coord, vec4<f32>(phi, vol_frac, wall_prox, 1.0));
+    // 计算到所有容器壁 + 全部图元碰撞体（6 面外墙 + 4 条旋转隔板等）的最小有符号距离 nearest (m)
+    let voxel = bz_fu.origin_voxel.w;
+    let wp = bz_fu.origin_voxel.xyz + (vec3<f32>(f32(x), f32(y), f32(z)) + vec3<f32>(0.5)) * voxel;
+    var nearest = 1e3;
+    if (bz_fu.container_min.w > 0.5) {
+        let d_min = wp - bz_fu.container_min.xyz;
+        let d_max = bz_fu.container_max.xyz - wp;
+        nearest = min(nearest, min(d_min.x, d_max.x));
+        nearest = min(nearest, min(d_min.z, d_max.z));
+        nearest = min(nearest, d_min.y);
+        if (bz_fu.container_max.w > 0.5) {
+            nearest = min(nearest, d_max.y);
+        }
+    }
+    let col_count = bz_fu.range.w;
+    for (var ci = 0u; ci < col_count; ci++) {
+        nearest = min(nearest, collider_sdf(wp, bz_colliders[ci]));
+    }
+
+    let prox = clamp(1.0 - max(nearest, 0.0) / max(bz_fu.meniscus.y, 1e-5), 0.0, 1.0);
+    // 弯月面润湿（仅在液面 reach 范围内抬升，干墙上方绝不虚涨）
+    let lift = bz_fu.meniscus.x / voxel;
+    let reach = clamp(1.0 - phi / max(lift * 1.5, 1e-5), 0.0, 1.0);
+    phi -= lift * prox * reach * reach;
+    // 实体雕刻：彻底消除液体穿模隔板与箱壁
+    if (nearest < 1e2) {
+        phi = max(phi, -nearest / voxel);
+    }
+    phi = clamp(phi, -FIELD_BAND, FIELD_BAND);
+
+    let vol_frac = clamp(acc.x * bz_fu.meniscus.z, 0.0, 4.0);
+    textureStore(field_tex, coord, vec4<f32>(phi, vol_frac, prox, 1.0));
 }

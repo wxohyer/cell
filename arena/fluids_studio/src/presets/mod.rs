@@ -930,9 +930,8 @@ pub fn update_preset_frame(
         PresetId::WaveChamber => {
             sim.step_uniform.gravity = [0.0, -val(values, "gravity", 9.81), 0.0, 0.0];
             let speed = val(values, "speed", 0.4);
-            let prev_angle = sim.custom_phase;
-            let angle = (prev_angle + dt * speed).rem_euclid(std::f32::consts::TAU);
-            let omega = (angle - prev_angle) / dt.max(1e-4);
+            let angle = (sim.custom_phase + dt * speed).rem_euclid(std::f32::consts::TAU);
+            let omega = speed;
             sim.custom_phase = angle;
             let q = quat_from_axis_angle([0.0, 0.0, 1.0], angle);
             let local = wave_local_boxes();
@@ -1259,21 +1258,22 @@ fn build_wave_chamber(
             ..Default::default()
         },
     ));
-    sim.attach_surface_renderer(
+    sim.attach_surface_renderer_with_budget(
         &device,
         min,
         max,
         FluidAppearance {
-            tint: [0.05, 0.24, 0.88],
-            attenuation: 0.24,
+            tint: [0.071, 0.247, 0.561],
+            attenuation: 0.18,
             scatter_tint: [0.10, 0.44, 0.96],
-            scatter_strength: 0.42,
+            scatter_strength: 0.16,
             ior: 1.333,
-            roughness: 0.08,
+            roughness: 0.10,
             metallic: 0.0,
             refract_strength: 0.14,
-            fresnel_boost: 1.15,
+            fresnel_boost: 1.0,
         },
+        1.6,
     );
     sim
 }

@@ -1,4 +1,4 @@
-// 舞台背景天空盒 + 抗锯齿工作室网格地面（含 3x3 PCF 实时软阴影 + ACES 色调映射）+ 容器线框。
+// 舞台背景天空盒 + 抗锯齿工作室网格地面（含 3x3 PCF 实时软阴影，线性 HDR 输出由 post_fx 统一 ACES）+ 容器线框。
 
 struct Camera {
     view_proj: mat4x4<f32>,
@@ -33,15 +33,6 @@ struct ShadowUniform {
 @group(1) @binding(0) var<uniform> shadow_u: ShadowUniform;
 @group(1) @binding(1) var shadow_map: texture_depth_2d;
 @group(1) @binding(2) var shadow_sampler: sampler_comparison;
-
-fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
-    let a = 2.51;
-    let b = 0.03;
-    let c = 2.43;
-    let d = 0.59;
-    let e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
-}
 
 fn sample_shadow_pcf(world_pos: vec3<f32>, bias: f32) -> f32 {
     if (shadow_u.params.w < 0.5) {
@@ -104,7 +95,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let key_glow = pow(max(dot(dir, normalize(vec3<f32>(-0.32, 0.48, 0.58))), 0.0), 5.0) * 0.010;
     let rim_glow = pow(max(dot(dir, normalize(vec3<f32>(0.55, 0.22, -0.80))), 0.0), 8.0) * 0.006;
     col += vec3<f32>(0.48, 0.64, 0.88) * key_glow + vec3<f32>(0.36, 0.50, 0.78) * rim_glow;
-    return vec4<f32>(aces_filmic(col), 1.0);
+    return vec4<f32>(col, 1.0);
 }
 
 struct FloorOut {
@@ -154,7 +145,7 @@ fn fs_floor(in: FloorOut) -> @location(0) vec4<f32> {
     let line_col = vec3<f32>(0.026, 0.036, 0.052) * (0.45 + 0.55 * shadow);
     let col = mix(base_col, line_col, clamp(minor + major, 0.0, 1.0) * 0.52);
     let bg = vec3<f32>(0.0042, 0.0066, 0.0106);
-    return vec4<f32>(aces_filmic(mix(bg, col, fade)), 1.0);
+    return vec4<f32>(mix(bg, col, fade), 1.0);
 }
 
 struct LineIn {

@@ -1,4 +1,4 @@
-// GPU 4 粒子蒙皮变形软体网格着色器（反照率 + 法线贴图 + 粗糙度/金属度贴图 + 2048px PCF 软阴影 + 清漆次表面 + ACES）。
+// GPU 4 粒子蒙皮变形软体网格着色器（反照率 + 法线贴图 + 粗糙度/金属度贴图 + 2048px PCF 软阴影 + 清漆次表面，线性 HDR 输出）。
 
 struct Camera {
     view_proj: mat4x4<f32>,
@@ -41,15 +41,6 @@ struct ShadowUniform {
 @group(1) @binding(0) var<uniform> shadow_u: ShadowUniform;
 @group(1) @binding(1) var shadow_map: texture_depth_2d;
 @group(1) @binding(2) var shadow_sampler: sampler_comparison;
-
-fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
-    let a = 2.51;
-    let b = 0.03;
-    let c = 2.43;
-    let d = 0.59;
-    let e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
-}
 
 // 无切线缓冲的屏幕空间余切框架法线贴图扰动（Schüler 2013）
 fn perturb_normal(n: vec3<f32>, world_pos: vec3<f32>, uv: vec2<f32>, map_n: vec3<f32>) -> vec3<f32> {
@@ -234,5 +225,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let diffuse = albedo * (1.0 - metal) * (hemi * 0.85 + ndl1 * 1.28 * shadow + ndl2 * 0.34);
     let spec = fresnel * (spec1 + env_refl * (1.0 - rough * 0.76)) + vec3<f32>(coat_spec) + env_refl * coat_fres * 0.38;
 
-    return vec4<f32>(aces_filmic(diffuse + spec + sss + rim * 0.22), obj.base_color.a);
+    return vec4<f32>(diffuse + spec + sss + rim * 0.22, obj.base_color.a);
 }

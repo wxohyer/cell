@@ -315,7 +315,7 @@ impl Simulation {
         // 更新 3D 液面隐式场
         if render_mode == RenderMode::Surface {
             if let Some(sf) = &self.surface_field {
-                sf.encode_build(encoder, queue, dt);
+                sf.encode_build(encoder, queue, dt, &self.step_uniform);
             }
         }
 
@@ -381,12 +381,8 @@ impl Simulation {
             let is_gas_only = self.gas.is_some();
             if !is_gas_only && render_mode == RenderMode::Surface {
                 if let (Some(sf), Some(fsr)) = (&self.surface_field, &self.fluid_surface) {
-                    viewport.copy_background_color(encoder, target);
-                    let mut appearance = self.fluid_appearance;
-                    if !viewport.reflections_enabled {
-                        appearance.fresnel_boost = 0.0;
-                    }
-                    fsr.render(encoder, queue, viewport, target, sf, appearance);
+                    viewport.copy_background_color_and_depth(encoder);
+                    fsr.render(encoder, queue, viewport, target, sf, self.fluid_appearance);
                 }
             } else if !is_gas_only || render_mode != RenderMode::Surface {
                 viewport.render_particles(
@@ -425,8 +421,27 @@ impl Simulation {
         bounds_max: [f32; 3],
         appearance: FluidAppearance,
     ) {
+        self.attach_surface_renderer_with_budget(device, bounds_min, bounds_max, appearance, 1.0);
+    }
+
+    pub fn attach_surface_renderer_with_budget(
+        &mut self,
+        device: &Arc<wgpu::Device>,
+        bounds_min: [f32; 3],
+        bounds_max: [f32; 3],
+        appearance: FluidAppearance,
+        budget_multiplier: f32,
+    ) {
         let range = self.fluid_range();
-        let sf = SurfaceField::new(device, &self.particles, range, bounds_min, bounds_max);
+        let sf = SurfaceField::new(
+            device,
+            &self.particles,
+            &self.integrator.collider_buf,
+            range,
+            bounds_min,
+            bounds_max,
+            budget_multiplier,
+        );
         let fsr = FluidSurfaceRenderer::new(device.clone());
         self.surface_field = Some(sf);
         self.fluid_surface = Some(fsr);

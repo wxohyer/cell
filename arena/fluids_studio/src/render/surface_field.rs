@@ -5,17 +5,19 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 
 use crate::sim::core::particles::{ParticleRange, ParticleSystem};
+use crate::sim::core::primitives::StepUniform;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct FieldUniform {
-    dims: [u32; 4],
-    bricks: [u32; 4],
-    range: [u32; 4],
-    origin_voxel: [f32; 4],
-    params: [f32; 4],
-    meniscus: [f32; 4],
-    bounds_max: [f32; 4],
+    dims: [u32; 4],          // nx, ny, nz, total_voxels
+    bricks: [u32; 4],        // bx, by, bz, total_bricks
+    range: [u32; 4],         // fluid_start, fluid_count, blur_taps, collider_count
+    origin_voxel: [f32; 4],  // grid_origin.xyz, voxel_size
+    params: [f32; 4],        // x=surface_radius_voxels, y=sigma_voxels, z=stretch_dt, w=max_stretch
+    meniscus: [f32; 4],      // x=meniscus_height_m, y=meniscus_width_m, z=vol_scale, w=0
+    container_min: [f32; 4], // xyz=container_min, w=container_enabled
+    container_max: [f32; 4], // xyz=container_max, w=closed_top
 }
 
 pub struct SurfaceField {
@@ -51,18 +53,21 @@ impl SurfaceField {
     pub fn new(
         device: &Arc<wgpu::Device>,
         particles: &ParticleSystem,
+        collider_buf: &wgpu::Buffer,
         fluid_range: ParticleRange,
         bounds_min: [f32; 3],
         bounds_max: [f32; 3],
+        budget_multiplier: f32,
     ) -> Self {
         let count = fluid_range.count;
-        let voxel_budget: f32 = if count < 20_000 {
-            550_000.0
+        let base_budget: f32 = if count < 20_000 {
+            600_000.0
         } else if count < 50_000 {
-            850_000.0
+            900_000.0
         } else {
-            1_150_000.0
+            1_200_000.0
         };
+        let voxel_budget = base_budget * budget_multiplier.max(0.5);
 
         let spacing = 2.0 * particles.particle_radius;
         let pad = spacing * 1.5;
@@ -96,7 +101,7 @@ impl SurfaceField {
         let total_bricks = bx * by * bz;
 
         let sigma_voxels = (0.75 * spacing / voxel_size).clamp(0.7, 2.4);
-        let blur_taps = ((sigma_voxels * 2.2).ceil() as u32).clamp(2, 5);
+        let blur_taps = ((sigma_voxels * 2.5).ceil() as u32).clamp(2, 6);
         let surface_radius_voxels = (spacing * 0.68) / voxel_size;
 
         let rw = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
@@ -315,7 +320,7 @@ impl SurfaceField {
             cache: None,
         });
 
-        // Pass 3c + 4: blur_z_and_finalize
+        // Pass 3c + 4: blur_z_and_finalize（3 个 storage buffer + 1 个 storage texture，严守 <= 8）
         let bz_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sf.bz_bgl"),
             entries: &[
@@ -332,6 +337,7 @@ impl SurfaceField {
                     },
                     count: None,
                 },
+                s_ent(4, true),
             ],
         });
         let blur_z_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -342,6 +348,7 @@ impl SurfaceField {
                 wgpu::BindGroupEntry { binding: 1, resource: blur_b.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: active_bricks.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 4, resource: collider_buf.as_entire_binding() },
             ],
         });
         let bz_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -387,10 +394,18 @@ impl SurfaceField {
         }
     }
 
-    pub fn encode_build(&self, encoder: &mut wgpu::CommandEncoder, queue: &wgpu::Queue, dt: f32) {
+    pub fn encode_build(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        queue: &wgpu::Queue,
+        dt: f32,
+        step: &StepUniform,
+    ) {
         if self.fluid_range.is_empty() {
             return;
         }
+        let r = self.spacing * 0.5;
+        let vol_scale = (self.spacing / self.voxel_size).powi(3);
         let u = FieldUniform {
             dims: [self.dims[0], self.dims[1], self.dims[2], self.total_voxels],
             bricks: [
@@ -399,7 +414,12 @@ impl SurfaceField {
                 self.dims[2].div_ceil(8),
                 self.total_bricks,
             ],
-            range: [self.fluid_range.start, self.fluid_range.count, self.blur_taps, 0],
+            range: [
+                self.fluid_range.start,
+                self.fluid_range.count,
+                self.blur_taps,
+                step.collider_count,
+            ],
             origin_voxel: [self.origin[0], self.origin[1], self.origin[2], self.voxel_size],
             params: [
                 self.surface_radius_voxels,
@@ -407,13 +427,9 @@ impl SurfaceField {
                 dt * 1.4,
                 self.spacing * 3.0,
             ],
-            meniscus: [
-                (self.spacing * 0.8) / self.voxel_size,
-                (self.spacing * 1.25) / self.voxel_size,
-                1.0 / (self.spacing / self.voxel_size).powi(3).max(0.25),
-                0.0,
-            ],
-            bounds_max: [self.bounds_max[0], self.bounds_max[1], self.bounds_max[2], 0.0],
+            meniscus: [r * 1.6, r * 2.5, vol_scale, 0.0],
+            container_min: step.container_min,
+            container_max: step.container_max,
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
 

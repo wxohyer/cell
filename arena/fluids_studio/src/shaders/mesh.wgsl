@@ -1,4 +1,4 @@
-// 通用 PBR 实体网格着色器（纯净丝滑 Charlie 天鹅绒 Sheen + 2048px PCF 软阴影 + 影棚多柔光箱 IBL + 透明玻璃 + ACES）。
+// 通用 PBR 实体网格着色器（纯净丝滑 Charlie 天鹅绒 Sheen + 2048px PCF 软阴影 + 影棚多柔光箱 IBL + 透明玻璃，线性 HDR 输出）。
 
 struct Camera {
     view_proj: mat4x4<f32>,
@@ -30,15 +30,6 @@ struct ShadowUniform {
 @group(1) @binding(0) var<uniform> shadow_u: ShadowUniform;
 @group(1) @binding(1) var shadow_map: texture_depth_2d;
 @group(1) @binding(2) var shadow_sampler: sampler_comparison;
-
-fn aces_filmic(x: vec3<f32>) -> vec3<f32> {
-    let a = 2.51;
-    let b = 0.03;
-    let c = 2.43;
-    let d = 0.59;
-    let e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
-}
 
 // Kulla & Conty 2017 Charlie Sheen 法线分布（匹配 Three.js MeshPhysicalMaterial 天鹅绒光泽）
 fn d_charlie(rough: f32, ndh: f32) -> f32 {
@@ -170,12 +161,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let refl = reflect(-v, n);
     let env_refl = sample_studio_ibl(refl, rough);
 
-    // 半透明玻璃壁
+    // 半透明玻璃壁（超清通透玻璃：正面几乎无雾感，仅在掠射边缘与高光处显现折射轮廓）
     if (obj.base_color.a < 0.98) {
-        let edge_f = pow(1.0 - ndv, 3.2);
-        let glass_alpha = clamp(obj.base_color.a * 0.36 + edge_f * 0.14 + min(spec1 * 0.10, 0.22), 0.0, 0.26);
-        let glass_col = base_rgb * 0.42 + env_refl * (0.09 + edge_f * 0.54) + vec3<f32>(spec1 * 0.65);
-        return vec4<f32>(aces_filmic(glass_col), glass_alpha);
+        let edge_f = pow(1.0 - ndv, 3.6);
+        let glass_alpha = clamp(obj.base_color.a * 0.20 + edge_f * 0.11 + min(spec1 * 0.04, 0.12), 0.0, 0.18);
+        let glass_col = base_rgb * 0.22 + env_refl * (0.04 + edge_f * 0.44) + vec3<f32>(spec1 * 0.42);
+        return vec4<f32>(glass_col, glass_alpha);
     }
 
     // 真实 Charlie Sheen 天鹅绒 BRDF：折峰绯红丝绒泛光 + 折谷深邃酒红暗部
@@ -199,5 +190,5 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let spec = fresnel * (spec1 + env_refl * (1.0 - rough * 0.80) * (0.50 + 0.50 * shadow));
 
     let col = diffuse + spec + sheen_term + rim * (0.12 + 0.38 * metal);
-    return vec4<f32>(aces_filmic(col), obj.base_color.a);
+    return vec4<f32>(col, obj.base_color.a);
 }

@@ -3,7 +3,7 @@
 use bytemuck::{Pod, Zeroable};
 use render::ui::external_image::ExternalImageTarget;
 
-use crate::gpu::viewport_renderer::{VIEWPORT_FORMAT, ViewportRenderer};
+use crate::gpu::viewport_renderer::{SCENE_HDR_FORMAT, ViewportRenderer};
 use crate::sim::gas::GasSystem;
 
 #[repr(C)]
@@ -347,7 +347,7 @@ impl GasVolumeRenderer {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: VIEWPORT_FORMAT,
+                    format: SCENE_HDR_FORMAT,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -454,9 +454,11 @@ impl GasVolumeRenderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         viewport: &ViewportRenderer,
-        target: &ExternalImageTarget,
+        _target: &ExternalImageTarget,
     ) {
-        let Some(depth_view) = viewport.depth_view.as_ref() else {
+        let (Some(depth_view), Some(hdr_view)) =
+            (viewport.depth_view.as_ref(), viewport.scene_hdr_view.as_ref())
+        else {
             return;
         };
         let bg = viewport.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -473,7 +475,7 @@ impl GasVolumeRenderer {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("gas_vol.render_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.render_view(),
+                view: hdr_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {

@@ -3142,4 +3142,45 @@ mod tests {
         assert_eq!(cloth.indices.len(), 15 * 15 * 6);
         assert!(cloth.indices.iter().all(|&idx| (idx as usize) < 256));
     }
+
+    #[test]
+    fn wave_chamber_wraps_past_tau_without_omega_spike_and_uses_1_6x_voxels() {
+        let Some((device, queue)) = create_headless_gpu() else {
+            eprintln!("Skipping headless GPU test: no adapter available");
+            return;
+        };
+        let viewport = ViewportRenderer::new(device.clone());
+        let vals = default_values(PresetId::WaveChamber);
+        let mut sim = build_preset(PresetId::WaveChamber, device.clone(), &queue, &viewport, 10_000, &vals);
+
+        // 1. 验证 1.6x 体素预算生效（10k 粒子下基准 600k * 1.6 = 960k）
+        let sf = sim.surface_field.as_ref().expect("wave-chamber should have surface_field");
+        let total_voxels = sf.dims[0] * sf.dims[1] * sf.dims[2];
+        assert!(
+            total_voxels >= 750_000,
+            "wave-chamber expected 1.6x voxel budget (>= 750k voxels), got {} ({:?})",
+            total_voxels,
+            sf.dims,
+        );
+
+        // 2. 验证连续旋转跨过 2π（speed=0.4 约 15.71s，共推 960 帧 = 16.0s）无 omega 负尖峰
+        let dt = 1.0 / 60.0;
+        let mut wrapped = false;
+        let mut prev_phase = sim.custom_phase;
+        for _ in 0..960 {
+            update_preset_frame(PresetId::WaveChamber, &mut sim, &queue, dt, &vals);
+            if sim.custom_phase < prev_phase {
+                wrapped = true;
+            }
+            prev_phase = sim.custom_phase;
+            for (i, c) in sim.colliders.iter().enumerate() {
+                assert!(
+                    (c.ang_vel[2] - 0.4).abs() < 1e-4,
+                    "collider {i} omega spike detected: {}",
+                    c.ang_vel[2]
+                );
+            }
+        }
+        assert!(wrapped, "wave-chamber should have wrapped past 2π over 16s");
+    }
 }

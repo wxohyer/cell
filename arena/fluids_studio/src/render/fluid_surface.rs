@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use render::ui::external_image::ExternalImageTarget;
 
-use crate::gpu::viewport_renderer::{DEPTH_FORMAT, VIEWPORT_FORMAT, ViewportRenderer};
+use crate::gpu::viewport_renderer::{DEPTH_FORMAT, SCENE_HDR_FORMAT, ViewportRenderer};
 use crate::render::surface_field::SurfaceField;
 
 #[derive(Clone, Copy, Debug)]
@@ -127,6 +127,16 @@ impl FluidSurfaceRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -154,7 +164,7 @@ impl FluidSurfaceRenderer {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: VIEWPORT_FORMAT,
+                    format: SCENE_HDR_FORMAT,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -190,13 +200,16 @@ impl FluidSurfaceRenderer {
         encoder: &mut wgpu::CommandEncoder,
         queue: &wgpu::Queue,
         viewport: &ViewportRenderer,
-        target: &ExternalImageTarget,
+        _target: &ExternalImageTarget,
         field: &SurfaceField,
         appearance: FluidAppearance,
     ) {
-        let (Some(depth_view), Some(bg_view)) =
-            (viewport.depth_view.as_ref(), viewport.bg_color_view.as_ref())
-        else {
+        let (Some(depth_view), Some(hdr_view), Some(bg_view), Some(bg_depth_view)) = (
+            viewport.depth_view.as_ref(),
+            viewport.scene_hdr_view.as_ref(),
+            viewport.bg_color_view.as_ref(),
+            viewport.bg_depth_view.as_ref(),
+        ) else {
             return;
         };
 
@@ -225,7 +238,7 @@ impl FluidSurfaceRenderer {
                 1.0 / field.dims[0] as f32,
                 1.0 / field.dims[1] as f32,
                 1.0 / field.dims[2] as f32,
-                0.0,
+                if viewport.reflections_enabled { 1.0 } else { 0.0 },
             ],
         };
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
@@ -240,13 +253,14 @@ impl FluidSurfaceRenderer {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&field.sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(bg_view) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.bg_sampler) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(bg_depth_view) },
             ],
         });
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("fluid_surface.render_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.render_view(),
+                view: hdr_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {

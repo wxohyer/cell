@@ -225,10 +225,7 @@ impl ActivityBarStyle {
             item_height: 48.0,
             icon_size: 24.0,
             indicator_width: 2.0,
-            background: match theme.mode {
-                eui::ThemeMode::Dark => theme.palette.field,
-                eui::ThemeMode::Light => theme.palette.surface,
-            },
+            background: theme.palette.surface,
             hover_background: theme.palette.elevated,
             pressed_background: theme.palette.field,
             active_foreground: active,

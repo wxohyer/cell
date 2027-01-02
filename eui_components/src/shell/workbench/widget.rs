@@ -12,7 +12,8 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use crate::{ActivityBar, SideBarHeaderAction, SideBarHost};
 use super::types::{
     SideBarPageDragCandidate, SideBarPageDragOutcome, SideBarSlot, WorkbenchGeometry,
-    WorkbenchRegion, WorkbenchStyle, color32_to_rgba, rect_contains, rect_xywh, zero_at,
+    WorkbenchRegion, WorkbenchSide, WorkbenchStyle, color32_to_rgba, rect_contains, rect_xywh,
+    zero_at, zero_rect,
 };
 use super::{Workbench, arrange_region};
 
@@ -161,6 +162,62 @@ impl Workbench {
                 .panel_border_surface_style()
                 .build_instance(rect, 1.0, 0.0, Vec2::ZERO, 0.0, 0.0, 0.0, 1.0, false, 0.0);
             renderer.draw_surface(inst);
+        }
+    }
+
+    fn has_visible_activity_bar(&self) -> bool {
+        self.activity_bar.is_some()
+            && self.geometry.activity_bar.width() > 0.0
+            && self.geometry.activity_bar.height() > 0.0
+    }
+
+    fn has_visible_primary_side_bar(&self) -> bool {
+        self.geometry.primary_side_bar.width() > 0.0 && self.geometry.primary_side_bar.height() > 0.0
+    }
+
+    /// Computes the unified outer frame covering ActivityBar + PrimarySideBar as a single
+    /// VS Code-aligned panel when both are visible (or whichever one is currently visible).
+    fn primary_frame_rect(&self) -> Rect {
+        let has_activity = self.has_visible_activity_bar();
+        let has_primary = self.has_visible_primary_side_bar();
+        match (has_activity, has_primary) {
+            (true, true) => {
+                let a = self.geometry.activity_bar;
+                let p = self.geometry.primary_side_bar;
+                Rect::from_min_max(
+                    Vec2::new(a.min.x.min(p.min.x), a.min.y.min(p.min.y)),
+                    Vec2::new(a.max.x.max(p.max.x), a.max.y.max(p.max.y)),
+                )
+            }
+            (false, true) => self.geometry.primary_side_bar,
+            (true, false) => self.geometry.activity_bar,
+            (false, false) => zero_rect(),
+        }
+    }
+
+    fn render_activity_primary_divider(&self, renderer: &mut Renderer, frame_rect: Rect) {
+        let bw = self.style.region_border_width;
+        if !self.has_visible_activity_bar() || !self.has_visible_primary_side_bar() || bw <= 0.0 {
+            return;
+        }
+        let (x0, x1) = match self.layout_state.primary_side {
+            WorkbenchSide::Left => (
+                self.geometry.activity_bar.max.x - bw,
+                self.geometry.activity_bar.max.x,
+            ),
+            WorkbenchSide::Right => (
+                self.geometry.activity_bar.min.x,
+                self.geometry.activity_bar.min.x + bw,
+            ),
+        };
+        let y0 = frame_rect.min.y + bw;
+        let y1 = frame_rect.max.y - bw;
+        if y1 > y0 && x1 > x0 {
+            renderer.draw_rect(
+                Rect::from_min_max(Vec2::new(x0, y0), Vec2::new(x1, y1)),
+                Some(self.style.border),
+                None,
+            );
         }
     }
 
@@ -389,17 +446,16 @@ impl Widget for Workbench {
             }
             return;
         }
-        {
-            let (rect, color) = (self.geometry.activity_bar, self.style.activity_background);
-            if rect.width() > 0.0 && rect.height() > 0.0 {
-                renderer.draw_rect(rect, Some(color), None);
-            }
-        }
+        let has_activity = self.has_visible_activity_bar();
+        let has_primary = self.has_visible_primary_side_bar();
+        let primary_frame = self.primary_frame_rect();
+        let primary_fill = if has_primary {
+            self.style.side_bar_background
+        } else {
+            self.style.activity_background
+        };
         for (rect, color) in [
-            (
-                self.geometry.primary_side_bar,
-                self.style.side_bar_background,
-            ),
+            (primary_frame, primary_fill),
             (self.geometry.editor, self.style.editor_background),
             (
                 self.geometry.secondary_side_bar,
@@ -411,14 +467,24 @@ impl Widget for Workbench {
         }
         renderer.render_widget(&self.title_bar);
         renderer.render_widget(&self.bottom_bar);
-        if let Some(child) = &self.activity_bar {
-            renderer.render_widget(child.as_ref());
+        if primary_frame.width() > 0.0 && primary_frame.height() > 0.0 {
+            let radius = self.style.region_corner_radius.max(0.0);
+            let render_primary_unit = |r: &mut Renderer| {
+                if has_activity
+                    && let Some(child) = &self.activity_bar
+                {
+                    r.render_widget(child.as_ref());
+                }
+                if has_primary {
+                    r.render_widget(self.primary_side_bar.as_ref());
+                }
+            };
+            if radius > 0.0 {
+                renderer.render_clipped_rounded(primary_frame, radius, render_primary_unit);
+            } else {
+                render_primary_unit(renderer);
+            }
         }
-        self.render_panel_child(
-            renderer,
-            self.geometry.primary_side_bar,
-            self.primary_side_bar.as_ref(),
-        );
         self.render_panel_child(renderer, self.geometry.editor, self.editor.as_ref());
         self.render_panel_child(
             renderer,
@@ -426,11 +492,12 @@ impl Widget for Workbench {
             self.secondary_side_bar.as_ref(),
         );
         self.render_panel_child(renderer, self.geometry.panel, self.panel.as_ref());
-        // Activity Bar and Status Bar deliberately remain frameless. The four
-        // content panels mask any child overflow at their four rounded corners
-        // and then draw their crisp rounded border via SDF Surface.
+        // ActivityBar and PrimarySideBar form a single unified panel separated by a
+        // crisp 1px vertical divider; mask all four outer corners of each panel frame
+        // and draw its SDF rounded border on top.
+        self.render_activity_primary_divider(renderer, primary_frame);
         for rect in [
-            self.geometry.primary_side_bar,
+            primary_frame,
             self.geometry.editor,
             self.geometry.secondary_side_bar,
             self.geometry.panel,

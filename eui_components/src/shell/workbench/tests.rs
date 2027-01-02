@@ -5047,3 +5047,101 @@ fn workbench_panels_render_via_surface_with_synced_radii_and_borders() {
         to_rgba(light.palette.surface)
     );
 }
+
+#[test]
+fn activity_bar_and_primary_side_bar_share_unified_surface_frame_with_vertical_divider() {
+    use crate::ActivityBarStyle;
+    let dark = Theme::dark();
+    let light = Theme::light();
+    assert_eq!(ActivityBarStyle::from_theme(&dark).background, dark.palette.surface);
+    assert_eq!(ActivityBarStyle::from_theme(&light).background, light.palette.surface);
+
+    let mut font = FontAtlas::default();
+    for side in [WorkbenchSide::Left, WorkbenchSide::Right] {
+        let mut wb = Workbench::new(
+            Box::new(Label::new("Primary")),
+            Box::new(Label::new("Editor")),
+            Box::new(Label::new("Secondary")),
+            Box::new(Label::new("Panel")),
+        );
+        wb.set_activity_bar(Some(Box::new(ActivityBar::new())));
+        wb.set_primary_side(side);
+        wb.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+        let activity = wb.region_bounds(WorkbenchRegion::ActivityBar);
+        let primary = wb.region_bounds(WorkbenchRegion::PrimarySideBar);
+        let unified = Rect::from_min_max(
+            Vec2::new(activity.min.x.min(primary.min.x), activity.min.y.min(primary.min.y)),
+            Vec2::new(activity.max.x.max(primary.max.x), activity.max.y.max(primary.max.y)),
+        );
+
+        let mut renderer = Renderer::new(&mut font, None);
+        wb.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+
+        // Unified fill + border Surfaces span the full ActivityBar + PrimarySideBar union.
+        let unified_center = (unified.min + unified.max) * 0.5;
+        let unified_half = unified.size() * 0.5;
+        let unified_surfaces: Vec<_> = mesh
+            .surfaces
+            .iter()
+            .filter(|s| {
+                (s.instance.rect[0] - unified_center.x).abs() < 0.01
+                    && (s.instance.rect[1] - unified_center.y).abs() < 0.01
+                    && (s.instance.rect[2] - unified_half.x).abs() < 0.01
+                    && (s.instance.rect[3] - unified_half.y).abs() < 0.01
+            })
+            .collect();
+        assert_eq!(
+            unified_surfaces.len(),
+            2,
+            "expected unified fill + border Surface for ActivityBar+PrimarySideBar on {side:?}"
+        );
+        assert_eq!(unified_surfaces[0].instance.shape_cfg[1], 0.0);
+        assert_eq!(
+            unified_surfaces[1].instance.shape_cfg[1],
+            wb.style().region_border_width
+        );
+
+        // No standalone border Surface on PrimarySideBar alone when ActivityBar is attached.
+        let primary_center = (primary.min + primary.max) * 0.5;
+        let primary_half = primary.size() * 0.5;
+        let standalone_primary_surfaces = mesh
+            .surfaces
+            .iter()
+            .filter(|s| {
+                (s.instance.rect[0] - primary_center.x).abs() < 0.01
+                    && (s.instance.rect[1] - primary_center.y).abs() < 0.01
+                    && (s.instance.rect[2] - primary_half.x).abs() < 0.01
+                    && (s.instance.rect[3] - primary_half.y).abs() < 0.01
+            })
+            .count();
+        assert_eq!(standalone_primary_surfaces, 0);
+
+        // Crisp 1px vertical divider sits on the exact inner seam between ActivityBar and PrimarySideBar.
+        let bw = wb.style().region_border_width;
+        let expected_x0 = match side {
+            WorkbenchSide::Left => activity.max.x - bw,
+            WorkbenchSide::Right => activity.min.x,
+        };
+        let expected_x1 = expected_x0 + bw;
+        let expected_y0 = unified.min.y + bw;
+        let expected_y1 = unified.max.y - bw;
+        let border_color = wb.style().border;
+        let has_divider = mesh.vertices.as_chunks::<4>().0.iter().any(|quad| {
+            let min_x = quad.iter().map(|v| v.pos.x).fold(f32::INFINITY, f32::min);
+            let max_x = quad.iter().map(|v| v.pos.x).fold(f32::NEG_INFINITY, f32::max);
+            let min_y = quad.iter().map(|v| v.pos.y).fold(f32::INFINITY, f32::min);
+            let max_y = quad.iter().map(|v| v.pos.y).fold(f32::NEG_INFINITY, f32::max);
+            (min_x - expected_x0).abs() < 0.01
+                && (max_x - expected_x1).abs() < 0.01
+                && (min_y - expected_y0).abs() < 0.01
+                && (max_y - expected_y1).abs() < 0.01
+                && quad.iter().all(|v| v.color == border_color)
+        });
+        assert!(
+            has_divider,
+            "expected 1px vertical divider between ActivityBar and PrimarySideBar on {side:?}"
+        );
+    }
+}

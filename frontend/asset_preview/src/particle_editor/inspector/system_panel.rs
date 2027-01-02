@@ -28,6 +28,7 @@ pub(super) enum Control {
     Filter,
     Mode,
     EmitterPath,
+    InitialTrail,
     TimedEmission,
     EmitterShape,
     ColliderShape,
@@ -66,6 +67,7 @@ enum Group {
     ColorRamp,
     Emitter,
     PathMotion,
+    InitialTrail,
     StaticEmitter,
     EmissionWindow,
     Continuous,
@@ -251,6 +253,9 @@ impl Builder<'_> {
         let mut motion = fire_motion::fields(self.numbers);
         let progress = text_row(&mut motion, "进度采样");
         add_note_row(&mut motion, "等时采样，如 0, 0.25, 1。留空匀速。");
+        self.check(&mut motion, "开场拖尾", Control::InitialTrail);
+        let trail = fire_motion::trail_fields(self.numbers);
+        self.group(&mut motion, Group::InitialTrail, trail);
         self.group(&mut body, Group::PathMotion, motion);
         let mut timing = inspector_vbox();
         self.check(&mut timing, "定时发射", Control::TimedEmission);
@@ -709,6 +714,11 @@ impl SystemPanel {
                     {
                         fire_motion::refresh(scene, id, asset, object, generation, writable);
                     }
+                } else if control == Control::InitialTrail {
+                    let checked = item
+                        .and_then(|o| o.motion.as_ref())
+                        .is_some_and(|m| m.initial_trail.is_some());
+                    checkbox(scene, id, checked, writable);
                 } else if control == Control::Target {
                     if let Some(FireObjectKind::Force(f)) = kind
                         && let Some(ids) = &f.targets
@@ -803,6 +813,9 @@ impl Group {
             | (Self::Force, Some(Force(_)))
             | (Self::Collider, Some(Collider(_))) => true,
             (Self::PathMotion, Some(Emitter(_))) => item.is_some_and(|o| o.motion.is_some()),
+            (Self::InitialTrail, Some(Emitter(_))) => {
+                item.is_some_and(|o| o.motion.as_ref().is_some_and(|m| m.initial_trail.is_some()))
+            }
             (Self::StaticEmitter, Some(Emitter(e))) => {
                 !e.burst_mode && item.is_some_and(|o| o.motion.is_none())
             }
@@ -1009,6 +1022,23 @@ impl Control {
             return Ok(true);
         }
         let kind = object.and_then(|i| sim.objects.get(i)).map(|o| &o.kind);
+        if self == Self::InitialTrail {
+            let Some(item) = object.and_then(|i| sim.objects.get_mut(i)) else {
+                return Ok(false);
+            };
+            let (FireObjectKind::Emitter(e), Some(motion)) = (&item.kind, &mut item.motion) else {
+                return Ok(false);
+            };
+            if e.burst_mode {
+                return Ok(false);
+            }
+            let enabled = next == 1;
+            if motion.initial_trail.is_some() == enabled {
+                return Ok(false);
+            }
+            motion.initial_trail = enabled.then(cell_3d::effects::FireInitialTrail::default);
+            return Ok(true);
+        }
         let Some((labels, current)) = self.value(sim, kind) else {
             return Ok(false);
         };

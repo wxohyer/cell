@@ -221,6 +221,7 @@ pub struct FirePathBindings {
     moving: Vec<(LocalId, ObjectId)>,
     only_moving: bool,
     solids: Vec<(LocalId, Collider, [f32; 3], [f32; 3])>,
+    last_poses: std::cell::RefCell<BTreeMap<ObjectId, ([f32; 3], f32)>>,
 }
 
 impl FirePathBindings {
@@ -243,6 +244,60 @@ impl FirePathBindings {
 
     pub fn only_moving(&self) -> bool {
         self.only_moving
+    }
+
+    pub fn clear_sweeps(&self, scene: &mut FireSimulation) {
+        self.last_poses.borrow_mut().clear();
+        scene.clear_emitter_sweeps();
+    }
+
+    /// 收集当前所有启用且配置了开场拖尾的移动发射器历史轨迹段。
+    pub fn collect_initial_trail(
+        &self,
+        scene: &FireSimulation,
+        sampler: &FirePathSampler,
+        elapsed_steps: u64,
+    ) -> (Vec<cell_fire::library::handles::TrailSegment>, u32) {
+        let trailing_emitters: Vec<_> = self
+            .moving
+            .iter()
+            .filter_map(|(object, id)| {
+                let trail = sampler.initial_trail(object)?;
+                let preview = scene.emitter_preview(*id)?;
+                if preview.burst_mode {
+                    return None;
+                }
+                Some((object, preview, trail))
+            })
+            .collect();
+        if trailing_emitters.is_empty() {
+            return (Vec::new(), 0);
+        }
+        let per_emitter_max = (cell_fire::library::handles::MAX_TRAIL_SEGMENTS
+            / trailing_emitters.len())
+        .max(4);
+        let mut segments = Vec::new();
+        let mut max_relax = 0_u32;
+        for (object, preview, trail) in trailing_emitters {
+            max_relax = max_relax.max(trail.relax_steps);
+            let samples =
+                sampler.sample_trail_history(object, elapsed_steps, trail, per_emitter_max);
+            for sample in samples {
+                segments.push(cell_fire::library::handles::TrailSegment {
+                    start: sample.start,
+                    end: sample.end,
+                    start_radius: sample.start_radius,
+                    end_radius: sample.end_radius,
+                    start_age: sample.start_age,
+                    end_age: sample.end_age,
+                    emission: preview.options.emission,
+                    velocity: sample.velocity,
+                    spread_rate: trail.spread_rate,
+                    turbulence: trail.turbulence,
+                });
+            }
+        }
+        (segments, max_relax)
     }
 
     /// Pass animated solids once, as kinematic boundaries, never as duplicate static masks.
@@ -321,12 +376,36 @@ impl FirePathBindings {
             .ok_or("烟火路径采样与当前发射器不匹配")?;
             // Keep the current effective emission and velocity, including Blueprint overrides.
             let mut source = scene.emitter_preview(*id).ok_or("烟火路径发射器不存在")?;
+            let active_now = ignition && elapsed.is_some() && active;
             source.position = position;
             source.options.radius = radius;
-            source.options.active = ignition && elapsed.is_some() && active;
+            source.options.active = active_now;
             scene
                 .configure_emitter_preview(*id, source)
                 .map_err(|e| e.to_string())?;
+            let mut last_poses = self.last_poses.borrow_mut();
+            if active_now {
+                let sweep = last_poses
+                    .get(id)
+                    .copied()
+                    .filter(|&(prev_pos, prev_radius)| {
+                        let dist = (0..3)
+                            .map(|axis| (position[axis] - prev_pos[axis]).powi(2))
+                            .sum::<f32>()
+                            .sqrt();
+                        let max_jump = (radius.max(prev_radius) * 16.0).max(6.0);
+                        dist > 1e-4 && dist <= max_jump
+                    });
+                scene
+                    .set_emitter_sweep_previous(*id, sweep)
+                    .map_err(|e| e.to_string())?;
+                last_poses.insert(*id, (position, radius));
+            } else {
+                last_poses.remove(id);
+                scene
+                    .set_emitter_sweep_previous(*id, None)
+                    .map_err(|e| e.to_string())?;
+            }
         }
         Ok(())
     }
@@ -464,6 +543,7 @@ mod tests {
             window: [4, 12],
             progress: Vec::new(),
             end_scale: 0.5,
+            initial_trail: None,
         });
         let mut disabled = definition.objects[0].clone();
         disabled.id = LocalId::new("disabled").unwrap();

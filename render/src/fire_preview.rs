@@ -401,6 +401,18 @@ impl FirePreview {
         self.step_with(scene, |scene, solver| scene.update(FIXED_DT, solver))
     }
 
+    /// 一次性写入历史拖尾初场并执行短松弛，实现开场即见长拖尾。
+    pub fn seed_trail(
+        &mut self,
+        scene: &mut FireSimulation,
+        segments: &[cell_fire::library::handles::TrailSegment],
+        relax_steps: u32,
+    ) -> Result<()> {
+        self.prepare(scene)?;
+        let solver = self.solver.as_mut().context("稀疏烟火预览尚未准备")?;
+        scene.seed_trail(solver, segments, relax_steps)
+    }
+
     pub fn step_with<T>(
         &mut self,
         scene: &mut FireSimulation,

@@ -43,6 +43,7 @@ struct Layer {
     bodies: Arc<SceneBodies>,
     collisions: CollisionHistory,
     step: u32,
+    seeded_initial_trail: bool,
     run: Option<FireRun>,
     last_ray_budget: Option<FireRayBudget>,
     flow: particles::ParticleFlow,
@@ -183,12 +184,38 @@ impl Layer {
             self.progress = ProgressHistory::default();
             self.run = None;
             self.step = 0;
+            self.seeded_initial_trail = false;
         }
         // Even the first run origin must come from a presented draw. A newly
         // allocated layer may have been prepared, then deferred, at another time.
         let target = self.target().ok_or("烟火目标时间无效")?;
         self.run.get_or_insert_with(|| FireRun::start(&self.draw));
-        let count = (target.step - self.step).min(STEPS_PER_PRESENT);
+        let mut seeded_now = false;
+        if self.step == 0
+            && !self.seeded_initial_trail
+            && self.draw.path_sampler.has_initial_trail()
+        {
+            self.seeded_initial_trail = true;
+            let (segments, relax_steps) = self.paths.collect_initial_trail(
+                &self.scene,
+                &self.draw.path_sampler,
+                u64::from(target.step),
+            );
+            if !segments.is_empty() {
+                self.paths.configure_step(
+                    &mut self.scene,
+                    &self.draw.path_sampler,
+                    Some(u64::from(target.step)),
+                    true,
+                )?;
+                self.gpu
+                    .seed_trail(&mut self.scene, &segments, relax_steps)
+                    .map_err(|e| e.to_string())?;
+                self.step = target.step.max(1);
+                seeded_now = true;
+            }
+        }
+        let count = target.step.saturating_sub(self.step).min(STEPS_PER_PRESENT);
         if count == 0 {
             // A paused edit changes the next starting pose, never the simulation time.
             self.collisions
@@ -227,7 +254,7 @@ impl Layer {
         self.progress.record(&self.draw, &target, self.step);
         // Even the final step must be drawn once if a seek ended on a paused frame.
         let readback = self.flow.capture(&self.gpu);
-        Ok(count != 0 || readback)
+        Ok(seeded_now || count != 0 || readback)
     }
 }
 
@@ -369,6 +396,7 @@ impl SceneFireRenderer {
                         last_ray_budget: None,
                         flow: Default::default(),
                         step: 0,
+                        seeded_initial_trail: false,
                         run: None,
                     }
                 };

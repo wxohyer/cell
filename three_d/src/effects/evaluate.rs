@@ -1188,6 +1188,71 @@ impl FirePathSampler {
         !self.progress.is_empty()
     }
 
+    pub fn initial_trail(&self, object_id: &LocalId) -> Option<FireInitialTrail> {
+        self.sources
+            .get(object_id)
+            .and_then(|(motion, _, _)| motion.initial_trail)
+    }
+
+    pub fn has_initial_trail(&self) -> bool {
+        self.sources
+            .values()
+            .any(|(motion, _, _)| motion.initial_trail.is_some())
+    }
+
+    /// 沿历史路径采样开场拖尾轨迹段。开放路径在 t=0 起点处沿初始切线反向匀速外推，闭合循环路径按周期回卷。
+    pub fn sample_trail_history(
+        &self,
+        object_id: &LocalId,
+        elapsed_steps: u64,
+        trail: FireInitialTrail,
+        max_segments: usize,
+    ) -> Vec<FireTrailSample> {
+        let Some((motion, radius, path)) = self.sources.get(object_id) else {
+            return Vec::new();
+        };
+        if !(trail.duration_seconds.is_finite() && trail.duration_seconds > 0.0) || max_segments == 0
+        {
+            return Vec::new();
+        }
+        let current_tick = self.tick(elapsed_steps);
+        let segment_count = ((trail.duration_seconds * 16.0).ceil() as usize)
+            .clamp(8, max_segments.clamp(1, 64));
+        let duration_ticks = f64::from(trail.duration_seconds) * f64::from(TICK_RATE);
+        let dt_seg = trail.duration_seconds / segment_count as f32;
+        let sample_at = |tick_val: f64| -> ([f32; 3], f32) {
+            let (pos, phase) =
+                motion.pose_extrapolated(path, tick_val, self.looping, f64::from(self.duration));
+            let clamped = phase.clamp(0.0, 1.0);
+            let eased = (clamped * clamped * (3.0 - 2.0 * clamped)) as f32;
+            let r = radius * (1.0 + (motion.end_scale - 1.0) * eased);
+            (pos, r)
+        };
+        let mut samples = Vec::with_capacity(segment_count);
+        for i in 0..segment_count {
+            let u0 = i as f64 / segment_count as f64;
+            let u1 = (i + 1) as f64 / segment_count as f64;
+            let age0 = trail.duration_seconds * (1.0 - u0 as f32);
+            let age1 = trail.duration_seconds * (1.0 - u1 as f32);
+            let t0 = current_tick - duration_ticks * (1.0 - u0);
+            let t1 = current_tick - duration_ticks * (1.0 - u1);
+            let (p0, r0) = sample_at(t0);
+            let (p1, r1) = sample_at(t1);
+            let inv_dt = 1.0 / dt_seg.max(1e-4);
+            let velocity = std::array::from_fn(|axis| (p1[axis] - p0[axis]) * inv_dt);
+            samples.push(FireTrailSample {
+                start: p0,
+                end: p1,
+                start_radius: r0,
+                end_radius: r1,
+                start_age: age0,
+                end_age: age1,
+                velocity,
+            });
+        }
+        samples
+    }
+
     pub fn sample(&self, object_id: &LocalId, elapsed_steps: u64) -> Option<([f32; 3], f32, bool)> {
         self.sample_pose(
             object_id,
@@ -1239,21 +1304,80 @@ impl FirePathSampler {
         Some((center, r, (start..end).contains(&tick)))
     }
 }
+
+/// 历史路径采样得到的一段开场拖尾轨迹（处于烟火模拟局部坐标系）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FireTrailSample {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub start_radius: f32,
+    pub end_radius: f32,
+    pub start_age: f32,
+    pub end_age: f32,
+    pub velocity: [f32; 3],
+}
+
 impl FirePathMotion {
     fn pose(&self, path: &CompiledPath, tick: f64) -> ([f32; 3], f64) {
         let motion = self;
         let [start, end] = motion.window.map(f64::from);
         let phase = ((tick - start) / (end - start)).clamp(0., 1.);
-        let distance = if motion.progress.len() >= 2 {
-            let x = phase * (motion.progress.len() - 1) as f64;
-            let i = (x as usize).min(motion.progress.len() - 2);
-            let a = f64::from(motion.progress[i]);
-            a + (f64::from(motion.progress[i + 1]) - a) * (x - i as f64)
-        } else {
-            phase
-        };
+        let distance = self.distance_for_phase(phase);
         (Self::point_at(path, distance), phase)
     }
+
+    fn distance_for_phase(&self, phase: f64) -> f64 {
+        if self.progress.len() >= 2 {
+            let x = phase * (self.progress.len() - 1) as f64;
+            let i = (x as usize).min(self.progress.len() - 2);
+            let a = f64::from(self.progress[i]);
+            a + (f64::from(self.progress[i + 1]) - a) * (x - i as f64)
+        } else {
+            phase
+        }
+    }
+
+    fn pose_extrapolated(
+        &self,
+        path: &CompiledPath,
+        tick: f64,
+        looping: bool,
+        duration: f64,
+    ) -> ([f32; 3], f64) {
+        let [start, end] = self.window.map(f64::from);
+        let span = (end - start).max(1.0);
+        let resolved_tick = if looping && duration > 0.0 {
+            let wrapped = tick.rem_euclid(duration);
+            if wrapped >= start && wrapped <= end {
+                wrapped
+            } else {
+                tick
+            }
+        } else {
+            tick
+        };
+        if resolved_tick >= start && resolved_tick <= end {
+            return self.pose(path, resolved_tick);
+        }
+        // 在起点之前或终点之外沿首尾切线匀速外推，确保开放路径 t=0 也能呈现完整历史拖尾。
+        let eps = 0.01_f64;
+        if resolved_tick < start {
+            let p0 = Self::point_at(path, self.distance_for_phase(0.0));
+            let p1 = Self::point_at(path, self.distance_for_phase(eps));
+            let dt_ticks = resolved_tick - start;
+            let factor = (dt_ticks / (eps * span)) as f32;
+            let pos = std::array::from_fn(|axis| p0[axis] + (p1[axis] - p0[axis]) * factor);
+            (pos, 0.0)
+        } else {
+            let p0 = Self::point_at(path, self.distance_for_phase(1.0 - eps));
+            let p1 = Self::point_at(path, self.distance_for_phase(1.0));
+            let dt_ticks = resolved_tick - end;
+            let factor = (dt_ticks / (eps * span)) as f32;
+            let pos = std::array::from_fn(|axis| p1[axis] + (p1[axis] - p0[axis]) * factor);
+            (pos, 1.0)
+        }
+    }
+
     fn point_at(path: &CompiledPath, distance: f64) -> [f32; 3] {
         transform_point(path.transform.matrix(), path.sample(distance, 0., 0.)).map(|v| v as f32)
     }

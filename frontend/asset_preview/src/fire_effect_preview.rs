@@ -78,6 +78,7 @@ struct FireLayer {
     paths: FirePathBindings,
     gpu: Option<(Arc<wgpu::Device>, FirePreview)>,
     tick: u64,
+    seeded_initial_trail: bool,
     run: Option<FireRun>,
     restart: bool,
     caught_up: bool,
@@ -197,6 +198,7 @@ impl FireLayer {
             }
             self.view.apply(&mut self.scene);
             self.tick = 0;
+            self.seeded_initial_trail = false;
             self.step_ms = None;
             self.restart = false;
             changed = true;
@@ -212,6 +214,27 @@ impl FireLayer {
             self.tick = tick;
             self.step_ms = None;
             changed = true;
+        }
+        if self.tick == 0
+            && !self.seeded_initial_trail
+            && !self.view.extinguished
+            && self.sampler.has_initial_trail()
+        {
+            self.seeded_initial_trail = true;
+            let (segments, relax_steps) =
+                self.paths
+                    .collect_initial_trail(&self.scene, &self.sampler, target);
+            if !segments.is_empty() {
+                self.paths
+                    .configure_step(&mut self.scene, &self.sampler, Some(target), true)?;
+                let start = Instant::now();
+                gpu.seed_trail(&mut self.scene, &segments, relax_steps)
+                    .map_err(|e| e.to_string())?;
+                self.step_ms = Some(start.elapsed().as_secs_f64() * 1000.0);
+                self.tick = target.max(1);
+                self.caught_up = true;
+                changed = true;
+            }
         }
         let count = steps_due(self.tick, target, realtime && self.tick >= warm);
         if count > 0 {
@@ -633,6 +656,7 @@ impl FireEffectPreview {
                     sampler,
                     gpu: None,
                     tick: 0,
+                    seeded_initial_trail: false,
                     run: None,
                     restart: false,
                     caught_up: false,
@@ -921,6 +945,7 @@ mod tests {
             path: asset.paths[path].id.clone(),
             window: [0, 20],
             end_scale: 0.5,
+            initial_trail: None,
         });
         let mut preview = FireEffectPreview::default();
         preview.update(&asset).unwrap();

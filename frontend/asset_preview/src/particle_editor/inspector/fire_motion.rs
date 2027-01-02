@@ -1,12 +1,16 @@
 //! 烟火球源、圆盘或独立碰撞体沿曲线移动。绑定与数值编辑均只操作当前属性草稿。
 use super::*;
-use cell_3d::effects::{FireObject, FireObjectKind, FirePathMotion, FireShape};
+use cell_3d::effects::{FireInitialTrail, FireObject, FireObjectKind, FirePathMotion, FireShape};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FirePathField {
     Start,
     End,
     EndScale,
+    TrailDuration,
+    TrailSpread,
+    TrailTurbulence,
+    TrailRelax,
     ColliderStart,
     ColliderEnd,
 }
@@ -30,6 +34,41 @@ pub(super) fn fields(numbers: &mut Vec<(FieldSpec, WidgetId)>) -> eui::VBox {
     );
     add_note_row(&mut body, "每秒 120 tick，起始半径取下方的「半径」。");
     add_note_row(&mut body, "终点半径 = 半径 × 末端扩散，范围 0.01 到 16。");
+    body
+}
+
+pub(super) fn trail_fields(numbers: &mut Vec<(FieldSpec, WidgetId)>) -> eui::VBox {
+    use FirePathField::*;
+    let mut body = inspector_vbox();
+    add_num_row(
+        &mut body,
+        numbers,
+        "拖尾时长",
+        fspec(NumField::FirePath(TrailDuration), 0.05, 10., 0.05, false),
+        Some("s"),
+    );
+    add_num_row(
+        &mut body,
+        numbers,
+        "拖尾扩散",
+        fspec(NumField::FirePath(TrailSpread), 0., 5., 0.05, false),
+        Some("m/s"),
+    );
+    add_num_row(
+        &mut body,
+        numbers,
+        "卷曲扰动",
+        fspec(NumField::FirePath(TrailTurbulence), 0., 2., 0.05, false),
+        None,
+    );
+    add_num_row(
+        &mut body,
+        numbers,
+        "松弛步数",
+        fspec(NumField::FirePath(TrailRelax), 0., 6., 1., true),
+        Some("步"),
+    );
+    add_note_row(&mut body, "首帧直接注入历史轨迹并短松弛，无需逐帧等待。");
     body
 }
 
@@ -94,6 +133,7 @@ pub(super) fn bind(asset: &mut EffectAsset, i: usize, j: usize, next: usize) -> 
             } else {
                 0.4_f32.max(min_scale)
             },
+            initial_trail: None,
         });
     }
     emitter.burst_mode = false;
@@ -132,6 +172,7 @@ pub(super) fn bind_collider(
             window: [0, asset.duration_ticks],
             progress: Vec::new(),
             end_scale: 1.,
+            initial_trail: None,
         });
     }
     Ok(true)
@@ -168,6 +209,10 @@ impl FirePathField {
             Self::Start | Self::ColliderStart => motion.window[0].into(),
             Self::End | Self::ColliderEnd => motion.window[1].into(),
             Self::EndScale => motion.end_scale.into(),
+            Self::TrailDuration => motion.initial_trail?.duration_seconds.into(),
+            Self::TrailSpread => motion.initial_trail?.spread_rate.into(),
+            Self::TrailTurbulence => motion.initial_trail?.turbulence.into(),
+            Self::TrailRelax => motion.initial_trail?.relax_steps.into(),
         })
     }
 
@@ -225,6 +270,42 @@ impl FirePathField {
                     return Ok(false);
                 }
                 motion.end_scale = scale;
+            }
+            Self::TrailDuration | Self::TrailSpread | Self::TrailTurbulence | Self::TrailRelax => {
+                let trail = motion
+                    .initial_trail
+                    .get_or_insert_with(FireInitialTrail::default);
+                match self {
+                    Self::TrailDuration => {
+                        let next = (value as f32).clamp(0.05, 10.0);
+                        if trail.duration_seconds == next {
+                            return Ok(false);
+                        }
+                        trail.duration_seconds = next;
+                    }
+                    Self::TrailSpread => {
+                        let next = (value as f32).clamp(0.0, 5.0);
+                        if trail.spread_rate == next {
+                            return Ok(false);
+                        }
+                        trail.spread_rate = next;
+                    }
+                    Self::TrailTurbulence => {
+                        let next = (value as f32).clamp(0.0, 2.0);
+                        if trail.turbulence == next {
+                            return Ok(false);
+                        }
+                        trail.turbulence = next;
+                    }
+                    Self::TrailRelax => {
+                        let next = (value.round() as u32).min(6);
+                        if trail.relax_steps == next {
+                            return Ok(false);
+                        }
+                        trail.relax_steps = next;
+                    }
+                    _ => unreachable!(),
+                }
             }
         }
         Ok(true)

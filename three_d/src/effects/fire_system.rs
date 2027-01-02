@@ -341,6 +341,27 @@ impl FireSimulationDefinition {
     }
 }
 
+/// 移动烟火发射器的开场拖尾初场配置（无需逐帧预跑即可在首帧呈现长拖尾）。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FireInitialTrail {
+    pub duration_seconds: f32,
+    pub spread_rate: f32,
+    pub turbulence: f32,
+    pub relax_steps: u32,
+}
+
+impl Default for FireInitialTrail {
+    fn default() -> Self {
+        Self {
+            duration_seconds: 2.0,
+            spread_rate: 0.35,
+            turbulence: 0.6,
+            relax_steps: 2,
+        }
+    }
+}
+
 /// Continuous sphere, disk or translating collider driven by a shared curve in the simulation's local frame.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -351,4 +372,11 @@ pub struct FirePathMotion {
     /// Uniform time samples of normalized arc distance, e.g. from a model clip.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub progress: Vec<f32>,
+    /// Optional pre-aged moving trail seeded at frame 0 / rewind.
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub initial_trail: Option<FireInitialTrail>,
 }

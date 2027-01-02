@@ -268,8 +268,19 @@ impl FireObject {
             FireObjectKind::Collider(_) => motion.end_scale == 1.,
             _ => false,
         };
+        let trail_valid = motion.initial_trail.is_none_or(|trail| {
+            matches!(self.kind, FireObjectKind::Emitter(_))
+                && trail.duration_seconds.is_finite()
+                && (0.05..=10.0).contains(&trail.duration_seconds)
+                && trail.spread_rate.is_finite()
+                && (0.0..=5.0).contains(&trail.spread_rate)
+                && trail.turbulence.is_finite()
+                && (0.0..=2.0).contains(&trail.turbulence)
+                && trail.relax_steps <= 6
+        });
         require(
             valid
+                && trail_valid
                 && motion.window[0] < motion.window[1]
                 && (motion.progress.is_empty()
                     || ((2..=1024).contains(&motion.progress.len())

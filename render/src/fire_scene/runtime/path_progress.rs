@@ -109,6 +109,7 @@ mod tests {
             window: [0, asset.duration_ticks],
             progress: vec![0., 1.],
             end_scale: 0.5,
+            initial_trail: None,
         });
         let object_id = obj.id.clone();
         let program = asset.compile().unwrap();

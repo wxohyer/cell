@@ -374,6 +374,7 @@ mod tests {
             window: [0, 120],
             end_scale: 1.,
             progress: vec![0., 1., 0.],
+            initial_trail: None,
         });
         let original = asset.clone();
         let selected = ParticleSelection::Collider(index);

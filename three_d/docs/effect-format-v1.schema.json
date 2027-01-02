@@ -2817,6 +2817,38 @@
               "type": "number",
               "minimum": 0.1,
               "maximum": 2
+            },
+            "initial_trail": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "duration_seconds",
+                "spread_rate",
+                "turbulence",
+                "relax_steps"
+              ],
+              "properties": {
+                "duration_seconds": {
+                  "type": "number",
+                  "minimum": 0.05,
+                  "maximum": 10
+                },
+                "spread_rate": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "turbulence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 2
+                },
+                "relax_steps": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                }
+              }
             }
           }
         },

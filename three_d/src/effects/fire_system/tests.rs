@@ -170,6 +170,7 @@ fn fire_motion_uses_curve_transform_and_tapers_at_fixed_steps() {
         window: [12, 132],
         progress: Vec::new(),
         end_scale: 0.4,
+        initial_trail: None,
     });
     let object_id = object.id.clone();
     let sampler = FirePathSampler::new(asset, asset.systems[0].fire().unwrap());
@@ -230,6 +231,7 @@ fn moving_fire_collider_and_ramp_round_trip_and_follow_the_same_clock() {
         window: [0, 480],
         progress: vec![0., 1., 0.],
         end_scale: 1.,
+        initial_trail: None,
     });
     let target = ForceEmitter::Fire {
         system: asset.systems[0].id.clone(),
@@ -307,6 +309,7 @@ fn live_path_progress_samples_curve_distance_without_restarting_or_retiming_emis
         window: [12, 132],
         progress: vec![0., 0.25, 1.],
         end_scale: 0.5,
+        initial_trail: None,
     });
     let program = asset.compile().unwrap();
     let draw = |c: &EffectControls| {
@@ -390,4 +393,72 @@ fn live_path_progress_samples_curve_distance_without_restarting_or_retiming_emis
     asset.paths[index].transform.translation[0] += 1.;
     let moved = FirePathSampler::new(&asset, asset.systems[0].fire().unwrap());
     assert!(!b.same_paths(&moved));
+}
+
+#[test]
+fn initial_trail_validates_roundtrips_and_samples_history() {
+    use crate::effects::{FirePathSampler, PlayMode, ops};
+    let mut doc = AssetDocument::decode(include_bytes!("../fixtures/campfire.fx")).unwrap();
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    asset.duration_ticks = 240;
+    asset.play_mode = PlayMode::Once;
+    let path_index = ops::add_scene_path(asset, false).unwrap();
+    let path_id = asset.paths[path_index].id.clone();
+    let trail = FireInitialTrail {
+        duration_seconds: 1.5,
+        spread_rate: 0.4,
+        turbulence: 0.7,
+        relax_steps: 3,
+    };
+    let object = &mut asset.systems[0].fire_mut().unwrap().objects[0];
+    let FireObjectKind::Emitter(emitter) = &mut object.kind else {
+        unreachable!()
+    };
+    emitter.shape = FireShape::Sphere;
+    emitter.radius = 0.25;
+    object.motion = Some(FirePathMotion {
+        path: path_id,
+        window: [0, 240],
+        progress: Vec::new(),
+        end_scale: 1.0,
+        initial_trail: Some(trail),
+    });
+    let object_id = object.id.clone();
+    asset.validate().unwrap();
+
+    let bytes = doc.encode().unwrap();
+    crate::effects::validate_json(&bytes).unwrap();
+    let parsed = AssetDocument::decode(&bytes).unwrap();
+    assert_eq!(parsed, doc);
+
+    let AssetData::Effect(asset) = &doc.data else {
+        unreachable!()
+    };
+    let sampler = FirePathSampler::new(asset, asset.systems[0].fire().unwrap());
+    assert_eq!(sampler.initial_trail(&object_id), Some(trail));
+    let samples = sampler.sample_trail_history(&object_id, 0, trail, 32);
+    assert!(samples.len() >= 8);
+    assert!((samples.first().unwrap().start_age - 1.5).abs() < 1e-4);
+    assert!(samples.last().unwrap().end_age.abs() < 1e-4);
+    assert!(samples.iter().all(|s| {
+        s.start.iter().all(|v| v.is_finite())
+            && s.end.iter().all(|v| v.is_finite())
+            && s.velocity.iter().all(|v| v.is_finite())
+    }));
+
+    // 校验越界参数与碰撞体禁用 initial_trail
+    let AssetData::Effect(asset) = &mut doc.data else {
+        unreachable!()
+    };
+    asset.systems[0].fire_mut().unwrap().objects[0]
+        .motion
+        .as_mut()
+        .unwrap()
+        .initial_trail = Some(FireInitialTrail {
+        relax_steps: 7,
+        ..trail
+    });
+    assert!(asset.validate().is_err());
 }

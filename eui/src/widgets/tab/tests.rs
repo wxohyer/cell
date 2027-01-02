@@ -505,12 +505,20 @@ mod tests {
             outer_masks.iter().all(|entry| entry.clip_rect.is_some()),
             "concave fillet masks must carry tight clip rects"
         );
-        // Only the 1px baseline rect (4 vertices) should live in CPU vertices — zero CPU
-        // tessellated rounded corners, concave fillet polygon fans, or curved contour polylines.
+        // Only the split 1px baseline rects (left + right of active tab) should live in CPU
+        // vertices — zero CPU tessellated rounded corners, concave fillet polygon fans, or
+        // curved contour polylines, and no baseline quad spanning underneath the active tab.
         assert!(
             mesh.vertices.len() <= 8,
-            "expected minimal CPU vertices (baseline only), got {}",
+            "expected minimal CPU vertices (split baseline only), got {}",
             mesh.vertices.len()
+        );
+        let active_bounds = tabs.layouts[1].bounds;
+        assert!(
+            mesh.vertices
+                .iter()
+                .all(|v| v.pos.x <= active_bounds.min.x || v.pos.x >= active_bounds.max.x),
+            "baseline vertices must not span underneath the active tab"
         );
 
         // Flush-left first tab skips the left concave fillet and emits only the right ear.
@@ -519,6 +527,14 @@ mod tests {
         let mut renderer = crate::Renderer::new(&mut atlas, None);
         tabs.render(&mut renderer);
         let mesh_first = renderer.into_mesh();
+        let first_bounds = tabs.layouts[0].bounds;
+        assert!(
+            mesh_first
+                .vertices
+                .iter()
+                .all(|v| v.pos.x >= first_bounds.max.x),
+            "flush-left active tab must have no baseline vertices underneath it"
+        );
         let first_masks = mesh_first
             .surfaces
             .iter()

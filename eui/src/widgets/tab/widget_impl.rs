@@ -421,15 +421,66 @@ impl Widget for TabView {
             if self.style.appearance == TabBarAppearance::ConnectedFolder
                 && self.tab_bar_bounds.height() >= 1.0
             {
-                // 底部 1px 分隔线（活动页签将在第二遍绘制中以同色底面和外展内凹圆角无缝覆盖其下方）。
-                renderer.draw_rect(
-                    Rect::from_min_max(
-                        Vec2::new(self.tab_bar_bounds.min.x, self.tab_bar_bounds.max.y - 1.0),
-                        self.tab_bar_bounds.max,
-                    ),
-                    Some(self.style.bar_border_color),
-                    None,
-                );
+                // 底部 1px 分隔线：跳过活动页签及其外展内凹圆角所占区间，避免在活动页签底部透出细线。
+                let y0 = self.tab_bar_bounds.max.y - 1.0;
+                let y1 = self.tab_bar_bounds.max.y;
+                let active_gap = self
+                    .active
+                    .and_then(|idx| self.layouts.get(idx))
+                    .map(|layout| {
+                        let b = layout.bounds;
+                        let r_fillet = self
+                            .style
+                            .active_fillet_radius
+                            .max(0.0)
+                            .min(b.height() * 0.45);
+                        let at_left = b.min.x <= self.tab_bar_bounds.min.x + 0.5;
+                        let at_right = b.max.x >= self.tab_bar_bounds.max.x - 0.5;
+                        let min_x = if at_left {
+                            self.tab_bar_bounds.min.x
+                        } else {
+                            (b.min.x - r_fillet).max(self.tab_bar_bounds.min.x)
+                        }
+                        .min(tab_strip_bounds.max.x);
+                        let max_x = if at_right {
+                            tab_strip_bounds.max.x
+                        } else {
+                            (b.max.x + r_fillet).min(tab_strip_bounds.max.x)
+                        }
+                        .max(min_x);
+                        (min_x, max_x)
+                    });
+                if let Some((gap_min_x, gap_max_x)) = active_gap {
+                    if gap_min_x > self.tab_bar_bounds.min.x {
+                        renderer.draw_rect(
+                            Rect::from_min_max(
+                                Vec2::new(self.tab_bar_bounds.min.x, y0),
+                                Vec2::new(gap_min_x, y1),
+                            ),
+                            Some(self.style.bar_border_color),
+                            None,
+                        );
+                    }
+                    if self.tab_bar_bounds.max.x > gap_max_x {
+                        renderer.draw_rect(
+                            Rect::from_min_max(
+                                Vec2::new(gap_max_x, y0),
+                                Vec2::new(self.tab_bar_bounds.max.x, y1),
+                            ),
+                            Some(self.style.bar_border_color),
+                            None,
+                        );
+                    }
+                } else {
+                    renderer.draw_rect(
+                        Rect::from_min_max(
+                            Vec2::new(self.tab_bar_bounds.min.x, y0),
+                            self.tab_bar_bounds.max,
+                        ),
+                        Some(self.style.bar_border_color),
+                        None,
+                    );
+                }
             }
             renderer.push_clip(tab_strip_bounds);
         }
@@ -931,9 +982,15 @@ impl TabView {
         let ear_r = r_fillet + stroke_w;
 
         // 1) Active tab body fill via analytic SDF Surface (zero CPU corner tessellation).
+        // Extend max.y past the tab_strip_bounds clip so the bottom SDF AA feather never
+        // produces a faint hairline seam at the junction with the content area.
         if fill.a() > 0 {
+            let fill_rect = Rect::from_min_max(
+                bounds.min,
+                Vec2::new(bounds.max.x, bounds.max.y + 2.0),
+            );
             renderer.draw_surface(flat_surface_instance(
-                bounds,
+                fill_rect,
                 CornerRadii::new(r_top_l, r_top_r, 0.0, 0.0),
                 Some(fill),
                 None,

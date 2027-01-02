@@ -452,6 +452,15 @@ fn resolve(document: Document, builtin: Option<&str>) -> Result<LoadedPreset> {
         }
         _ => {}
     }
+    if builtin.is_some() {
+        // 统一 8^3 精细砖粒度以消除 16^3 巨砖 75%+ 空体素外扩浪费，同时采用全分辨率
+        // 烟雾通道消除额外 3 个粗烟 Pass 与翻倍的渲染/光照 3D 采样。
+        grid.brick_size = BrickSize::Eight;
+        if grid.smoke_divisor == GridDivisor::Half {
+            grid.smoke_divisor = GridDivisor::Full;
+        }
+        options.grid.max_voxels = options.grid.max_voxels.min(524_288);
+    }
     let mut scene = FireSimulation::new(grid, options)?;
     let mut known_emitters = HashMap::new();
     let mut emitters = Vec::new();

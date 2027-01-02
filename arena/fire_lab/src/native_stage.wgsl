@@ -174,16 +174,13 @@ fn reflectance(n: vec3f, view: vec3f, light: vec3f, albedo: vec3f,
     return (albedo * ((1. - metallic) / 3.14159265) + f * (distribution * visibility)) * nl;
 }
 
-@fragment
-fn mesh_fragment(v: Interpolants, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    let base = textureSample(base_map, map_sampler, uv_for(v, surface.uv_sets.x)) * surface.base_color;
+fn shade_mesh(v: Interpolants, front: bool, base: vec4f) -> vec4f {
     let mr = textureSample(rough_map, map_sampler, uv_for(v, surface.uv_sets.z));
     let ao = textureSample(ao_map, map_sampler, uv_for(v, surface.uv_sets.w)).r;
     let normal_uv = uv_for(v, surface.uv_sets.y);
     let normal = textureSample(normal_map, map_sampler, normal_uv).rgb;
     let n = normal_from_map(v, normalize(select(-v.normal, v.normal, front)), normal_uv, normal);
     let emission = textureSample(emissive_map, map_sampler, uv_for(v, surface.uv_sets.x)).rgb;
-    if base.a < surface.emissive_cutoff.w { discard; }
     let roughness = max(0.07, mr.g * surface.properties.x);
     let metallic = mr.b * surface.properties.y;
     let alpha = roughness * roughness;
@@ -212,4 +209,18 @@ fn mesh_fragment(v: Interpolants, @builtin(front_facing) front: bool) -> @locati
         color = mix(color, sky, smoothstep(50., 70., distance(frame.eye.xyz, v.position)));
     }
     return vec4f(color, 1.);
+}
+
+// 不透明专用入口不含 discard，允许 Apple Silicon TBDR 启用硬件 Early-Z / HSR。
+@fragment
+fn mesh_fragment_opaque(v: Interpolants, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let base = textureSample(base_map, map_sampler, uv_for(v, surface.uv_sets.x)) * surface.base_color;
+    return shade_mesh(v, front, base);
+}
+
+@fragment
+fn mesh_fragment_masked(v: Interpolants, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let base = textureSample(base_map, map_sampler, uv_for(v, surface.uv_sets.x)) * surface.base_color;
+    if base.a < surface.emissive_cutoff.w { discard; }
+    return shade_mesh(v, front, base);
 }

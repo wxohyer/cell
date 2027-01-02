@@ -136,7 +136,7 @@ fn recipe_props(recipe: u32, ro: vec3f, rd: vec3f, daytime: bool) -> Solid {
                 }
             }
         }
-        case 11u: {
+        case 11u, 12u: {
             recipe_sphere(&hit, ro, rd, p, frame.forward.w, vec3f(0.8, 0.20, 0.055));
         }
         default: {}

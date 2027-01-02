@@ -6,7 +6,7 @@ use crate::{
     gpu::Uniform,
     library::{
         fire_simulation::{FIXED_DT, FireSimulation, SimulationBackend},
-        handles::{EmitterPreview, EmitterShape, ObjectId},
+        handles::{EmitterPreview, EmitterShape, ObjectId, TrailSegment},
         options::{Emission, Vec3},
     },
 };
@@ -26,6 +26,7 @@ pub enum PresetRecipe {
     FireTornado,
     FuelFireball,
     MovingEmitter,
+    PrewarmedTrail,
 }
 
 impl TryFrom<&str> for PresetRecipe {
@@ -45,6 +46,7 @@ impl TryFrom<&str> for PresetRecipe {
             "fire-tornado" => Self::FireTornado,
             "fuel-fireball" => Self::FuelFireball,
             "moving-emitter" => Self::MovingEmitter,
+            "prewarmed-trail" => Self::PrewarmedTrail,
             _ => bail!("未知的火焰预设场景 {value}"),
         })
     }
@@ -52,6 +54,9 @@ impl TryFrom<&str> for PresetRecipe {
 
 const SHOT_START: u64 = 36;
 const SHOT_END: u64 = 116;
+const PREWARM_TRAIL_DURATION: f32 = 2.0;
+const PREWARM_TRAIL_SEGMENTS: usize = 32;
+const PREWARM_TRAIL_RELAX_STEPS: u32 = 2;
 
 pub struct RecipeRuntime {
     recipe: PresetRecipe,
@@ -113,6 +118,39 @@ impl RecipeRuntime {
         }
     }
 
+    pub(crate) fn seeds_on_reset(&self) -> bool {
+        self.recipe == PresetRecipe::PrewarmedTrail
+    }
+
+    pub(crate) fn on_reset(
+        &mut self,
+        scene: &mut FireSimulation,
+        solver: &mut impl SimulationBackend,
+    ) -> Result<()> {
+        if self.recipe != PresetRecipe::PrewarmedTrail {
+            return Ok(());
+        }
+        let Some((id, authored)) = self
+            .emitter
+            .and_then(|id| Some((id, scene.emitter_preview(id)?)))
+        else {
+            return Ok(());
+        };
+        if authored.burst_mode || !authored.options.active {
+            return Ok(());
+        }
+        let segments = prewarm_trail_segments(authored);
+        let mut head = authored;
+        head.position = trail_orbit(authored.position, 0.0);
+        scene.configure_emitter_preview(id, head)?;
+        let prev = trail_orbit(authored.position, -(FIXED_DT as f32));
+        scene.set_emitter_sweep_previous(id, Some((prev, authored.options.radius)))?;
+        let result = scene.seed_trail(solver, &segments, PREWARM_TRAIL_RELAX_STEPS);
+        scene.clear_emitter_sweeps();
+        scene.configure_emitter_preview(id, authored)?;
+        result
+    }
+
     pub(crate) fn setup_stage(&self, scene: &FireSimulation, uniform: &mut Uniform) {
         // 营火的原生舞台也读取环境灯光位。
         uniform.control[3] |= u32::from(self.sky) << 8;
@@ -128,6 +166,10 @@ impl RecipeRuntime {
         match self.recipe {
             PresetRecipe::MovingEmitter if !source.burst_mode => {
                 position = wander(position, self.elapsed_steps);
+                radius *= 0.78;
+            }
+            PresetRecipe::PrewarmedTrail if !source.burst_mode => {
+                position = trail_orbit(position, seconds(self.elapsed_steps));
                 radius *= 0.78;
             }
             PresetRecipe::Projectiles if source.burst_mode => {
@@ -186,7 +228,14 @@ impl RecipeRuntime {
             }
             if let Some(animated) = self.animate(authored, tick) {
                 scene.configure_emitter_preview(id, animated)?;
+                if self.recipe == PresetRecipe::PrewarmedTrail && !authored.burst_mode {
+                    let prev = trail_orbit(authored.position, seconds(tick.saturating_sub(1)));
+                    scene.set_emitter_sweep_previous(id, Some((prev, animated.options.radius)))?;
+                }
                 let result = scene.update(FIXED_DT, solver);
+                if self.recipe == PresetRecipe::PrewarmedTrail {
+                    scene.clear_emitter_sweeps();
+                }
                 // 运动属于预览时钟，属性面板仍读写作者设置的基准位姿。
                 scene.configure_emitter_preview(id, authored)?;
                 result?;
@@ -208,7 +257,9 @@ impl RecipeRuntime {
         if self.emitter == Some(id)
             && matches!(
                 self.recipe,
-                PresetRecipe::MovingEmitter | PresetRecipe::Flamethrower
+                PresetRecipe::MovingEmitter
+                    | PresetRecipe::PrewarmedTrail
+                    | PresetRecipe::Flamethrower
             )
         {
             self.animate(emitter, tick).unwrap_or(emitter)
@@ -221,6 +272,9 @@ impl RecipeRuntime {
         match self.recipe {
             PresetRecipe::MovingEmitter if !emitter.burst_mode => {
                 emitter.position = wander(emitter.position, tick);
+            }
+            PresetRecipe::PrewarmedTrail if !emitter.burst_mode => {
+                emitter.position = trail_orbit(emitter.position, seconds(tick));
             }
             PresetRecipe::Flamethrower if !emitter.burst_mode => {
                 let yaw = (seconds(tick) * 0.85).sin() * 0.38;
@@ -288,9 +342,68 @@ fn wander(center: Vec3, tick: u64) -> Vec3 {
     })
 }
 
+fn trail_orbit(center: Vec3, time_sec: f32) -> Vec3 {
+    let angle = 2.65 + time_sec * 1.55;
+    [
+        center[0] + angle.cos() * 2.8,
+        center[1] + (angle * 2.0).sin() * 0.48,
+        center[2] + angle.sin() * 1.8,
+    ]
+}
+
+fn prewarm_trail_segments(authored: EmitterPreview) -> Vec<TrailSegment> {
+    let dt = PREWARM_TRAIL_DURATION / PREWARM_TRAIL_SEGMENTS as f32;
+    let radius = authored.options.radius.max(0.05);
+    (0..PREWARM_TRAIL_SEGMENTS)
+        .map(|index| {
+            let t0 = -PREWARM_TRAIL_DURATION + index as f32 * dt;
+            let t1 = t0 + dt;
+            let start = trail_orbit(authored.position, t0);
+            let end = trail_orbit(authored.position, t1);
+            let velocity = std::array::from_fn(|axis| (end[axis] - start[axis]) / dt);
+            TrailSegment {
+                start,
+                end,
+                start_radius: radius,
+                end_radius: radius,
+                start_age: (-t0).max(0.0),
+                end_age: (-t1).max(0.0),
+                emission: authored.options.emission,
+                velocity,
+                spread_rate: 0.24,
+                turbulence: 0.65,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prewarm_trail_segments_cover_orbit_and_validate() {
+        use crate::library::options::{EmitterKind, EmitterOptions, ExplosionOptions};
+        let preview = EmitterPreview {
+            options: EmitterOptions::preset(EmitterKind::Fire),
+            position: [0.0, 2.3, 0.0],
+            rotation: [0.0, 0.0, 0.0],
+            shape: EmitterShape::Sphere,
+            size: [1.0, 1.0, 1.0],
+            burst_mode: false,
+            burst: ExplosionOptions::default(),
+        };
+        let segments = prewarm_trail_segments(preview);
+        assert_eq!(segments.len(), PREWARM_TRAIL_SEGMENTS);
+        for segment in &segments {
+            segment.validate().unwrap();
+            assert!(segment.start_age >= segment.end_age);
+        }
+        assert_eq!(
+            segments.last().unwrap().end,
+            trail_orbit(preview.position, 0.0)
+        );
+    }
 
     #[test]
     fn demo_motion_is_bounded_and_the_orb_reaches_its_authored_destination() {

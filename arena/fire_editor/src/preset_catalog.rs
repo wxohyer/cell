@@ -63,7 +63,7 @@ macro_rules! preset {
     };
 }
 
-pub(crate) const PRESETS: [Preset; 13] = [
+pub(crate) const PRESETS: [Preset; 14] = [
     preset!("small-flame", "小火苗"),
     preset!("campfire", "营火"),
     preset!("flaming-letters", "火焰文字"),
@@ -76,6 +76,7 @@ pub(crate) const PRESETS: [Preset; 13] = [
     preset!("fire-tornado", "火焰龙卷"),
     preset!("fuel-fireball", "燃料火球"),
     preset!("moving-emitter", "移动球体"),
+    preset!("prewarmed-trail", "预热拖尾"),
     preset!("petrol-engine", "内燃机四冲程"),
 ];
 

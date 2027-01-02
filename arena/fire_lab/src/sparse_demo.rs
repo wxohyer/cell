@@ -426,6 +426,11 @@ impl SparseDemo {
                 Turn::Reset => {
                     self.preview.reset(scene)?;
                     recipe.reset();
+                    if recipe.seeds_on_reset() {
+                        self.preview
+                            .step_with(scene, |scene, solver| recipe.on_reset(scene, solver))?;
+                        let _ = self.preview.update_lighting(scene);
+                    }
                 }
                 Turn::Step => self
                     .preview

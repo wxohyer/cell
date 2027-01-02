@@ -145,13 +145,19 @@ struct Batch {
     instances: Range<u32>,
 }
 
+struct MaterialGpu {
+    group: wgpu::BindGroup,
+    double_sided: bool,
+    alpha_mask: bool,
+}
+
 pub(crate) struct NativeStage {
     asset: Assets,
     document: Document,
     buffers: Vec<buffer::Data>,
     images: Vec<image::Data>,
     textures: HashMap<(usize, bool), wgpu::TextureView>,
-    materials: HashMap<Option<usize>, wgpu::BindGroup>,
+    materials: HashMap<Option<usize>, MaterialGpu>,
     geometry: HashMap<(usize, usize), PrimitiveGpu>,
     instances: Option<wgpu::Buffer>,
     batches: Vec<Batch>,
@@ -163,7 +169,9 @@ pub(crate) struct NativeStage {
     frame: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
     material_layout: wgpu::BindGroupLayout,
-    stage_pipeline: wgpu::RenderPipeline,
+    stage_opaque_cull: wgpu::RenderPipeline,
+    stage_opaque_double: wgpu::RenderPipeline,
+    stage_masked_double: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: Option<wgpu::RenderPipeline>,
     show_overlay: bool,
@@ -279,7 +287,7 @@ impl NativeStage {
                 },
             ],
         });
-        let make_pipeline = |sky: bool| {
+        let make_pipeline = |sky: bool, masked: bool, cull_back: bool| {
             let bind_group_layouts: &[Option<&wgpu::BindGroupLayout>] = if sky {
                 &[Some(&frame_layout)]
             } else {
@@ -302,11 +310,20 @@ impl NativeStage {
                     attributes: &INSTANCE_ATTRIBUTES,
                 }),
             ];
+            let frag_entry = if sky {
+                "sky_fragment"
+            } else if masked {
+                "mesh_fragment_masked"
+            } else {
+                "mesh_fragment_opaque"
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(if sky {
                     "原始天空背景"
+                } else if masked {
+                    "原始舞台镂空模型"
                 } else {
-                    "原始舞台模型"
+                    "原始舞台不透明模型"
                 }),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
@@ -317,16 +334,23 @@ impl NativeStage {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some(if sky { "sky_fragment" } else { "mesh_fragment" }),
+                    entry_point: Some(frag_entry),
                     targets: &[Some(HDR_FORMAT.into())],
                     compilation_options: Default::default(),
                 }),
-                primitive: Default::default(),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: if cull_back {
+                        Some(wgpu::Face::Back)
+                    } else {
+                        None
+                    },
+                    ..Default::default()
+                },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(!sky),
                     depth_compare: Some(if sky {
-                        wgpu::CompareFunction::Always
+                        wgpu::CompareFunction::LessEqual
                     } else {
                         wgpu::CompareFunction::Less
                     }),
@@ -338,8 +362,10 @@ impl NativeStage {
                 cache: None,
             })
         };
-        let sky_pipeline = make_pipeline(true);
-        let stage_pipeline = make_pipeline(false);
+        let sky_pipeline = make_pipeline(true, false, false);
+        let stage_opaque_cull = make_pipeline(false, false, true);
+        let stage_opaque_double = make_pipeline(false, false, false);
+        let stage_masked_double = make_pipeline(false, true, false);
         let overlay_pipeline = asset.overlay_shader.map(|_| {
             let overlay_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("视口叠加布局"),
@@ -403,7 +429,9 @@ impl NativeStage {
             frame,
             frame_group,
             material_layout,
-            stage_pipeline,
+            stage_opaque_cull,
+            stage_opaque_double,
+            stage_masked_double,
             sky_pipeline,
             overlay_pipeline,
             show_overlay: false,
@@ -548,26 +576,43 @@ impl NativeStage {
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(instances) = &self.instances {
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_vertex_buffer(1, instances.slice(..));
+            let mut active_pipeline: Option<u8> = None;
+            let mut selected = None;
+            for batch in &self.batches {
+                let model = &self.geometry[&batch.key];
+                let mat = &self.materials[&model.material];
+                let pipeline_kind = if mat.alpha_mask {
+                    2u8
+                } else if mat.double_sided {
+                    1u8
+                } else {
+                    0u8
+                };
+                if active_pipeline != Some(pipeline_kind) {
+                    let pipeline = match pipeline_kind {
+                        0 => &self.stage_opaque_cull,
+                        1 => &self.stage_opaque_double,
+                        _ => &self.stage_masked_double,
+                    };
+                    pass.set_pipeline(pipeline);
+                    active_pipeline = Some(pipeline_kind);
+                }
+                if selected != Some(model.material) {
+                    pass.set_bind_group(1, &mat.group, &[]);
+                    selected = Some(model.material);
+                }
+                pass.set_vertex_buffer(0, model.vertices.slice(..));
+                pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..model.count, 0, batch.instances.clone());
+            }
+        }
+        // 天空后置绘制，仅填充未被舞台几何遮挡的远裁面像素（depth == 1.0）。
         pass.set_pipeline(&self.sky_pipeline);
         pass.set_bind_group(0, &self.frame_group, &[]);
         pass.draw(0..3, 0..1);
-        let Some(instances) = &self.instances else {
-            return;
-        };
-        pass.set_pipeline(&self.stage_pipeline);
-        pass.set_bind_group(0, &self.frame_group, &[]);
-        pass.set_vertex_buffer(1, instances.slice(..));
-        let mut selected = None;
-        for batch in &self.batches {
-            let model = &self.geometry[&batch.key];
-            if selected != Some(model.material) {
-                pass.set_bind_group(1, &self.materials[&model.material], &[]);
-                selected = Some(model.material);
-            }
-            pass.set_vertex_buffer(0, model.vertices.slice(..));
-            pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..model.count, 0, batch.instances.clone());
-        }
         if self.show_overlay
             && let Some(pipeline) = &self.overlay_pipeline
         {
@@ -591,7 +636,7 @@ fn recipe_name(recipe: PresetRecipe) -> &'static str {
         PresetRecipe::Flamethrower => "flamethrower",
         PresetRecipe::FireTornado => "fire-tornado",
         PresetRecipe::FuelFireball => "fuel-fireball",
-        PresetRecipe::MovingEmitter => "moving-emitter",
+        PresetRecipe::MovingEmitter | PresetRecipe::PrewarmedTrail => "moving-emitter",
     }
 }
 
@@ -765,7 +810,7 @@ fn create_material(
     textures: &mut HashMap<(usize, bool), wgpu::TextureView>,
     fallback: [&wgpu::TextureView; 3],
     material: Option<gltf::Material<'_>>,
-) -> Result<wgpu::BindGroup> {
+) -> Result<MaterialGpu> {
     let metallic_roughness = material
         .as_ref()
         .map(gltf::Material::pbr_metallic_roughness);
@@ -896,11 +941,20 @@ fn create_material(
             resource: wgpu::BindingResource::TextureView(view),
         });
     }
-    Ok(device.create_bind_group(&wgpu::BindGroupDescriptor {
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("原始舞台纹理绑定"),
         layout,
         entries: &entries,
-    }))
+    });
+    let alpha_mask = material
+        .as_ref()
+        .is_some_and(|m| m.alpha_mode() == gltf::material::AlphaMode::Mask);
+    let double_sided = material.as_ref().is_some_and(|m| m.double_sided());
+    Ok(MaterialGpu {
+        group,
+        double_sided,
+        alpha_mask,
+    })
 }
 
 fn rgba8(image: &image::Data) -> Result<Vec<u8>> {

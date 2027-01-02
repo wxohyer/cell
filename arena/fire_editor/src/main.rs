@@ -513,7 +513,7 @@ impl EuiApplication for FireEditor {
                 None
             }),
             #[cfg(not(target_arch = "wasm32"))]
-            audit_focused: false,
+            audit_focused: std::env::var_os("CELL_FIRE_EDITOR_AUDIT_ANY_FOCUS").is_some(),
             viewport: id("viewport"),
             lab: FireLab::with_ui(ui, [700, 500]),
         };
@@ -594,7 +594,9 @@ impl EuiApplication for FireEditor {
         self.poll_personal_presets();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(audit) = &mut self.audit {
-            if let Some(focused) = input.window_focused() {
+            if std::env::var_os("CELL_FIRE_EDITOR_AUDIT_ANY_FOCUS").is_none()
+                && let Some(focused) = input.window_focused()
+            {
                 self.audit_focused = focused;
                 if !focused {
                     audit.lose_focus();

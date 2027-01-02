@@ -1,0 +1,94 @@
+{
+  "format": "fire-pro",
+  "version": 11,
+  "id": "prewarmed-trail",
+  "name": "Prewarmed trail",
+  "scene": {
+    "recipe": "prewarmed-trail",
+    "sky": false
+  },
+  "camera": {
+    "position": [0.5, 4.8, 9.6],
+    "target": [0, 2.1, 0]
+  },
+  "simulation": {
+    "brickSize": 8,
+    "voxelSize": 0.08,
+    "velocityDivisor": 2,
+    "smokeDivisor": 1,
+    "grid": {
+      "maxVoxels": 393216,
+      "ground": true
+    },
+    "flame": {
+      "lifespan": 1.65,
+      "heatRate": 2.4,
+      "smokeRate": 0.14,
+      "expansionRate": 0.18,
+      "cooling": 0.42,
+      "color": "#ffffff",
+      "brightness": 2.2,
+      "opacity": 1.15,
+      "temperature": 3100,
+      "sootGlow": 1.1
+    },
+    "smoke": {
+      "dissipation": 0.45,
+      "color": "#262930",
+      "density": 1.05,
+      "scattering": 0.42,
+      "shadowDensity": 3.0
+    },
+    "motion": {
+      "buoyancy": 0.35,
+      "smokeWeight": 0.08,
+      "damping": 0.32,
+      "vorticity": 2.2
+    },
+    "lighting": {
+      "illuminateScene": true,
+      "intensity": 2.2
+    },
+    "rendering": {
+      "lightingDivisor": 4,
+      "filter": "quadratic",
+      "raySteps": 128
+    }
+  },
+  "emitters": [
+    {
+      "id": "comet-orb",
+      "name": "Comet orb",
+      "shape": "sphere",
+      "radius": 0.30,
+      "size": [1, 1, 1],
+      "position": [0, 2.3, 0],
+      "rotation": [0, 0, 0],
+      "mode": "continuous",
+      "burst": {},
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 1.0,
+          "heatRate": 14,
+          "smokeRate": 0.12
+        },
+        "velocity": null
+      }
+    }
+  ],
+  "forces": [
+    {
+      "id": "trail-turbulence",
+      "name": "Turbulence",
+      "options": {
+        "type": "turbulence",
+        "active": true,
+        "strength": 1.1,
+        "scale": 2.2
+      },
+      "targets": null
+    }
+  ],
+  "colliders": []
+}

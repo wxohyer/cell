@@ -72,6 +72,7 @@ pub(crate) struct PresetAudit {
     log: File,
     next: usize,
     presets: Vec<&'static str>,
+    capture_after: Duration,
     current: Option<&'static str>,
     started: Option<Instant>,
     measured: Option<Measurement>,
@@ -102,6 +103,16 @@ impl PresetAudit {
             }
             Err(error) => return Err(error).context("读取验收预设"),
         };
+        let capture_after = match std::env::var("CELL_FIRE_EDITOR_AUDIT_CAPTURE_MS") {
+            Ok(value) => Duration::from_millis(
+                value
+                    .trim()
+                    .parse::<u64>()
+                    .with_context(|| format!("无效的验收截屏延迟：{value}"))?,
+            ),
+            Err(std::env::VarError::NotPresent) => CAPTURE_AFTER,
+            Err(error) => return Err(error).context("读取验收截屏延迟"),
+        };
         fs::create_dir_all(&directory)?;
         let log = File::create(directory.join("foreground.tsv"))?;
         let mut audit = Self {
@@ -109,6 +120,7 @@ impl PresetAudit {
             log,
             next: 0,
             presets,
+            capture_after,
             current: None,
             started: None,
             measured: None,
@@ -140,6 +152,7 @@ impl PresetAudit {
         self.intervals.clear();
         self.capture = None;
         self.captured = false;
+        cell_fire::gpu_timing::report(&format!("PRESET {preset}"));
         self.current
     }
 
@@ -155,7 +168,7 @@ impl PresetAudit {
             || self.captured
             || self
                 .started
-                .is_none_or(|start| start.elapsed() < CAPTURE_AFTER)
+                .is_none_or(|start| start.elapsed() < self.capture_after)
         {
             return;
         }
@@ -251,6 +264,7 @@ impl PresetAudit {
             ) {
                 eprintln!("写入预设验收记录失败：{error}");
             }
+            let _ = self.log.flush();
             self.current = None;
         } else {
             self.measured = Some(Measurement::new(now, tick));
@@ -261,6 +275,7 @@ impl PresetAudit {
         if let Some(key) = self.current.take() {
             let error = error.replace(['\t', '\n'], " ");
             let _ = writeln!(self.log, "{key}\t\t\t\t\t\t{error}");
+            let _ = self.log.flush();
         }
     }
 }

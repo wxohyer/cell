@@ -43,7 +43,8 @@ impl Workbench {
         } else {
             0.0
         };
-        let splitter_count = usize::from(primary > 0.0) + usize::from(secondary > 0.0);
+        let splitter_count =
+            usize::from(primary > 0.0 || activity_width > 0.0) + usize::from(secondary > 0.0);
         let max_sides = (content_width
             - activity_width
             - self.style.editor_min_width
@@ -92,9 +93,14 @@ impl Workbench {
     /// Ordinary size updates leave the chrome and the Workbench's assigned bounds
     /// unchanged. Use the same layout math to predict where its sash captures hits.
     pub(super) fn pending_splitter_hit(&self, kind: SplitterKind) -> Option<Rect> {
+        let inset = self
+            .style
+            .content_horizontal_inset
+            .max(0.0)
+            .min(self.bounds.width() * 0.5);
         let content = Rect::from_min_max(
-            Vec2::new(self.bounds.min.x, self.geometry.title_bar.max.y),
-            Vec2::new(self.bounds.max.x, self.geometry.status_bar.min.y),
+            Vec2::new(self.bounds.min.x + inset, self.geometry.title_bar.max.y),
+            Vec2::new(self.bounds.max.x - inset, self.geometry.status_bar.min.y),
         );
         let mut geometry = self.geometry;
         let mut hit = None;
@@ -165,11 +171,11 @@ impl Workbench {
             let sash = if primary_width > 0.0 {
                 vertical_splitter(primary.max.x, content, splitter)
             } else if activity_width > 0.0 {
-                vertical_splitter(activity.max.x - splitter * 0.5, content, splitter)
+                vertical_splitter(activity.max.x, content, splitter)
             } else {
                 zero_rect()
             };
-            main.min.x = if primary_width > 0.0 {
+            main.min.x = if primary_width > 0.0 || activity_width > 0.0 {
                 sash.max.x
             } else {
                 primary.max.x
@@ -191,11 +197,11 @@ impl Workbench {
             let sash = if primary_width > 0.0 {
                 vertical_splitter(primary.min.x - splitter, content, splitter)
             } else if activity_width > 0.0 {
-                vertical_splitter(activity.min.x - splitter * 0.5, content, splitter)
+                vertical_splitter(activity.min.x - splitter, content, splitter)
             } else {
                 zero_rect()
             };
-            main.max.x = if primary_width > 0.0 {
+            main.max.x = if primary_width > 0.0 || activity_width > 0.0 {
                 sash.min.x
             } else {
                 primary.min.x

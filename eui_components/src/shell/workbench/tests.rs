@@ -1937,11 +1937,13 @@ fn moving_primary_right_moves_activity_to_outer_right_and_secondary_left() {
     workbench.set_primary_side(WorkbenchSide::Right);
     workbench.layout(Vec2::ZERO, Vec2::new(1440.0, 900.0));
 
+    let inset = workbench.style().content_horizontal_inset;
     let activity = workbench.region_bounds(WorkbenchRegion::ActivityBar);
     let primary = workbench.region_bounds(WorkbenchRegion::PrimarySideBar);
     let secondary = workbench.region_bounds(WorkbenchRegion::SecondarySideBar);
     let editor = workbench.region_bounds(WorkbenchRegion::Editor);
-    assert_eq!(activity.max.x, 1440.0);
+    assert_eq!(activity.max.x, 1440.0 - inset);
+    assert_eq!(secondary.min.x, inset);
     assert_eq!(primary.max.x, activity.min.x);
     assert!(secondary.max.x < editor.min.x);
 }
@@ -1950,6 +1952,7 @@ fn moving_primary_right_moves_activity_to_outer_right_and_secondary_left() {
 fn hidden_right_side_regions_do_not_collapse_editor_to_window_origin() {
     let size = Vec2::new(1200.0, 800.0);
     let mut workbench = workbench();
+    let inset = workbench.style().content_horizontal_inset;
     workbench.layout(Vec2::ZERO, size);
     let initial = workbench.region_bounds(WorkbenchRegion::Editor);
 
@@ -1957,7 +1960,7 @@ fn hidden_right_side_regions_do_not_collapse_editor_to_window_origin() {
     workbench.layout(Vec2::ZERO, size);
     let without_secondary = workbench.region_bounds(WorkbenchRegion::Editor);
     assert!(without_secondary.width() > initial.width());
-    assert_eq!(without_secondary.max.x, size.x);
+    assert_eq!(without_secondary.max.x, size.x - inset);
 
     workbench.set_primary_side(WorkbenchSide::Right);
     workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true);
@@ -4507,7 +4510,7 @@ fn secondary_side_bar_header_controls_maximize_restore_and_close() {
             assert!(wb.region_bounds(WorkbenchRegion::StatusBar).height() > 0.0);
             assert_eq!(
                 wb.region_bounds(WorkbenchRegion::SecondarySideBar).width(),
-                size.x
+                size.x - wb.style().content_horizontal_inset * 2.0
             );
             assert_eq!(wb.region_bounds(WorkbenchRegion::Editor).size(), Vec2::ZERO);
             assert_eq!(
@@ -5144,4 +5147,112 @@ fn activity_bar_and_primary_side_bar_share_unified_surface_frame_with_vertical_d
             "expected 1px vertical divider between ActivityBar and PrimarySideBar on {side:?}"
         );
     }
+}
+
+#[test]
+fn hovering_activity_bar_keeps_workbench_border_and_uses_vscode_highlight() {
+    use crate::ActivityBarStyle;
+    let dark = Theme::dark();
+    let style = ActivityBarStyle::from_theme(&dark);
+    assert_eq!(style.active_foreground, dark.palette.text);
+    assert_eq!(style.indicator, dark.palette.accent);
+
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "scenes",
+        "Scenes",
+        ActivityIcon::glyph("S"),
+    ));
+    activity.set_active_key(Some("scenes"));
+    let activity_id = activity.id();
+
+    let mut wb = workbench();
+    wb.set_activity_bar(Some(Box::new(activity)));
+    let wb_id = wb.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(wb);
+    let idle = scene.update(size, UiInput::default());
+
+    let (item_center, inset, activity_bounds, primary_bounds) = scene
+        .with_widget(wb_id, |w| {
+            let wb = w.as_any().downcast_ref::<Workbench>().unwrap();
+            let bar = wb
+                .activity_bar()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap();
+            let r = bar.item_bounds_for_key("scenes").unwrap();
+            (
+                (r.min + r.max) * 0.5,
+                wb.style().content_horizontal_inset,
+                wb.region_bounds(WorkbenchRegion::ActivityBar),
+                wb.region_bounds(WorkbenchRegion::PrimarySideBar),
+            )
+        })
+        .unwrap();
+    assert!(inset > 0.0);
+    assert_eq!(activity_bounds.min.x, inset);
+
+    // Hover over the ActivityBar item -> tooltip overlay must NOT portal-lift ActivityBar above the border.
+    let hovered = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: item_center,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let overlay = scene
+        .with_widget(activity_id, |w| w.overlay_descriptor())
+        .flatten()
+        .expect("hovering an activity item should expose a tooltip overlay");
+    assert!(!overlay.portal, "ActivityBar tooltip must not use portal: true");
+
+    // Workbench unified primary frame border Surface must remain intact and drawn after ActivityBar.
+    let unified = Rect::from_min_max(
+        Vec2::new(activity_bounds.min.x, activity_bounds.min.y),
+        Vec2::new(primary_bounds.max.x, primary_bounds.max.y),
+    );
+    let uc = (unified.min + unified.max) * 0.5;
+    let uh = unified.size() * 0.5;
+    let has_unified_border = |mesh: &cell_graphics::UiMesh| {
+        mesh.surfaces.iter().any(|s| {
+            (s.instance.rect[0] - uc.x).abs() < 0.01
+                && (s.instance.rect[1] - uc.y).abs() < 0.01
+                && (s.instance.rect[2] - uh.x).abs() < 0.01
+                && (s.instance.rect[3] - uh.y).abs() < 0.01
+                && s.instance.shape_cfg[1] > 0.0
+        })
+    };
+    assert!(has_unified_border(&idle.mesh));
+    assert!(has_unified_border(&hovered.mesh));
+
+    // Collapsing PrimarySideBar leaves a clean splitter_size gutter between ActivityBar and Editor,
+    // and clears ActivityBar's active indicator just like VS Code.
+    scene.with_widget_mut(wb_id, |w| {
+        w.as_any_mut()
+            .downcast_mut::<Workbench>()
+            .unwrap()
+            .set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+    });
+    scene.update(size, UiInput::default());
+    scene
+        .with_widget(wb_id, |w| {
+            let wb = w.as_any().downcast_ref::<Workbench>().unwrap();
+            let act = wb.region_bounds(WorkbenchRegion::ActivityBar);
+            let editor = wb.region_bounds(WorkbenchRegion::Editor);
+            assert_eq!(editor.min.x - act.max.x, wb.style().splitter_size);
+            let bar = wb
+                .activity_bar()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap();
+            assert!(!bar.sidebar_visible());
+        })
+        .unwrap();
 }

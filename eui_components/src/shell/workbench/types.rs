@@ -130,6 +130,7 @@ pub struct WorkbenchStyle {
     pub splitter_hit_extend: f32,
     pub splitter_collapse_threshold: f32,
     pub splitter_style: WorkbenchSplitterStyle,
+    pub content_horizontal_inset: f32,
     pub region_border_width: f32,
     pub region_corner_radius: f32,
     pub background: Color32,
@@ -233,6 +234,7 @@ impl WorkbenchStyle {
             && self.splitter_hit_extend == other.splitter_hit_extend
             && self.splitter_collapse_threshold == other.splitter_collapse_threshold
             && self.splitter_style == other.splitter_style
+            && self.content_horizontal_inset == other.content_horizontal_inset
             && self.region_border_width == other.region_border_width
             && self.region_corner_radius == other.region_corner_radius
             && self.layout_control_width == other.layout_control_width
@@ -264,6 +266,7 @@ impl WorkbenchStyle {
             splitter_hit_extend: 2.0,
             splitter_collapse_threshold: 72.0,
             splitter_style: WorkbenchSplitterStyle::Dots,
+            content_horizontal_inset: 6.0,
             region_border_width: 1.0,
             region_corner_radius,
             background: theme.palette.surface,
@@ -318,6 +321,7 @@ impl WorkbenchStyle {
             splitter_hit_extend,
             splitter_collapse_threshold,
             splitter_style,
+            content_horizontal_inset,
             region_border_width,
             region_corner_radius,
             background,
@@ -369,6 +373,7 @@ pub struct WorkbenchStylePatch {
     pub splitter_hit_extend: Option<f32>,
     pub splitter_collapse_threshold: Option<f32>,
     pub splitter_style: Option<WorkbenchSplitterStyle>,
+    pub content_horizontal_inset: Option<f32>,
     pub region_border_width: Option<f32>,
     pub region_corner_radius: Option<f32>,
     pub background: Option<Color32>,
@@ -417,6 +422,7 @@ impl WorkbenchStylePatch {
             splitter_hit_extend,
             splitter_collapse_threshold,
             splitter_style,
+            content_horizontal_inset,
             region_border_width,
             region_corner_radius,
             background,

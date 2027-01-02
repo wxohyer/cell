@@ -109,54 +109,32 @@ impl Widget for ActivityBar {
             let Some(bounds) = *bounds else {
                 continue;
             };
-            let active = self.active_key.as_deref() == Some(self.items[index].key.as_str());
-            let pressed = self.pressed == Some(index);
+            let active = self.sidebar_visible
+                && self.active_key.as_deref() == Some(self.items[index].key.as_str());
             let hovered = self.hovered == Some(index);
-            if self.inset_highlights {
-                let tint = if pressed {
-                    0.26
-                } else if hovered {
-                    0.19
+            let pressed = self.pressed == Some(index);
+            if active && self.style.indicator_width > 0.0 {
+                // VS Code-style 2px accent bar on the outer edge (1px inside the panel border
+                // so the unified Workbench border never clips half the bar).
+                let edge_inset = 1.0;
+                let v_inset = 6.0_f32.min(bounds.height() * 0.2);
+                let (x0, x1) = if self.indicator_on_right {
+                    (
+                        bounds.max.x - edge_inset - self.style.indicator_width,
+                        bounds.max.x - edge_inset,
+                    )
                 } else {
-                    0.13
+                    (
+                        bounds.min.x + edge_inset,
+                        bounds.min.x + edge_inset + self.style.indicator_width,
+                    )
                 };
-                let fill = if active || pressed {
-                    Some(eui::ThemePalette::blend(
-                        self.style.background,
-                        self.style.indicator,
-                        tint,
-                    ))
-                } else {
-                    hovered.then_some(self.style.hover_background)
-                };
-                if fill.is_some() {
-                    let inset = Vec2::splat(6.0_f32.min(bounds.width().min(bounds.height()) * 0.2));
-                    renderer.draw_rounded_rect(
-                        Rect::from_min_max(bounds.min + inset, bounds.max - inset),
-                        CornerRadii::same(8.0),
-                        fill,
-                        None,
-                    );
-                }
-            } else if pressed {
-                renderer.draw_rect(bounds, Some(self.style.pressed_background), None);
-            } else if hovered {
-                renderer.draw_rect(bounds, Some(self.style.hover_background), None);
-            }
-            if active {
-                let inset = if self.inset_highlights {
-                    bounds.height() * 0.25
-                } else {
-                    0.
-                };
-                renderer.draw_rect(
+                renderer.draw_rounded_rect(
                     Rect::from_min_max(
-                        bounds.min + Vec2::new(0., inset),
-                        Vec2::new(
-                            bounds.min.x + self.style.indicator_width,
-                            bounds.max.y - inset,
-                        ),
+                        Vec2::new(x0, bounds.min.y + v_inset),
+                        Vec2::new(x1, bounds.max.y - v_inset),
                     ),
+                    CornerRadii::same(self.style.indicator_width * 0.5),
                     Some(self.style.indicator),
                     None,
                 );
@@ -173,7 +151,7 @@ impl Widget for ActivityBar {
             }
             let color = if !self.items[index].enabled {
                 self.style.disabled_foreground
-            } else if active || self.hovered == Some(index) {
+            } else if active || hovered || pressed {
                 self.style.active_foreground
             } else {
                 self.style.inactive_foreground
@@ -221,7 +199,6 @@ impl Widget for ActivityBar {
 
     fn apply_theme(&mut self, theme: &eui::Theme) {
         if self.theme_managed {
-            self.inset_highlights = theme.mode == eui::ThemeMode::Dark;
             let mut style = ActivityBarStyle::from_theme(theme);
             self.style_patch.apply_to(&mut style);
             self.apply_resolved_style(style);
@@ -283,7 +260,7 @@ impl eui::OverlayWidget for ActivityBar {
                 pointer_policy: OverlayPointerPolicy::BlockAll,
                 dismiss_policy: OverlayDismissPolicy::POPUP,
                 focus_scope: false,
-                portal: true,
+                portal: false,
                 creates_stacking_context: false,
             });
         }
@@ -293,7 +270,7 @@ impl eui::OverlayWidget for ActivityBar {
             pointer_policy: OverlayPointerPolicy::PassThrough,
             dismiss_policy: OverlayDismissPolicy::MANUAL,
             focus_scope: false,
-            portal: true,
+            portal: false,
             creates_stacking_context: false,
         })
     }

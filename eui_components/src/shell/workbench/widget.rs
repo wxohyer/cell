@@ -345,14 +345,28 @@ impl Widget for Workbench {
             )
         };
         self.sync_bars_from_layout();
+        let horizontal_inset = if panel_fills_workbench || self.editor_maximized {
+            0.0
+        } else {
+            self.style
+                .content_horizontal_inset
+                .max(0.0)
+                .min(max_size.x * 0.5)
+        };
         let content = Rect::from_min_max(
-            Vec2::new(origin.x, origin.y + title_height),
-            Vec2::new(origin.x + max_size.x, origin.y + max_size.y - status_height),
+            Vec2::new(origin.x + horizontal_inset, origin.y + title_height),
+            Vec2::new(
+                origin.x + max_size.x - horizontal_inset,
+                origin.y + max_size.y - status_height,
+            ),
         );
         self.arrange_content(content);
         self.refresh_splitter_hover();
 
         if let Some(activity) = &mut self.activity_bar {
+            if let Some(bar) = activity.as_any_mut().downcast_mut::<ActivityBar>() {
+                bar.set_indicator_on_right(self.layout_state.primary_side == WorkbenchSide::Right);
+            }
             arrange_region(
                 activity.as_mut(),
                 self.geometry.activity_bar,

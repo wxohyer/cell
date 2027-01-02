@@ -398,18 +398,23 @@ impl Widget for TabView {
         let tab_strip_bounds = self.tab_strip_bounds();
         if self.tab_bar_visibility == TabBarVisibility::Visible {
             if self.style.appearance == TabBarAppearance::ConnectedFolder {
-                let top_radii = CornerRadii::new(
-                    self.style.tab_corner_radii.top_left.max(0.0),
-                    self.style.tab_corner_radii.top_right.max(0.0),
-                    0.0,
-                    0.0,
-                );
-                renderer.draw_rounded_rect_aa(
-                    self.tab_bar_bounds,
-                    top_radii,
-                    Some(self.style.bar_background),
-                    None,
-                );
+                if self.tab_bar_bounds.width() > 0.0
+                    && self.tab_bar_bounds.height() > 0.0
+                    && self.style.bar_background.a() > 0
+                {
+                    let top_radii = CornerRadii::new(
+                        self.style.tab_corner_radii.top_left.max(0.0),
+                        self.style.tab_corner_radii.top_right.max(0.0),
+                        0.0,
+                        0.0,
+                    );
+                    renderer.draw_surface(flat_surface_instance(
+                        self.tab_bar_bounds,
+                        top_radii,
+                        Some(self.style.bar_background),
+                        None,
+                    ));
+                }
             } else {
                 renderer.draw_rect(self.tab_bar_bounds, Some(self.style.bar_background), None);
             }
@@ -476,12 +481,14 @@ impl Widget for TabView {
                         self.style.hover_tab_color,
                         hover_t,
                     );
-                    renderer.draw_rounded_rect_aa(
-                        hover_rect,
-                        self.style.tab_corner_radii,
-                        Some(hover_fill),
-                        None,
-                    );
+                    if hover_rect.width() > 0.0 && hover_rect.height() > 0.0 && hover_fill.a() > 0 {
+                        renderer.draw_surface(flat_surface_instance(
+                            hover_rect,
+                            self.style.tab_corner_radii,
+                            Some(hover_fill),
+                            None,
+                        ));
+                    }
                 }
                 // 相邻非活动页签且两侧均未悬停时绘制 1px 居中竖向分隔线。
                 if index + 1 < self.pages.len()
@@ -579,12 +586,14 @@ impl Widget for TabView {
                 if !self.enabled || !page.enabled || is_dragged {
                     text_color = super::super::visual::multiply_alpha(text_color, 0.42);
                 }
-                renderer.draw_rounded_rect(
-                    layout.bounds,
-                    self.style.tab_corner_radii,
-                    Some(color),
-                    None,
-                );
+                if layout.bounds.width() > 0.0 && layout.bounds.height() > 0.0 && color.a() > 0 {
+                    renderer.draw_surface(flat_surface_instance(
+                        layout.bounds,
+                        self.style.tab_corner_radii,
+                        Some(color),
+                        None,
+                    ));
+                }
                 let mut close_alpha = self.close_button_visibility_alpha(index, hover_t);
                 if is_dragged {
                     close_alpha *= 0.42;
@@ -887,8 +896,12 @@ impl TabView {
     }
 
     fn render_connected_folder_active_chrome(&self, renderer: &mut Renderer, bounds: Rect) {
+        if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+            return;
+        }
         let fill = self.style.active_tab_color;
-        renderer.draw_rounded_rect_aa(bounds, self.style.tab_corner_radii, Some(fill), None);
+        let border = self.style.active_border_color;
+        let stroke_w = if border.a() > 0 { 1.0 } else { 0.0 };
 
         let r_fillet = self
             .style
@@ -910,166 +923,131 @@ impl TabView {
             .min(bounds.width() * 0.5)
             .min(bounds.height() * 0.5);
 
-        const ARC_STEPS: usize = 8;
+        let at_top_edge = bounds.min.y <= self.tab_bar_bounds.min.y + 0.5;
         let at_left_edge = bounds.min.x <= self.tab_bar_bounds.min.x + 0.5;
         let at_right_edge = bounds.max.x >= self.tab_bar_bounds.max.x - 0.5;
-        if r_fillet > 0.5 {
-            if !at_left_edge {
-                // Left concave outward fillet: fills the corner between (min.x - r, max.y) and (min.x, max.y - r).
-                let mut left_poly = Vec::with_capacity(ARC_STEPS + 2);
-                left_poly.push(Vec2::new(bounds.min.x, bounds.max.y));
-                let cx_l = bounds.min.x - r_fillet;
-                let cy_l = bounds.max.y - r_fillet;
-                for step in 0..=ARC_STEPS {
-                    let t = step as f32 / ARC_STEPS as f32;
-                    let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
-                    left_poly.push(Vec2::new(
-                        cx_l + r_fillet * angle.cos(),
-                        cy_l + r_fillet * angle.sin(),
-                    ));
-                }
-                renderer.draw_polygon_aa(&left_poly, Some(fill), None);
-            }
+        let has_left_ear = r_fillet > 0.5 && !at_left_edge;
+        let has_right_ear = r_fillet > 0.5 && !at_right_edge;
+        let ear_r = r_fillet + stroke_w;
 
-            if !at_right_edge {
-                // Right concave outward fillet: fills the corner between (max.x, max.y - r) and (max.x + r, max.y).
-                let mut right_poly = Vec::with_capacity(ARC_STEPS + 2);
-                right_poly.push(Vec2::new(bounds.max.x, bounds.max.y));
-                let cx_r = bounds.max.x + r_fillet;
-                let cy_r = bounds.max.y - r_fillet;
-                for step in 0..=ARC_STEPS {
-                    let t = step as f32 / ARC_STEPS as f32;
-                    let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
-                    right_poly.push(Vec2::new(
-                        cx_r + r_fillet * angle.cos(),
-                        cy_r + r_fillet * angle.sin(),
-                    ));
-                }
-                renderer.draw_polygon_aa(&right_poly, Some(fill), None);
+        // 1) Active tab body fill via analytic SDF Surface (zero CPU corner tessellation).
+        if fill.a() > 0 {
+            renderer.draw_surface(flat_surface_instance(
+                bounds,
+                CornerRadii::new(r_top_l, r_top_r, 0.0, 0.0),
+                Some(fill),
+                None,
+            ));
+        }
+
+        // 2) Continuous 1px analytic SDF contour around the active tab body.
+        // Flush edges extend outside the clip rect so overlapping outer panel borders never
+        // double-stroke; the bottom edge extends past max.y so no bottom stroke appears.
+        if border.a() > 0 && !(at_top_edge && at_left_edge && at_right_edge) {
+            let stroke_rect = Rect::from_min_max(
+                Vec2::new(
+                    if at_left_edge {
+                        bounds.min.x - 2.0
+                    } else {
+                        bounds.min.x
+                    },
+                    if at_top_edge {
+                        bounds.min.y - 2.0
+                    } else {
+                        bounds.min.y
+                    },
+                ),
+                Vec2::new(
+                    if at_right_edge {
+                        bounds.max.x + 2.0
+                    } else {
+                        bounds.max.x
+                    },
+                    bounds.max.y + 2.0,
+                ),
+            );
+            let stroke_tl = if at_left_edge {
+                0.0
+            } else if at_top_edge {
+                r_top_l + 1.0
+            } else {
+                r_top_l
+            };
+            let stroke_tr = if at_right_edge {
+                0.0
+            } else if at_top_edge {
+                r_top_r + 1.0
+            } else {
+                r_top_r
+            };
+            let stroke_clip_max_y = if has_left_ear || has_right_ear {
+                (bounds.max.y - ear_r).max(bounds.min.y)
+            } else {
+                bounds.max.y
+            };
+            let stroke_clip = Rect::from_min_max(
+                bounds.min,
+                Vec2::new(bounds.max.x, stroke_clip_max_y),
+            );
+            if stroke_clip.width() > 0.0 && stroke_clip.height() > 0.0 {
+                renderer.push_clip(stroke_clip);
+                renderer.draw_surface(flat_surface_instance(
+                    stroke_rect,
+                    CornerRadii::new(stroke_tl, stroke_tr, 0.0, 0.0),
+                    None,
+                    Some((border, 1.0)),
+                ));
+                renderer.pop_clip();
             }
         }
 
-        // Continuous 1px anti-aliased contour around the active tab silhouette meeting the bar baseline.
-        // When flush against the tab bar's top/side edges (which already carry the outer region border),
-        // skip the overlapping outer edge and render only the inner divider legs so no double line or
-        // concentric corner arc appears.
-        let border = self.style.active_border_color;
-        if border.a() > 0 {
-            let at_top_edge = bounds.min.y <= self.tab_bar_bounds.min.y + 0.5;
-            let base_y = bounds.max.y - 0.5;
-            let stroke = StrokeStyle::new(border, 1.0);
-            if at_top_edge {
-                let top_y = bounds.min.y;
-                if !at_left_edge {
-                    let mut left = Vec::with_capacity(ARC_STEPS * 2 + 4);
-                    if r_fillet > 0.5 {
-                        let cx_l = bounds.min.x - r_fillet;
-                        let cy_l = base_y - r_fillet;
-                        for step in 0..=ARC_STEPS {
-                            let t = step as f32 / ARC_STEPS as f32;
-                            let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
-                            left.push(Vec2::new(
-                                cx_l + r_fillet * angle.cos(),
-                                cy_l + r_fillet * angle.sin(),
-                            ));
-                        }
-                    } else {
-                        left.push(Vec2::new(bounds.min.x + 0.5, base_y));
-                    }
-                    let tl_cx = bounds.min.x + 0.5 + r_top_l;
-                    let tl_cy = top_y + r_top_l;
-                    for step in 0..=ARC_STEPS {
-                        let t = step as f32 / ARC_STEPS as f32;
-                        let angle = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
-                        left.push(Vec2::new(
-                            tl_cx + r_top_l * angle.cos(),
-                            tl_cy + r_top_l * angle.sin(),
-                        ));
-                    }
-                    renderer.draw_polyline_aa(&left, stroke);
-                }
-                if !at_right_edge {
-                    let mut right = Vec::with_capacity(ARC_STEPS * 2 + 4);
-                    let tr_cx = bounds.max.x - 0.5 - r_top_r;
-                    let tr_cy = top_y + r_top_r;
-                    for step in 0..=ARC_STEPS {
-                        let t = step as f32 / ARC_STEPS as f32;
-                        let angle = 1.5 * std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
-                        right.push(Vec2::new(
-                            tr_cx + r_top_r * angle.cos(),
-                            tr_cy + r_top_r * angle.sin(),
-                        ));
-                    }
-                    if r_fillet > 0.5 {
-                        let cx_r = bounds.max.x + r_fillet;
-                        let cy_r = base_y - r_fillet;
-                        for step in 0..=ARC_STEPS {
-                            let t = step as f32 / ARC_STEPS as f32;
-                            let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
-                            right.push(Vec2::new(
-                                cx_r + r_fillet * angle.cos(),
-                                cy_r + r_fillet * angle.sin(),
-                            ));
-                        }
-                    } else {
-                        right.push(Vec2::new(bounds.max.x - 0.5, base_y));
-                    }
-                    renderer.draw_polyline_aa(&right, stroke);
-                }
-            } else {
-                let mut contour = Vec::with_capacity(ARC_STEPS * 4 + 8);
-                if r_fillet > 0.5 && !at_left_edge {
-                    let cx_l = bounds.min.x - r_fillet;
-                    let cy_l = base_y - r_fillet;
-                    for step in 0..=ARC_STEPS {
-                        let t = step as f32 / ARC_STEPS as f32;
-                        let angle = std::f32::consts::FRAC_PI_2 * (1.0 - t); // pi/2 -> 0
-                        contour.push(Vec2::new(
-                            cx_l + r_fillet * angle.cos(),
-                            cy_l + r_fillet * angle.sin(),
-                        ));
-                    }
-                } else {
-                    contour.push(Vec2::new(bounds.min.x + 0.5, base_y));
-                }
-                // Top-left rounded corner (pi -> 3*pi/2)
-                let tl_cx = bounds.min.x + 0.5 + r_top_l;
-                let tl_cy = bounds.min.y + 0.5 + r_top_l;
-                for step in 0..=ARC_STEPS {
-                    let t = step as f32 / ARC_STEPS as f32;
-                    let angle = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
-                    contour.push(Vec2::new(
-                        tl_cx + r_top_l * angle.cos(),
-                        tl_cy + r_top_l * angle.sin(),
-                    ));
-                }
-                // Top-right rounded corner (3*pi/2 -> 2*pi)
-                let tr_cx = bounds.max.x - 0.5 - r_top_r;
-                let tr_cy = bounds.min.y + 0.5 + r_top_r;
-                for step in 0..=ARC_STEPS {
-                    let t = step as f32 / ARC_STEPS as f32;
-                    let angle = 1.5 * std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * t;
-                    contour.push(Vec2::new(
-                        tr_cx + r_top_r * angle.cos(),
-                        tr_cy + r_top_r * angle.sin(),
-                    ));
-                }
-                if r_fillet > 0.5 && !at_right_edge {
-                    let cx_r = bounds.max.x + r_fillet;
-                    let cy_r = base_y - r_fillet;
-                    for step in 0..=ARC_STEPS {
-                        let t = step as f32 / ARC_STEPS as f32;
-                        let angle = std::f32::consts::PI - std::f32::consts::FRAC_PI_2 * t; // pi -> pi/2
-                        contour.push(Vec2::new(
-                            cx_r + r_fillet * angle.cos(),
-                            cy_r + r_fillet * angle.sin(),
-                        ));
-                    }
-                } else {
-                    contour.push(Vec2::new(bounds.max.x - 0.5, base_y));
-                }
-                renderer.draw_polyline_aa(&contour, stroke);
-            }
+        // 3) Left & right concave outward fillets ("ears") + their 1px concave arc borders
+        // rendered via analytic SDF outer-corner spandrel mask (zero CPU polygons/polylines).
+        let ear_stroke = (border.a() > 0).then_some((border, 1.0));
+        let fill_rgba = color32_to_rgba(fill);
+        if has_left_ear {
+            let ear_max_x = bounds.min.x + stroke_w;
+            let ear_max_y = bounds.max.y;
+            let ear_box = Rect::from_min_max(
+                Vec2::new(ear_max_x - ear_r * 2.0, ear_max_y - ear_r * 2.0),
+                Vec2::new(ear_max_x, ear_max_y),
+            );
+            let ear_clip = Rect::from_min_max(
+                Vec2::new(ear_max_x - ear_r, ear_max_y - ear_r),
+                Vec2::new(ear_max_x, ear_max_y),
+            );
+            let inst = flat_surface_instance(
+                ear_box,
+                CornerRadii::new(0.0, 0.0, ear_r, 0.0),
+                None,
+                ear_stroke,
+            )
+            .with_outer_corner_mask(fill_rgba);
+            renderer.push_clip(ear_clip);
+            renderer.draw_surface(inst);
+            renderer.pop_clip();
+        }
+        if has_right_ear {
+            let ear_min_x = bounds.max.x - stroke_w;
+            let ear_max_y = bounds.max.y;
+            let ear_box = Rect::from_min_max(
+                Vec2::new(ear_min_x, ear_max_y - ear_r * 2.0),
+                Vec2::new(ear_min_x + ear_r * 2.0, ear_max_y),
+            );
+            let ear_clip = Rect::from_min_max(
+                Vec2::new(ear_min_x, ear_max_y - ear_r),
+                Vec2::new(ear_min_x + ear_r, ear_max_y),
+            );
+            let inst = flat_surface_instance(
+                ear_box,
+                CornerRadii::new(0.0, 0.0, 0.0, ear_r),
+                None,
+                ear_stroke,
+            )
+            .with_outer_corner_mask(fill_rgba);
+            renderer.push_clip(ear_clip);
+            renderer.draw_surface(inst);
+            renderer.pop_clip();
         }
     }
 
@@ -1087,15 +1065,18 @@ impl TabView {
             && self.focused_tab == Some(page.id)
             && page.enabled
         {
-            renderer.draw_rounded_rect(
-                Rect::from_min_max(
-                    layout.bounds.min + Vec2::splat(2.0),
-                    layout.bounds.max - Vec2::splat(2.0),
-                ),
-                self.style.tab_corner_radii,
-                None,
-                Some(StrokeStyle::new(self.style.active_text_color, 1.5)),
+            let inset = Rect::from_min_max(
+                layout.bounds.min + Vec2::splat(2.0),
+                layout.bounds.max - Vec2::splat(2.0),
             );
+            if inset.width() > 0.0 && inset.height() > 0.0 {
+                renderer.draw_surface(flat_surface_instance(
+                    inset,
+                    self.style.tab_corner_radii,
+                    None,
+                    Some((self.style.active_text_color, 1.5)),
+                ));
+            }
         }
 
         if self.style.appearance == TabBarAppearance::Classic {
@@ -1145,15 +1126,18 @@ impl TabView {
             let mut icon_color = self.style.close_icon_color;
             if self.pressed_close == Some(index) {
                 icon_color = self.style.close_icon_pressed_color;
-                renderer.draw_rounded_rect_aa(
-                    close_rect,
-                    CornerRadii::same(self.style.close_corner_radius.max(0.0)),
-                    Some(super::super::visual::multiply_alpha(
-                        self.style.close_pressed_background,
-                        close_alpha,
-                    )),
-                    None,
+                let bg = super::super::visual::multiply_alpha(
+                    self.style.close_pressed_background,
+                    close_alpha,
                 );
+                if close_rect.width() > 0.0 && close_rect.height() > 0.0 && bg.a() > 0 {
+                    renderer.draw_surface(flat_surface_instance(
+                        close_rect,
+                        CornerRadii::same(self.style.close_corner_radius.max(0.0)),
+                        Some(bg),
+                        None,
+                    ));
+                }
             } else {
                 let close_hover_t = if self.hovered_close == Some(index)
                     || (self.hovered_close.is_none() && self.last_hovered_close == Some(index))
@@ -1168,19 +1152,22 @@ impl TabView {
                         self.style.close_icon_hover_color,
                         close_hover_t,
                     );
-                    renderer.draw_rounded_rect_aa(
-                        close_rect,
-                        CornerRadii::same(self.style.close_corner_radius.max(0.0)),
-                        Some(super::super::visual::multiply_alpha(
-                            super::super::visual::lerp_color(
-                                Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-                                self.style.close_hover_background,
-                                close_hover_t,
-                            ),
-                            close_alpha,
-                        )),
-                        None,
+                    let bg = super::super::visual::multiply_alpha(
+                        super::super::visual::lerp_color(
+                            Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+                            self.style.close_hover_background,
+                            close_hover_t,
+                        ),
+                        close_alpha,
                     );
+                    if close_rect.width() > 0.0 && close_rect.height() > 0.0 && bg.a() > 0 {
+                        renderer.draw_surface(flat_surface_instance(
+                            close_rect,
+                            CornerRadii::same(self.style.close_corner_radius.max(0.0)),
+                            Some(bg),
+                            None,
+                        ));
+                    }
                 }
             }
             icon_color = super::super::visual::multiply_alpha(icon_color, close_alpha);
@@ -1193,5 +1180,53 @@ impl TabView {
         }
     }
 }
+
+#[inline]
+fn color32_to_rgba(c: Color32) -> [f32; 4] {
+    [
+        c.r() as f32 / 255.0,
+        c.g() as f32 / 255.0,
+        c.b() as f32 / 255.0,
+        c.a() as f32 / 255.0,
+    ]
+}
+
+fn flat_surface_instance(
+    rect: Rect,
+    radii: CornerRadii,
+    fill: Option<Color32>,
+    stroke: Option<(Color32, f32)>,
+) -> cell_graphics::SurfaceInstance {
+    let center = (rect.min + rect.max) * 0.5;
+    let half_w = (rect.width() * 0.5).max(0.5);
+    let half_h = (rect.height() * 0.5).max(0.5);
+    let (stroke_color, stroke_width) = match stroke {
+        Some((color, width)) if color.a() > 0 && width > 0.0 => (color32_to_rgba(color), width),
+        _ => ([0.0; 4], 0.0),
+    };
+    cell_graphics::SurfaceInstance {
+        rect: [center.x, center.y, half_w, half_h],
+        corner_radii: [
+            radii.top_left.max(0.0),
+            radii.top_right.max(0.0),
+            radii.bottom_right.max(0.0),
+            radii.bottom_left.max(0.0),
+        ],
+        shape_cfg: [0.0, stroke_width, 0.0, 0.0],
+        fill_color: fill.map(color32_to_rgba).unwrap_or([0.0; 4]),
+        stroke_color,
+        inner_spec: [0.0, 1.0, 0.0, 0.0],
+        outer_glow: [0.0, 0.0, 0.0, 0.0],
+        edge_cfg: [1.0, 0.0, 0.0, 0.0],
+        shadow_offset: [0.0, 0.0, 1.0, 0.0],
+        surface_fx: [0.0, 0.0, 0.0, 0.0],
+        bg_ambient: [0.0, 0.0, 0.0, 0.0],
+        concentric_cfg: [0.0, 0.0, 1.0, 1.0],
+        pointer_cfg: [0.0, 0.0, 0.0, 0.0],
+        focus_ring_cfg: [0.0, 0.0, 0.0, 0.0],
+        focus_ring_geom: [0.0, 0.0, 0.0, 0.0],
+    }
+}
+
 
 

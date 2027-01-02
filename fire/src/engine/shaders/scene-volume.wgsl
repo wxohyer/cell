@@ -53,7 +53,7 @@ fn fireProSceneVolume(
     let count = f32(textureDimensions(slices).z);
     return textureSampleLevel(slices, linearSampler, vec3f(uv, 1.0 - .5 / count), 0);
   }
-  let stepSize = fireProStep(grid, span.z, sampling.x);
+  let stepSize = max(grid.x * 0.65, span.z / sampling.x);
   let jitter = fireProJitter(vec2u(uv * viewport), sampling.y);
   if displayField > .5 {
     let shift = u32(grid.y);
@@ -184,34 +184,18 @@ fn fireProSceneVolume(
   }
   var state = FireProMarch(span.x, 1.0, vec3f(0));
   if halfResolution > .5 {
-    // The half-resolution pass stored the march up to evenly spaced depths from the first
-    // box entry to the last exit. Fast-exit when already opaque or when the current depth
-    // slab holds negligible medium, eliminating 90%+ of full-res geometry-intersection marches.
+    // Sky/background pixels (end >= span.y) already returned the half-res slice above.
+    // For rays clipped by opaque geometry inside the volume (end < span.y), use the
+    // slice covering `end` as an empty-medium oracle, then march cleanly from `span.x`
+    // to `end` at full resolution with the fast 1-tap smooth filter. This avoids the
+    // horizontal sawtooth seams caused by half-res bilinear span.y mismatches at slice
+    // boundaries (e.g. near the base of flaming-letters).
     let count = f32(textureDimensions(slices).z);
     let sliceF = clamp((end - span.x) / max(span.y - span.x, 1e-5) * count, 0.0, count);
-    let slice = floor(sliceF);
-    if slice >= 1.0 {
-      let stored = textureSampleLevel(
-        slices, linearSampler, vec3f(uv, (min(slice, count) - .5) / count), 0,
-      );
-      if stored.a >= 0.992 {
-        return stored;
-      }
-      let nextSlice = min(slice + 1.0, count);
-      let storedNext = textureSampleLevel(
-        slices, linearSampler, vec3f(uv, (nextSlice - .5) / count), 0,
-      );
-      let diff = abs(storedNext - stored);
-      if diff.a + max(diff.r, max(diff.g, diff.b)) < 0.015 {
-        return mix(stored, storedNext, fract(sliceF));
-      }
-      let t = span.x + (span.y - span.x) * min(slice, count) / count;
-      state = FireProMarch(t, 1.0 - stored.a, stored.rgb);
-    } else {
-      let s0 = textureSampleLevel(slices, linearSampler, vec3f(uv, .5 / count), 0);
-      if s0.a < 0.002 && max(s0.r, max(s0.g, s0.b)) < 0.002 {
-        return vec4f(0);
-      }
+    let upper = clamp(ceil(sliceF), 1.0, count);
+    let sUpper = textureSampleLevel(slices, linearSampler, vec3f(uv, (upper - .5) / count), 0);
+    if sUpper.a < 0.0015 && max(sUpper.r, max(sUpper.g, sUpper.b)) < 0.0015 {
+      return vec4f(0);
     }
   }
   fireProMarch(

@@ -5020,10 +5020,30 @@ fn workbench_panels_render_via_surface_with_synced_radii_and_borders() {
         let border = &mesh.surfaces[idx + 4].instance;
         assert_eq!(border.rect, [center.x, center.y, half.x, half.y]);
         assert_eq!(border.corner_radii, [expected_radius; 4]);
-        assert_eq!(border.fill_color, [0.0, 0.0, 0.0, 0.0]);
+        assert!(border.is_outer_corner_mask());
+        assert_eq!(border.fill_color, to_rgba(wb.style().background));
         assert_eq!(border.shape_cfg[1], wb.style().region_border_width);
         assert_eq!(border.stroke_color, to_rgba(wb.style().border));
     }
+
+    // Rounded panel corners use analytic SDF masking with zero extra CPU polygon vertices.
+    let rounded_vertex_count = mesh.vertices.len();
+    wb.apply_style_patch(WorkbenchStylePatch {
+        region_corner_radius: Some(0.0),
+        ..WorkbenchStylePatch::default()
+    });
+    let mut renderer = Renderer::new(&mut font, None);
+    wb.render(&mut renderer);
+    let square_mesh = renderer.into_mesh();
+    assert_eq!(
+        rounded_vertex_count,
+        square_mesh.vertices.len(),
+        "rounded panel corners must not emit extra CPU tessellated mask polygons"
+    );
+    wb.apply_style_patch(WorkbenchStylePatch {
+        region_corner_radius: Some(expected_radius),
+        ..WorkbenchStylePatch::default()
+    });
 
     // Hiding a panel removes its backing and border Surfaces.
     wb.set_region_visible(WorkbenchRegion::SecondarySideBar, false);

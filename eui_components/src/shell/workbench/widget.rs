@@ -82,85 +82,18 @@ impl Workbench {
         }
     }
 
-    fn render_panel_corner_mask(&self, renderer: &mut Renderer, rect: Rect) {
-        if rect.width() <= 0.0 || rect.height() <= 0.0 || self.style.background.a() < 255 {
-            return;
-        }
-        let r = self
-            .style
-            .region_corner_radius
-            .max(0.0)
-            .min(rect.width() * 0.5)
-            .min(rect.height() * 0.5);
-        if r <= 0.5 {
-            return;
-        }
-        // Children such as TabView push a tighter inner clip (e.g. content_bounds),
-        // which bypasses single-rect rounded clip inheritance. Mask the four outer
-        // corner spandrels back to the workbench backdrop before the SDF border draws
-        // on top so all four panel corners stay crisp regardless of child clipping.
-        let inset = (self.style.region_border_width * 0.5).clamp(0.0, 0.5);
-        let r_mask = (r - inset).max(0.0);
-        const ARC_STEPS: usize = 12;
-        let fill = Some(self.style.background);
-        let corners = [
-            // Top-left
-            (
-                Vec2::new(rect.min.x, rect.min.y),
-                Vec2::new(rect.min.x + r, rect.min.y + r),
-                Vec2::new(rect.min.x, rect.min.y + r),
-                Vec2::new(rect.min.x + r, rect.min.y),
-                std::f32::consts::PI,
-            ),
-            // Top-right
-            (
-                Vec2::new(rect.max.x, rect.min.y),
-                Vec2::new(rect.max.x - r, rect.min.y + r),
-                Vec2::new(rect.max.x - r, rect.min.y),
-                Vec2::new(rect.max.x, rect.min.y + r),
-                1.5 * std::f32::consts::PI,
-            ),
-            // Bottom-right
-            (
-                Vec2::new(rect.max.x, rect.max.y),
-                Vec2::new(rect.max.x - r, rect.max.y - r),
-                Vec2::new(rect.max.x, rect.max.y - r),
-                Vec2::new(rect.max.x - r, rect.max.y),
-                0.0,
-            ),
-            // Bottom-left
-            (
-                Vec2::new(rect.min.x, rect.max.y),
-                Vec2::new(rect.min.x + r, rect.max.y - r),
-                Vec2::new(rect.min.x + r, rect.max.y),
-                Vec2::new(rect.min.x, rect.max.y - r),
-                std::f32::consts::FRAC_PI_2,
-            ),
-        ];
-        let mut poly = Vec::with_capacity(ARC_STEPS + 4);
-        for (corner, center, edge_start, edge_end, start_angle) in corners {
-            poly.clear();
-            poly.push(corner);
-            poly.push(edge_start);
-            for step in 0..=ARC_STEPS {
-                let t = step as f32 / ARC_STEPS as f32;
-                let angle = start_angle + std::f32::consts::FRAC_PI_2 * t;
-                poly.push(Vec2::new(
-                    center.x + r_mask * angle.cos(),
-                    center.y + r_mask * angle.sin(),
-                ));
-            }
-            poly.push(edge_end);
-            renderer.draw_polygon_aa(&poly, fill, None);
-        }
-    }
-
     fn render_panel_border_surface(&self, renderer: &mut Renderer, rect: Rect) {
         if rect.width() > 0.0 && rect.height() > 0.0 && self.style.region_border_width > 0.0 {
-            let inst = self
+            let mut inst = self
                 .style
                 .panel_border_surface_style()
                 .build_instance(rect, 1.0, 0.0, Vec2::ZERO, 0.0, 0.0, 0.0, 1.0, false, 0.0);
+            // Mask the 4 outer corner spandrels in the same analytic SDF pass (zero CPU
+            // polygon tessellation) so children with tighter inner clips cannot leak past
+            // rounded panel corners.
+            if self.style.background.a() == 255 && self.style.region_corner_radius > 0.5 {
+                inst = inst.with_outer_corner_mask(color32_to_rgba(self.style.background));
+            }
             renderer.draw_surface(inst);
         }
     }
@@ -516,7 +449,6 @@ impl Widget for Workbench {
             self.geometry.secondary_side_bar,
             self.geometry.panel,
         ] {
-            self.render_panel_corner_mask(renderer, rect);
             self.render_panel_border_surface(renderer, rect);
         }
         if let Some(target) = &self.side_bar_drop_target {

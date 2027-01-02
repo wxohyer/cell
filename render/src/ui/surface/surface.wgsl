@@ -96,7 +96,7 @@ fn vs_main(
 
   let shadowPad = length(shOff) + shBlurStr.x * 3.0 + 18.0;
   let glowPad = select(0.0, glowHair.x * 2.6 + 8.0, glowCol.a > 0.003);
-  let strokeOutPad = select(0.0, sqStroke.y, strokeAlignBits > 0u) + 4.0;
+  let strokeOutPad = select(0.0, sqStroke.y, strokeAlignBits == 1u || strokeAlignBits == 2u) + 4.0;
   let focusPad = select(0.0, focusGeom.x + focusGeom.y + 12.0, focusCol.a > 0.01);
   let margin = max(max(shadowPad, glowPad), max(strokeOutPad, focusPad));
 
@@ -207,7 +207,9 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let strokeW = sqStroke.y;
 
   let flags = (inst.radiiSquircleClip.w >> 16u) & 0xFFFFu;
-  let strokeAlign = f32(flags & 3u);
+  let strokeAlignBits = flags & 3u;
+  let outerCornerMask = strokeAlignBits == 3u;
+  let strokeAlign = select(f32(strokeAlignBits), 0.0, outerCornerMask);
   let legacyShadow = (flags & 4u) != 0u;
   let isLight = select(0.0, 1.0, (flags & 8u) != 0u);
   let concOn = (flags & 16u) != 0u;
@@ -263,6 +265,46 @@ fn fs_main(inp: SurfaceVsOutput) -> @location(0) vec4<f32> {
   let ditherStr = f32((flags >> 11u) & 31u) * (0.04 / 31.0);
 
   let dist = sdRoundedBox4(p, halfSize, radii, squircle);
+
+  // Outer-corner spandrel mask mode (`strokeAlignBits == 3`): interior stays transparent for
+  // panel children; the 4 outer corner spandrels inside the bounding rect (`boxDist <= 0`) are
+  // filled with `fillCol` and the Inside-aligned stroke is composited cleanly on top.
+  if (outerCornerMask) {
+    if (dist < -(strokeW + 1.5)) {
+      discard;
+    }
+    let boxDist = max(abs(p.x) - halfSize.x, abs(p.y) - halfSize.y);
+    var accMask = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    if (fillCol.a > 0.001) {
+      let inBox = 1.0 - smoothstep(-0.05, 0.45, boxDist);
+      let outRound = smoothstep(-0.5, 0.5, dist);
+      let spandrelMask = inBox * outRound;
+      if (spandrelMask > 0.001) {
+        accMask = overPma(accMask, fillCol.rgb, spandrelMask * fillCol.a);
+      }
+    }
+    if (strokeW > 0.05 && strokeCol.a > 0.005) {
+      let strokeDist = abs(dist + strokeW * 0.5) - strokeW * 0.5;
+      let strokeMask = 1.0 - smoothstep(-0.68, 0.68, strokeDist);
+      if (strokeMask > 0.001) {
+        accMask = overPma(accMask, strokeCol.rgb, strokeMask * strokeCol.a);
+      }
+    }
+    if (accMask.a <= 0.001) {
+      discard;
+    }
+    let outA = accMask.a * opacityMul;
+    let outRgb = accMask.rgb * opacityMul;
+    if (globals.flags.x > 1.5) {
+      let straight = outRgb / max(outA, 0.0001);
+      let linearRgb = srgbToLinear(clamp(straight, vec3<f32>(0.0), vec3<f32>(1.0)));
+      return vec4<f32>(linearRgb * outA, outA);
+    }
+    if (globals.flags.x > 0.5) {
+      return vec4<f32>(outRgb, outA);
+    }
+    return vec4<f32>(outRgb / max(outA, 0.0001), outA);
+  }
 
   // Opaque Center Fast-Path: skip 4x SDF normal gradients, 3-layer erf() shadows,
   // outer glow, focus ring, and directional stroke when safely inside pure solid interior.

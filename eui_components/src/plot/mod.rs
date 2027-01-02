@@ -1061,10 +1061,10 @@ impl Plot {
         stroke_width: Option<f32>,
         line_style: PlotLineStyle,
     ) -> Result<(), PlotError> {
-        if let Some(w) = stroke_width {
-            if !w.is_finite() || !(0.5..=12.).contains(&w) {
-                return Err(PlotError("invalid curve width"));
-            }
+        if let Some(w) = stroke_width
+            && (!w.is_finite() || !(0.5..=12.).contains(&w))
+        {
+            return Err(PlotError("invalid curve width"));
         }
         let s = self
             .series
@@ -1377,12 +1377,7 @@ fn clamp_zoom_range(range: [f64; 2], anchor: f64, factor: f64) -> [f64; 2] {
     ]
 }
 
-fn finite(p: Vec2) -> bool {
-    p.x.is_finite() && p.y.is_finite()
-}
-fn contains(r: Rect, p: Vec2) -> bool {
-    p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
-}
+use crate::support::{finite_point as finite, rect_contains as contains};
 impl Widget for Plot {
     fn id(&self) -> WidgetId {
         self.id

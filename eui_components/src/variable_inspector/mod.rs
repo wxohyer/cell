@@ -348,10 +348,9 @@ impl VariableInspector {
         if action.source == self.changed_only.id()
             && let (UiActionKind::ValueChanged, UiActionValue::Bool(value)) =
                 (&action.kind, &action.value)
+            && self.changed_only.is_checked() == *value
         {
-            if self.changed_only.is_checked() == *value {
-                self.set_changed_only(*value);
-            }
+            self.set_changed_only(*value);
         }
         if action.kind == UiActionKind::Activated {
             if action.source == self.load_more.id() {

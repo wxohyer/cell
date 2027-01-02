@@ -27,6 +27,7 @@ mod project_explorer;
 mod scoped_message;
 mod side_bar_host;
 mod stat_overlay;
+pub(crate) mod support;
 mod theme;
 mod timeline;
 pub mod variable_inspector;

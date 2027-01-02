@@ -20,12 +20,7 @@ fn multiply_alpha(color: Color32, factor: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, (f32::from(a) * factor.clamp(0.0, 1.0)).round() as u8)
 }
 
-fn contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x
-        && point.x <= rect.max.x
-        && point.y >= rect.min.y
-        && point.y <= rect.max.y
-}
+use crate::support::rect_contains as contains;
 
 /// 虚拟列表/网格共享的条目描述（保持稳定 `key`）。
 #[derive(Clone, Debug, PartialEq, Eq)]

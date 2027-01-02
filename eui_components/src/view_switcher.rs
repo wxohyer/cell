@@ -184,7 +184,7 @@ impl<K: Copy + Eq + 'static> BoundedSemanticsWidget for ViewSwitcherLayer<K> {
     }
 
     fn bounded_semantics_child(&self, index: usize) -> Option<&dyn Widget> {
-        (index == 0).then(|| self.child.as_deref()).flatten()
+        (index == 0).then_some(self.child.as_deref()).flatten()
     }
 
     fn bounded_semantics_child_mut(&mut self, index: usize) -> Option<&mut dyn Widget> {

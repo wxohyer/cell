@@ -80,7 +80,7 @@ pub(super) fn build_node(
     Ok(node)
 }
 
-pub(super) fn item_sort_key(item: &ProjectExplorerItem) -> (u8, String, &str) {
+pub(crate) fn item_sort_key(item: &ProjectExplorerItem) -> (u8, String, &str) {
     let rank = match item.kind {
         ProjectExplorerItemKind::ProjectRoot => 0,
         ProjectExplorerItemKind::Folder => 1,
@@ -112,11 +112,8 @@ pub(super) fn item_icon_ref(kind: &ProjectExplorerItemKind) -> Option<IconRef> {
     }))
 }
 
-pub(super) fn drag_icon_bounds(bounds: Rect) -> Rect {
-    Rect::from_min_max(
-        bounds.min + Vec2::new(8.0, 6.0),
-        bounds.min + Vec2::new(24.0, 22.0),
-    )
+pub(crate) fn drag_icon_bounds(bounds: Rect) -> Rect {
+    crate::support::rect_xywh(bounds.min.x + 8.0, bounds.min.y + 6.0, 16.0, 16.0)
 }
 
 pub(super) fn drag_icon_glyph(kind: &ProjectExplorerItemKind) -> &'static str {
@@ -142,7 +139,7 @@ pub(super) fn drag_icon_glyph(kind: &ProjectExplorerItemKind) -> &'static str {
     }
 }
 
-pub(super) fn item_badge(state: ProjectExplorerItemState) -> Option<&'static str> {
+pub(crate) fn item_badge(state: ProjectExplorerItemState) -> Option<&'static str> {
     match state {
         ProjectExplorerItemState::Clean => None,
         ProjectExplorerItemState::Dirty => Some("●"),
@@ -166,7 +163,7 @@ pub(super) fn is_openable(kind: &ProjectExplorerItemKind) -> bool {
     )
 }
 
-pub(super) fn selection_key(value: &UiActionValue) -> Option<String> {
+pub(crate) fn selection_key(value: &UiActionValue) -> Option<String> {
     match value {
         UiActionValue::Selection {
             key: Some(UiSelectionKey::Text(key)),
@@ -176,13 +173,7 @@ pub(super) fn selection_key(value: &UiActionValue) -> Option<String> {
     }
 }
 
-pub(super) fn finite_point(point: Vec2) -> bool {
-    point.x.is_finite() && point.y.is_finite()
-}
-
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::support::{finite_point, rect_contains};
 
 pub(super) fn rect_intersects(left: Rect, right: Rect) -> bool {
     left.max.x >= right.min.x
@@ -191,7 +182,7 @@ pub(super) fn rect_intersects(left: Rect, right: Rect) -> bool {
         && left.min.y <= right.max.y
 }
 
-pub(super) fn configure_tree_style(tree: &mut TreeView, theme: &eui::Theme) {
+pub(crate) fn configure_tree_style(tree: &mut TreeView, theme: &eui::Theme) {
     let style = tree.style_mut();
     *style = TreeViewStyle::compact_from_theme(theme);
     style.corner_radii = CornerRadii::ZERO;
@@ -199,7 +190,7 @@ pub(super) fn configure_tree_style(tree: &mut TreeView, theme: &eui::Theme) {
     style.min_width = 0.0;
 }
 
-pub(super) fn configure_scroll_style(scroll: &mut ScrollView, theme: &eui::Theme) {
+pub(crate) fn configure_scroll_style(scroll: &mut ScrollView, theme: &eui::Theme) {
     scroll.set_padding(Vec2::ZERO);
     scroll.set_allow_horizontal_scroll(false);
     scroll.set_allow_vertical_scroll(true);
@@ -213,7 +204,5 @@ pub(super) fn configure_scroll_style(scroll: &mut ScrollView, theme: &eui::Theme
     style.scrollbar.overlay = true;
 }
 
-pub(super) fn zero_rect() -> Rect {
-    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
+pub(super) use crate::support::zero_rect;
 

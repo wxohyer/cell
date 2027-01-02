@@ -17,44 +17,7 @@ use eui::{
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
-fn mul_alpha(c: Color32, f: f32) -> Color32 {
-    let [r, g, b, a] = c.to_rgba();
-    Color32::from_rgba_unmultiplied(r, g, b, (f32::from(a) * f.clamp(0.0, 1.0)).round() as u8)
-}
-
-fn contains(r: Rect, p: Vec2) -> bool {
-    p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
-}
-
-fn center_vertically(layout: &mut eui::font::TextLayout, cy: f32) {
-    let ink = layout.glyphs.iter().fold(None::<(f32, f32)>, |acc, g| {
-        Some(match acc {
-            Some((t, b)) => (t.min(g.rect.min.y), b.max(g.rect.max.y)),
-            None => (g.rect.min.y, g.rect.max.y),
-        })
-    });
-    let tc = ink.map_or((layout.bounds.min.y + layout.bounds.max.y) * 0.5, |(t, b)| {
-        (t + b) * 0.5
-    });
-    let dy = cy - tc;
-    layout.origin.y += dy;
-    layout.bounds.min.y += dy;
-    layout.bounds.max.y += dy;
-    for g in &mut layout.glyphs {
-        g.rect.min.y += dy;
-        g.rect.max.y += dy;
-    }
-}
-
-fn shift_x(layout: &mut eui::font::TextLayout, dx: f32) {
-    layout.origin.x += dx;
-    layout.bounds.min.x += dx;
-    layout.bounds.max.x += dx;
-    for g in &mut layout.glyphs {
-        g.rect.min.x += dx;
-        g.rect.max.x += dx;
-    }
-}
+use crate::support::{center_vertically, mul_alpha, rect_contains as contains, shift_x};
 
 /// 命令面板条目。
 #[derive(Clone, Debug, PartialEq, Eq)]

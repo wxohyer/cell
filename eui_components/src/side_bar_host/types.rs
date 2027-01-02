@@ -1,5 +1,5 @@
 use eui::{TabStyle, Widget, WidgetRef};
-use math::{Color32, CornerRadii, Rect, Vec2};
+use math::{Color32, CornerRadii, Vec2};
 
 use crate::ActivityIcon;
 
@@ -199,13 +199,7 @@ impl SideBarHostStylePatch {
 }
 
 
-pub(super) fn zero_rect() -> Rect {
-    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
-
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::support::{rect_contains, zero_rect};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SideBarHeaderAction {

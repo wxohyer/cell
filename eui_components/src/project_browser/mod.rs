@@ -4,12 +4,12 @@ use eui::layout::{
     Splitter, SplitterCollapseIconMode, SplitterOrientation, SplitterPanel, SplitterPanelConfig,
     SplitterSize, SplitterStyle,
 };
-use eui::widgets::{PanelStyle, ScrollView};
+use eui::widgets::ScrollView;
 use eui::{
     Breadcrumb, BreadcrumbItem, ContextMenu, EventContext, EventState, IconRef,
     IconRequestCollector, LayoutConstraints, MenuItem as ContextMenuItem,
     PointerButton, PointerEventKind, Renderer, SemanticsRole, StrokeStyle, Theme,
-    TreeNode, TreeNodeIcon, TreeView, TreeViewState, TreeViewStyle, UiAction, UiActionKind,
+    TreeNode, TreeNodeIcon, TreeView, TreeViewState, UiAction, UiActionKind,
     UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetId,
     WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
@@ -21,8 +21,10 @@ use web_time::{Duration, Instant};
 
 use crate::{
     ProjectExplorerAction, ProjectExplorerImportFile, ProjectExplorerItem, ProjectExplorerItemKind,
-    ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerState,
+    ProjectExplorerModel, ProjectExplorerState,
 };
+#[cfg(test)]
+use crate::project_explorer::ProjectExplorerItemState;
 
 const DEFAULT_SOURCE_ID: &str = "project";
 const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(450);
@@ -777,14 +779,7 @@ fn build_source_node(
     node
 }
 
-fn item_sort_key(item: &ProjectExplorerItem) -> (u8, String, &str) {
-    let rank = match item.kind {
-        ProjectExplorerItemKind::ProjectRoot => 0,
-        ProjectExplorerItemKind::Folder => 1,
-        _ => 2,
-    };
-    (rank, item.label.to_lowercase(), item.key.as_str())
-}
+use crate::project_explorer::helpers::item_sort_key;
 
 fn item_kind_icon(kind: &ProjectExplorerItemKind) -> IconRef {
     // References do not load the builtin pack; the application owns registration.
@@ -838,27 +833,7 @@ fn item_kind_label(kind: &ProjectExplorerItemKind) -> &'static str {
     }
 }
 
-fn item_badge(state: ProjectExplorerItemState) -> Option<&'static str> {
-    match state {
-        ProjectExplorerItemState::Clean => None,
-        ProjectExplorerItemState::Dirty => Some("●"),
-        ProjectExplorerItemState::ReadOnly => Some("R"),
-        ProjectExplorerItemState::Missing => Some("?"),
-        ProjectExplorerItemState::Conflict | ProjectExplorerItemState::Error => Some("!"),
-        ProjectExplorerItemState::Generated => Some("G"),
-        ProjectExplorerItemState::Loading | ProjectExplorerItemState::Pending => Some("…"),
-    }
-}
-
-fn selection_key(value: &UiActionValue) -> Option<String> {
-    match value {
-        UiActionValue::Selection {
-            key: Some(UiSelectionKey::Text(key)),
-            ..
-        } => Some(key.clone()),
-        _ => None,
-    }
-}
+use crate::project_explorer::helpers::{item_badge, selection_key};
 
 fn configure_splitter_style(splitter: &mut Splitter, theme: &Theme) {
     let mut style = SplitterStyle::from_theme(theme);
@@ -868,43 +843,8 @@ fn configure_splitter_style(splitter: &mut Splitter, theme: &Theme) {
     splitter.set_style(style);
 }
 
-fn configure_tree_style(tree: &mut TreeView, theme: &Theme) {
-    let style = tree.style_mut();
-    *style = TreeViewStyle::compact_from_theme(theme);
-    style.corner_radii = CornerRadii::ZERO;
-    style.focus_ring_width = 0.0;
-    style.min_width = 0.0;
-}
-
-fn configure_scroll_style(scroll: &mut ScrollView, theme: &Theme) {
-    scroll.set_padding(Vec2::ZERO);
-    scroll.set_allow_horizontal_scroll(false);
-    scroll.set_allow_vertical_scroll(true);
-    let style = scroll.style_mut();
-    *style = PanelStyle::from_theme(theme);
-    style.background = None;
-    style.border_color = None;
-    style.border_width = 0.0;
-    style.corner_radii = CornerRadii::ZERO;
-    style.shadow = None;
-    style.scrollbar.overlay = true;
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
-
-fn rect_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
-    Rect::from_min_max(Vec2::new(x, y), Vec2::new(x + width, y + height))
-}
-
-fn zero_rect() -> Rect {
-    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
-
-fn zero_at(point: Vec2) -> Rect {
-    Rect::from_min_max(point, point)
-}
+use crate::project_explorer::helpers::{configure_scroll_style, configure_tree_style};
+use crate::support::{rect_contains, rect_xywh, zero_at, zero_rect};
 
 #[cfg(test)]
 mod drag_tests;

@@ -1,7 +1,7 @@
 use eui::layout::panel::ScrollbarStyle;
 use eui::widgets::ScrollView;
 use eui::{FontRole, Theme};
-use math::{Color32, Rect, Vec2};
+use math::Color32;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum LogKind {
@@ -310,9 +310,7 @@ pub(super) fn with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
 }
 
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::support::rect_contains;
 
 pub(super) fn apply_scroll_theme(scroll: &mut ScrollView, theme: &Theme) {
     let style = scroll.style_mut();

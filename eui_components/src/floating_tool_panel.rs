@@ -348,12 +348,7 @@ impl FloatingToolPanel {
 fn multiply(a: Vec2, b: Vec2) -> Vec2 {
     Vec2::new(a.x * b.x, a.y * b.y)
 }
-fn finite(value: Vec2) -> bool {
-    value.x.is_finite() && value.y.is_finite()
-}
-fn contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.y >= rect.min.y && point.x <= rect.max.x && point.y <= rect.max.y
-}
+use crate::support::{finite_point as finite, rect_contains as contains};
 fn clamp_min(min: Vec2, size: Vec2, viewport: Rect) -> Vec2 {
     // Oversized tools keep their leading handle reachable; body scrolling belongs to the supplied body.
     let remaining = viewport.size() - size;

@@ -151,9 +151,7 @@ impl ProjectBrowser {
     }
 }
 
-pub(super) fn drag_icon_bounds(bounds: Rect) -> Rect {
-    rect_xywh(bounds.min.x + 8.0, bounds.min.y + 6.0, 16.0, 16.0)
-}
+pub(super) use crate::project_explorer::helpers::drag_icon_bounds;
 
 pub(super) fn toolbar_icon(index: usize) -> Option<IconRef> {
     Some(IconRef::from_static(match index {

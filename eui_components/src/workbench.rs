@@ -427,12 +427,12 @@ impl Workbench {
 
     pub fn set_splitter_hover_delay(&mut self, delay: Duration) {
         self.splitter_hover_delay = delay;
-        if delay.is_zero() {
-            if let Some(kind) = self.hovered_splitter {
-                self.splitter_hover_highlighted = Some(kind);
-                self.splitter_hover_started = None;
-                self.dirty = true;
-            }
+        if delay.is_zero()
+            && let Some(kind) = self.hovered_splitter
+        {
+            self.splitter_hover_highlighted = Some(kind);
+            self.splitter_hover_started = None;
+            self.dirty = true;
         }
     }
 

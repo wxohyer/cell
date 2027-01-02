@@ -24,9 +24,9 @@ impl ProjectBrowser {
         let button = 26.0;
         let gap = 2.0;
         let y = origin.y + (self.style.style.header_height - button) * 0.5;
-        for index in 0..3 {
+        for (index, slot) in self.geometry.toolbar_bounds.iter_mut().enumerate().take(3) {
             let x = origin.x + 6.0 + index as f32 * (button + gap);
-            self.geometry.toolbar_bounds[index] = rect_xywh(x, y, button, button);
+            *slot = rect_xywh(x, y, button, button);
         }
         for offset in 0..6 {
             let index = 3 + offset;

@@ -315,15 +315,10 @@ pub fn external_target<'a, K: Ord, T: DropTarget<K>>(
 }
 
 pub fn finite_point(point: Vec2) -> bool {
-    point.x.is_finite() && point.y.is_finite()
+    crate::support::finite_point(point)
 }
 
-fn contains(bounds: Rect, point: Vec2) -> bool {
-    point.x >= bounds.min.x
-        && point.x <= bounds.max.x
-        && point.y >= bounds.min.y
-        && point.y <= bounds.max.y
-}
+use crate::support::rect_contains as contains;
 
 pub fn preview_bounds(label: &str, count: usize, copy: bool, position: Vec2) -> Rect {
     let width = (label.chars().count() as f32 * 7.0

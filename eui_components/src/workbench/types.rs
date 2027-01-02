@@ -551,12 +551,7 @@ pub(super) enum SideBarPageDragOutcome {
 }
 
 
-pub(super) fn rect_xywh(x: f32, y: f32, width: f32, height: f32) -> Rect {
-    Rect::from_min_max(
-        Vec2::new(x, y),
-        Vec2::new(x + width.max(0.0), y + height.max(0.0)),
-    )
-}
+pub(super) use crate::support::rect_xywh_clamped as rect_xywh;
 
 pub(super) fn vertical_splitter(x: f32, bounds: Rect, width: f32) -> Rect {
     rect_xywh(x, bounds.min.y, width, bounds.height())
@@ -583,15 +578,5 @@ pub(super) fn splitter_handle_centers(rect: Rect, cursor: CursorIcon) -> [Vec2; 
     }
 }
 
-pub(super) fn zero_rect() -> Rect {
-    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
-
-pub(super) fn zero_at(point: Vec2) -> Rect {
-    Rect::from_min_max(point, point)
-}
-
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::support::{rect_contains, zero_at, zero_rect};
 

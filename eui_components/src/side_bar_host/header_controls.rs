@@ -487,9 +487,7 @@ impl OverlayWidget for SideBarHost {
                 let dot_center = Vec2::new(row.min.x + 11.0, (row.min.y + row.max.y) * 0.5);
                 renderer.draw_circle(dot_center, 2.5, Some(palette.accent), None);
             }
-            let text_color = if is_active || is_hovered {
-                palette.text
-            } else if self.tabs.is_tab_overflowed(idx) {
+            let text_color = if is_active || is_hovered || self.tabs.is_tab_overflowed(idx) {
                 palette.text
             } else {
                 palette.muted

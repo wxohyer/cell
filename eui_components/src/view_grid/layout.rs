@@ -383,13 +383,7 @@ pub(super) fn expand_vertical(rect: Rect, amount: f32) -> Rect {
     )
 }
 
-pub(super) fn zero_rect() -> Rect {
-    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
-
-pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
-}
+pub(super) use crate::support::{rect_contains, zero_rect};
 
 impl super::WorkbenchViewGrid {
     pub(super) fn layout_grid(&mut self, origin: Vec2, max_size: Vec2) {

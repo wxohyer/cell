@@ -799,9 +799,7 @@ fn console_input_style(
     }
 }
 
-fn zero_rect() -> Rect {
-    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
-}
+use crate::support::zero_rect;
 
 #[cfg(test)]
 mod tests {

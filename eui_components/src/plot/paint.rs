@@ -162,7 +162,7 @@ impl Plot {
                 &label,
                 12.5,
                 Vec2::new(legend + 34., top + 3.5),
-                Some((chip.width() - 46.).max(24.).min(240.)),
+                Some((chip.width() - 46.).clamp(24., 240.)),
                 math_families.clone(),
             );
             let _ = r.draw_text_layout(&text_layout, self.style.text.with_alpha(230));
@@ -372,15 +372,14 @@ impl Plot {
                           _fill: bool,
                           glow: bool| {
             for segment in &curve.segments {
-                if let [point] = segment.as_slice() {
-                    if point.x >= self.view.x[0]
-                        && point.x <= self.view.x[1]
-                        && point.y >= self.view.y[0]
-                        && point.y <= self.view.y[1]
-                        && let Some(p) = self.world_to_screen(*point)
-                    {
-                        paint_key_point(r, p, 4.6, color);
-                    }
+                if let [point] = segment.as_slice()
+                    && point.x >= self.view.x[0]
+                    && point.x <= self.view.x[1]
+                    && point.y >= self.view.y[0]
+                    && point.y <= self.view.y[1]
+                    && let Some(p) = self.world_to_screen(*point)
+                {
+                    paint_key_point(r, p, 4.6, color);
                 }
                 let runs = screen_runs(segment, rect, self.view);
                 for run in &runs {
@@ -594,14 +593,15 @@ impl Plot {
         for s in self.series.iter().filter(|s| s.visible) {
             let curve = s.display_curve(y_span);
             // 优先在单调曲线上按精确 cursor_world.x 共线插值，使多曲线读数严格同 x、丝滑无跳格。
-            if let Some(y) = morph::eval_monotonic_y(&curve.segments, cursor_world.x) {
-                if y >= self.view.y[0] && y <= self.view.y[1] {
-                    let world = PlotPoint::new(cursor_world.x, y);
-                    if let Some(screen) = self.world_to_screen(world) {
-                        paint_key_point(r, screen, 4.6, s.color);
-                        probe_rows.push((s.color, s.label.clone(), world, screen));
-                        continue;
-                    }
+            if let Some(y) = morph::eval_monotonic_y(&curve.segments, cursor_world.x)
+                && y >= self.view.y[0]
+                && y <= self.view.y[1]
+            {
+                let world = PlotPoint::new(cursor_world.x, y);
+                if let Some(screen) = self.world_to_screen(world) {
+                    paint_key_point(r, screen, 4.6, s.color);
+                    probe_rows.push((s.color, s.label.clone(), world, screen));
+                    continue;
                 }
             }
             // 参数曲线/非单调点列回退到 24px 邻域最近点吸附。
@@ -1039,10 +1039,10 @@ fn area_fill_runs(segment: &[PlotPoint], rect: Rect, view: PlotView) -> Vec<Vec<
             b.x = view.x[1];
         }
         // 与上一条边不连续（x 被裁掉了一段）则另起一段。
-        if let Some(last) = chain.last() {
-            if (last.p.x - a.x).abs() > eps_x.max(1e-12) || (last.p.y - a.y).abs() > 1e-9 {
-                flush(&mut chain, &mut out);
-            }
+        if let Some(last) = chain.last()
+            && ((last.p.x - a.x).abs() > eps_x.max(1e-12) || (last.p.y - a.y).abs() > 1e-9)
+        {
+            flush(&mut chain, &mut out);
         }
         if chain.is_empty() {
             chain.push(Vertex {

@@ -625,6 +625,59 @@ pub fn make_beveled_box_mesh(hx: f32, hy: f32, hz: f32, bevel: f32) -> TriMesh {
     }
 }
 
+/// 车削圆形金属底座（对齐 stage.ts 的 `pedestal(radius)`，顶面位于 y=0，带阶梯倒角）。
+pub fn make_lathe_pedestal_mesh(radius: f32, segs: u32) -> TriMesh {
+    let segs = segs.max(16);
+    let profile: [(f32, f32); 10] = [
+        (0.0, -0.14),
+        (radius - 0.07, -0.14),
+        (radius - 0.05, -0.12),
+        (radius - 0.05, -0.10),
+        (radius - 0.01, -0.09),
+        (radius, -0.075),
+        (radius, -0.028),
+        (radius - 0.012, -0.01),
+        (radius - 0.035, 0.0),
+        (0.0, 0.0),
+    ];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut indices = Vec::new();
+    for seg in 0..(profile.len() - 1) {
+        let (r0, y0) = profile[seg];
+        let (r1, y1) = profile[seg + 1];
+        let dr = r1 - r0;
+        let dy = y1 - y0;
+        let nlen = (dr * dr + dy * dy).sqrt().max(1e-6);
+        let (nr, ny) = (dy / nlen, -dr / nlen);
+        let base = positions.len() as u32;
+        for s in 0..=segs {
+            let th = (s as f32 / segs as f32) * 2.0 * PI;
+            let (ct, st) = (th.cos(), th.sin());
+            let nrm = [nr * ct, ny, -nr * st];
+            positions.push([r0 * ct, y0, -r0 * st]);
+            normals.push(nrm);
+            positions.push([r1 * ct, y1, -r1 * st]);
+            normals.push(nrm);
+        }
+        for s in 0..segs {
+            let a = base + s * 2;
+            let b = base + (s + 1) * 2;
+            indices.push(a);
+            indices.push(b);
+            indices.push(b + 1);
+            indices.push(a);
+            indices.push(b + 1);
+            indices.push(a + 1);
+        }
+    }
+    TriMesh {
+        positions,
+        normals,
+        indices,
+    }
+}
+
 /// 圆角一体式矩形框外壳（无拼缝接缝，用于水槽边框与圆角玻璃缸，对齐 stage.ts 的 basinRim / glassShell）。
 pub fn make_rounded_rect_shell_mesh(
     outer_hx: f32,

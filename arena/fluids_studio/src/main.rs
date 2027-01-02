@@ -512,17 +512,17 @@ impl FluidsStudio {
     }
 
     fn trigger_center_burst(&mut self) {
-        let origin = if self.active_preset == PresetId::LiquidMarble {
-            [0.0, 0.5, 0.0]
+        let (origin, radius, strength) = if self.active_preset == PresetId::LiquidMarble {
+            ([0.0, 0.51, 0.0], 0.42, 3.2)
         } else {
-            self.camera.target
+            (self.camera.target, 0.75, 5.5)
         };
         self.pending_impulse = Some(PendingImpulse {
             mode: 1,
             origin,
-            radius: 0.75,
+            radius,
             dir: [0.0, 1.0, 0.0],
-            strength: 5.5,
+            strength,
         });
         self.gpu_dirty = true;
         self.push_message("已触发中心径向脉冲", MessageKind::Info);
@@ -2821,9 +2821,29 @@ mod tests {
             let vals = default_values(preset);
             let camera = OrbitCamera::look_at(spec.camera_pos, spec.camera_target);
             let mut sim = build_preset(preset, device.clone(), &queue, &viewport, budget, &vals);
-            for _ in 0..frames {
+            let burst_frame: Option<u32> = std::env::var("AB_BURST_FRAME")
+                .ok()
+                .and_then(|s| s.parse().ok());
+            for frame_i in 0..frames {
                 let mut enc =
                     device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                if burst_frame == Some(frame_i) {
+                    let (origin, radius, strength) = if preset == PresetId::LiquidMarble {
+                        ([0.0, 0.51, 0.0], 0.42, 3.2)
+                    } else {
+                        (spec.camera_target, 0.55, 4.5)
+                    };
+                    sim.impulse.encode(
+                        &mut enc,
+                        &queue,
+                        sim.particles.capacity,
+                        1,
+                        origin,
+                        radius,
+                        [0.0, 1.0, 0.0],
+                        strength,
+                    );
+                }
                 update_preset_frame(preset, &mut sim, &queue, 1.0 / 60.0, &vals);
                 sim.step(&mut enc, &queue, 1.0 / 60.0, RenderMode::Surface);
                 queue.submit(Some(enc.finish()));

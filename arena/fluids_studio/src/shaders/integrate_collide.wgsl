@@ -55,9 +55,8 @@ fn predict(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (step.gravity.w > 0.0) {
         let to_c = step.radial_center.xyz - pos.xyz;
         let len = length(to_c);
-        if (len > 1e-4) {
-            acc += (to_c / len) * step.gravity.w;
-        }
+        // 与原型 liquids.ts:224 对齐：中心 0.25m 半径内线性柔和向心引力，避免球心奇点抖动
+        acc += (to_c / max(len, 0.25)) * step.gravity.w;
     }
     if (step.radial_center.w != 0.0) {
         let rel = pos.xyz - step.radial_center.xyz;

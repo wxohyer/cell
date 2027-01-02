@@ -28,7 +28,10 @@ fn apply_impulse(@builtin(global_invocation_id) gid: vec3<u32>) {
         let diff = p - u.origin.xyz;
         let dist = length(diff);
         if (dist < radius) {
-            let falloff = 1.0 - dist / radius;
+            // 与原型 liquids.ts:238 对齐：平滑四次衰减 (1 - (d/r)^2)^2，炸出饱满水瓣而非散乱碎雾
+            let q = dist / radius;
+            let f1 = 1.0 - q * q;
+            let falloff = f1 * f1;
             let n = select(vec3<f32>(0.0, 1.0, 0.0), diff / dist, dist > 1e-5);
             velocities[i] = vec4<f32>(velocities[i].xyz + n * (strength * falloff), velocities[i].w);
         }

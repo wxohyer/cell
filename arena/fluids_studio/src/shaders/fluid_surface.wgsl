@@ -173,24 +173,31 @@ fn compute_normal(p: vec3<f32>) -> vec3<f32> {
 }
 
 fn sample_studio_env(dir: vec3<f32>) -> vec3<f32> {
-    let top = vec3<f32>(0.055, 0.085, 0.130);
-    let hor = vec3<f32>(0.14, 0.18, 0.24);
-    let bot = vec3<f32>(0.008, 0.014, 0.024);
+    // 对齐 Three.js RoomEnvironment * 0.45：明亮摄影棚四壁 + 宽幅柔光箱面板（让悬浮液滴与浪花晶莹剔透而非发黑）
+    let top = vec3<f32>(0.30, 0.35, 0.42);
+    let hor = vec3<f32>(0.36, 0.41, 0.48);
+    let bot = vec3<f32>(0.10, 0.13, 0.18);
     var col = select(
-        mix(hor, bot, pow(clamp(-dir.y, 0.0, 1.0), 0.72)),
-        mix(hor, top, pow(clamp(dir.y, 0.0, 1.0), 0.50)),
+        mix(hor, bot, pow(clamp(-dir.y, 0.0, 1.0), 0.70)),
+        mix(hor, top, pow(clamp(dir.y, 0.0, 1.0), 0.55)),
         dir.y >= 0.0,
     );
+    // 顶部宽幅主柔光箱 + 左右侧大面积补光窗 + 背光轮廓柔光板
+    let ceil_box = smoothstep(0.55, 0.84, dir.y) * smoothstep(0.15, 0.70, 1.0 - abs(dir.x - 0.08));
+    let left_panel = smoothstep(0.52, 0.82, -dir.x) * smoothstep(-0.08, 0.25, dir.y) * smoothstep(0.92, 0.55, dir.y);
+    let right_panel = smoothstep(0.54, 0.84, dir.x) * smoothstep(-0.05, 0.28, dir.y) * smoothstep(0.90, 0.50, dir.y);
+    let back_panel = smoothstep(0.58, 0.86, -dir.z) * smoothstep(0.0, 0.35, dir.y) * smoothstep(0.88, 0.45, dir.y);
+
     let light1 = normalize(vec3<f32>(-0.42, 0.82, 0.45));
     let light2 = normalize(vec3<f32>(0.68, 0.44, -0.52));
     let light3 = normalize(vec3<f32>(0.0, 0.25, -0.96));
-    let top_strip = smoothstep(0.70, 0.92, dir.y) * smoothstep(0.22, 0.86, 1.0 - abs(dir.x - 0.12));
-    let side_strip = smoothstep(0.18, 0.45, dir.y) * smoothstep(0.55, 0.85, 1.0 - dir.y) * smoothstep(0.65, 0.92, abs(dir.x));
-    col += vec3<f32>(3.2, 3.1, 2.95) * smoothstep(0.91, 0.988, dot(dir, light1));
-    col += vec3<f32>(1.4, 1.65, 2.0) * smoothstep(0.86, 0.975, dot(dir, light2));
-    col += vec3<f32>(0.65, 0.82, 1.05) * smoothstep(0.84, 0.97, dot(dir, light3));
-    col += vec3<f32>(0.78, 0.88, 1.02) * top_strip;
-    col += vec3<f32>(0.34, 0.42, 0.54) * side_strip;
+    col += vec3<f32>(2.4, 2.35, 2.25) * smoothstep(0.88, 0.985, dot(dir, light1));
+    col += vec3<f32>(1.25, 1.45, 1.75) * smoothstep(0.80, 0.965, dot(dir, light2));
+    col += vec3<f32>(0.75, 0.92, 1.15) * smoothstep(0.78, 0.955, dot(dir, light3));
+    col += vec3<f32>(1.15, 1.25, 1.40) * ceil_box;
+    col += vec3<f32>(0.82, 0.92, 1.08) * left_panel;
+    col += vec3<f32>(0.68, 0.78, 0.94) * right_panel;
+    col += vec3<f32>(0.55, 0.68, 0.85) * back_panel;
     return col;
 }
 
@@ -330,7 +337,8 @@ fn fs_main(in: VsOut) -> FsOut {
 
     // 5) 反射 + 24 步指数增长 SSR + 4 次二分精化 + 边缘/粗糙度置信度衰减
     let refl_dir = reflect(rd, n);
-    var reflected = sample_studio_env(refl_dir);
+    let env_intensity = max(sf.optics.w, 0.5);
+    var reflected = sample_studio_env(refl_dir) * env_intensity;
     if (sf.inv_dims.w > 0.5) {
         var ssr_t = voxel;
         var prev_ssr = 0.0;

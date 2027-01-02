@@ -26,7 +26,7 @@ use crate::sim::{
         SdfCollider, decode_rgba_asset, duck_albedo_rgba, duck_mr_rgba, duck_normal_rgba,
         elastic_colormap_rgba, load_softbody_asset, load_stanford_bunny_pair,
         make_beveled_box_mesh, make_box_mesh, make_curved_arch_mesh, make_cylinder_mesh,
-        make_rounded_rect_shell_mesh, make_sphere_mesh,
+        make_lathe_pedestal_mesh, make_rounded_rect_shell_mesh, make_sphere_mesh,
     },
     simulation::{ImpulsePass, Simulation},
     softbody::{ShapeMatchingMode, SoftbodyDef, SoftbodySystem, voxelize_mesh},
@@ -1554,9 +1554,11 @@ fn build_liquid_marble(
     budget: u32,
     values: &ControlValues,
 ) -> Simulation {
-    let min = [-0.75, 0.0, -0.75];
-    let max = [0.75, 1.0, 0.75];
-    let sphere_r: f32 = 0.26;
+    // 开放空间：无隐形立方体侧壁与顶盖，仅保留 y=0 地面平面碰撞，水滴炸裂四溅不会贴在立方体壁上
+    let sf_min = [-1.05, -0.02, -1.05];
+    let sf_max = [1.05, 1.55, 1.05];
+    let sphere_r: f32 = 0.30;
+    let center_y: f32 = 0.51;
     let vol = (4.0 / 3.0) * PI * sphere_r.powi(3);
     let spacing = (vol / budget as f32).cbrt().clamp(0.016, 0.045);
     let r = spacing * 0.5;
@@ -1566,15 +1568,23 @@ fn build_liquid_marble(
         viewport,
         budget,
         r,
-        Some((min, max, true)),
+        None,
         0.0,
     );
+    sim.substeps = 3;
+    sim.iterations = 2;
     sim.step_uniform.gravity = [0.0, 0.0, 0.0, val(values, "gravity", 2.5)];
-    sim.step_uniform.radial_center = [0.0, 0.5, 0.0, 0.0];
+    sim.step_uniform.radial_center = [0.0, center_y, 0.0, 0.0];
     sim.container_wireframe = None;
+    // 仅地面 y=0 防止极端下坠液滴穿透底座，四周与上方完全开放
+    sim.colliders.push(PrimitiveCollider::plane([0.0, 1.0, 0.0], 0.0, 0.06));
 
+    const MARBLE_SPIN: f32 = 0.5;
     let mass = 1000.0 * spacing.powi(3);
-    let init = fill_sphere([0.0, 0.5, 0.0], sphere_r, spacing, 1.0 / mass, budget as usize);
+    let mut init = fill_sphere([0.0, center_y, 0.0], sphere_r, spacing, 1.0 / mass, budget as usize);
+    for p in &mut init {
+        p.velocity = [-p.position[2] * MARBLE_SPIN, 0.0, p.position[0] * MARBLE_SPIN];
+    }
     let n = init.len() as u32;
     sim.particles.upload_particles(queue, &init, 0);
 
@@ -1588,23 +1598,36 @@ fn build_liquid_marble(
         FluidConfig {
             xsph_viscosity: val(values, "viscosity", 0.08),
             surface_tension: val(values, "tension", 0.12),
+            vorticity: 0.0,
             ..Default::default()
         },
     ));
-    add_platform(&mut sim, viewport, queue, 1.10, 1.10, 0.0);
-    sim.attach_surface_renderer(
+    // 圆形车削金属底座（对齐 stage.ts pedestal(0.62)）
+    let ped = make_lathe_pedestal_mesh(0.62, 64);
+    sim.meshes.push(viewport.create_mesh(
+        queue,
+        &ped.to_mesh_vertices(),
+        &ped.indices,
+        default_mesh_uniform([0.065, 0.105, 0.132, 1.0], 0.32, 0.50),
+        false,
+    ));
+    sim.attach_surface_renderer_with_budget(
         &device,
-        min,
-        max,
+        sf_min,
+        sf_max,
         FluidAppearance {
-            tint: [0.28, 0.78, 0.94],
-            attenuation: 0.48,
-            scatter_tint: [0.38, 0.86, 0.98],
-            scatter_strength: 0.28,
-            ior: 1.38,
-            roughness: 0.06,
-            ..Default::default()
+            // 对齐 liquids.ts:202-208: color 0x7fc4d8, attenuationDistance 0.8, scattering 0.03, envIntensity 1.2, roughness 0.07
+            tint: [0.498, 0.769, 0.847],
+            attenuation: 0.80,
+            scatter_tint: [0.55, 0.82, 0.92],
+            scatter_strength: 0.10,
+            ior: 1.333,
+            roughness: 0.07,
+            metallic: 0.0,
+            refract_strength: 0.14,
+            fresnel_boost: 1.30,
         },
+        1.4,
     );
     sim
 }

@@ -871,3 +871,55 @@ fn side_bar_host_uses_connected_folder_tabs_and_dynamic_overflow_menu() {
     );
 }
 
+#[test]
+fn collapsed_bottom_vertical_view_draws_top_divider_and_skips_bottom_edge_border() {
+    let mut stack = SideBarViewStack::new(
+        vec![
+            SideBarView::new("inspector", "INSPECTOR", Box::new(Label::new("props"))),
+            SideBarView::new("hierarchy", "HIERARCHY", Box::new(Label::new("tree"))),
+        ],
+        SideBarViewAxis::Vertical,
+    );
+    assert!(stack.set_view_expanded("hierarchy", false));
+    let bounds_size = Vec2::new(260.0, 420.0);
+    stack.layout(Vec2::ZERO, bounds_size);
+
+    let lower_header = stack.layouts[1].header;
+    assert_eq!(lower_header.max.y, bounds_size.y);
+
+    let mut font = eui::FontAtlas::default();
+    let mut renderer = eui::Renderer::new(&mut font, None);
+    stack.render(&mut renderer);
+    let mesh = renderer.into_mesh();
+
+    let border_color = stack.border;
+    let border_quads: Vec<(f32, f32)> = mesh
+        .vertices
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|quad| quad.iter().all(|v| v.color == border_color))
+        .map(|quad| {
+            let min_y = quad.iter().map(|v| v.pos.y).fold(f32::INFINITY, f32::min);
+            let max_y = quad.iter().map(|v| v.pos.y).fold(f32::NEG_INFINITY, f32::max);
+            (min_y, max_y)
+        })
+        .collect();
+
+    // Collapsed bottom header must have a 1px top divider separating it from the expanded body above.
+    assert!(
+        border_quads.iter().any(|&(min_y, max_y)| {
+            (min_y - lower_header.min.y).abs() < 0.01
+                && (max_y - (lower_header.min.y + 1.0)).abs() < 0.01
+        }),
+        "expected 1px top divider above collapsed bottom header, got {border_quads:?}"
+    );
+    // Collapsed bottom header flush with stack bottom must NOT draw a 1px border at bounds.max.y.
+    assert!(
+        !border_quads
+            .iter()
+            .any(|&(_, max_y)| (max_y - bounds_size.y).abs() < 0.01),
+        "unexpected bottom border at stack bottom edge: {border_quads:?}"
+    );
+}
+

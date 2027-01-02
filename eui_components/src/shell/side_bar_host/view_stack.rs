@@ -495,6 +495,26 @@ impl Widget for SideBarViewStack {
                     self.header_background
                 };
             renderer.draw_rect(layout.header, Some(header_fill), None);
+            // In vertical stacks, an expanded view above a collapsed view has no
+            // resize splitter between them; draw a 1px top divider so the collapsed
+            // header separates cleanly from the expanded body above.
+            if self.axis == SideBarViewAxis::Vertical
+                && index > 0
+                && self.views[index - 1].expanded
+                && self.layouts[index - 1].splitter_visual.width() <= 0.0
+            {
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        layout.header.min,
+                        Vec2::new(
+                            layout.header.max.x,
+                            (layout.header.min.y + 1.0).min(layout.header.max.y),
+                        ),
+                    ),
+                    Some(self.border),
+                    None,
+                );
+            }
             let half_span = eui::CollapseStyle::DISCLOSURE_SIZE * 0.5;
             let center = Vec2::new(
                 layout.header.min.x + 9.0 + half_span,
@@ -525,14 +545,22 @@ impl Widget for SideBarViewStack {
                 10.5,
                 Some((layout.header.width() - 54.0).max(0.0)),
             );
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    Vec2::new(layout.header.min.x, layout.header.max.y - 1.0),
-                    layout.header.max,
-                ),
-                Some(self.border),
-                None,
-            );
+            // Skip the header's bottom 1px border when a collapsed vertical view
+            // sits flush against the stack's bottom edge so it does not double-draw
+            // or collide with the outer rounded panel border.
+            let flush_collapsed_bottom = self.axis == SideBarViewAxis::Vertical
+                && !view.expanded
+                && layout.header.max.y >= self.bounds.max.y - 0.5;
+            if !flush_collapsed_bottom {
+                renderer.draw_rect(
+                    Rect::from_min_max(
+                        Vec2::new(layout.header.min.x, layout.header.max.y - 1.0),
+                        layout.header.max,
+                    ),
+                    Some(self.border),
+                    None,
+                );
+            }
             if self.hovered_header == Some(index) {
                 let center = Vec2::new(
                     layout.header.max.x - 12.0,

@@ -3,7 +3,6 @@ mod types;
 mod view_stack;
 
 #[cfg(test)]
-#[path = "side_bar_refresh_tests.rs"]
 mod refresh_tests;
 #[cfg(test)]
 mod tests;

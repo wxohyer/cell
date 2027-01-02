@@ -266,7 +266,7 @@ impl WorkbenchStyle {
             splitter_hit_extend: 2.0,
             splitter_collapse_threshold: 72.0,
             splitter_style: WorkbenchSplitterStyle::Dots,
-            content_horizontal_inset: 6.0,
+            content_horizontal_inset: 3.0,
             region_border_width: 1.0,
             region_corner_radius,
             background: theme.palette.surface,
